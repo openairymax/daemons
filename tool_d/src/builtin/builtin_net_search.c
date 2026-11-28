@@ -445,7 +445,7 @@ static int provider_url(const char *ep, const char *enc, char *url, size_t cap)
 
 /* 只发配置指定的那一种鉴权头；both 是显式的兼容开关，none 允许
  * 依赖 endpoint 内的令牌（如 ?key=）。空 key 不追加任何鉴权头。 */
-static struct curl_slist *provider_auth_headers(struct curl_slist *hdr, const char *key,
+static struct curl_slist *provider_auth_hdr(struct curl_slist *hdr, const char *key,
                                                 const char *scheme)
 {
     char line[640];
@@ -480,7 +480,7 @@ static int provider_run(const char *query, int max, char *buf, size_t *len, int 
 
     struct curl_slist *hdr = curl_slist_append(NULL, "User-Agent: " WEB_SEARCH_UA);
     hdr = curl_slist_append(hdr, "Accept: application/json");
-    hdr = provider_auth_headers(hdr, key, scheme);
+    hdr = provider_auth_hdr(hdr, key, scheme);
 
     net_http_req_t req;
     req.url = url;

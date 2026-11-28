@@ -147,14 +147,14 @@ int main(void)
         memset(&cfg, 0, sizeof(cfg));
         cfg.num_ctx = 0;
         cfg.max_tokens = 0;
-        check_int("budget_provider_window", (long)llm_input_budget_tokens(&cfg, 8192), 6912);
+        check_int("budget_provider_window", (long)llm_budget_tokens(&cfg, 8192), 6912);
         cfg.num_ctx = 4096;
         cfg.max_tokens = 2048;
-        check_int("budget_request_window", (long)llm_input_budget_tokens(&cfg, 8192), 1792);
+        check_int("budget_request_window", (long)llm_budget_tokens(&cfg, 8192), 1792);
         cfg.num_ctx = 0;
         cfg.max_tokens = 0;
-        check_int("budget_tiny_window", (long)llm_input_budget_tokens(&cfg, 100), 50);
-        check_int("budget_unknown_window", (long)llm_input_budget_tokens(&cfg, 0), 0);
+        check_int("budget_tiny_window", (long)llm_budget_tokens(&cfg, 100), 50);
+        check_int("budget_unknown_window", (long)llm_budget_tokens(&cfg, 0), 0);
     }
 
     printf("test_input_trim: %d checks, %d failed\n", test_count, fail_count);

@@ -33,10 +33,10 @@ typedef void (*llm_msg_release_fn)(llm_message_t *msg);
  * @param provider_window provider 声明的上下文窗口，0 = 未知
  * @return 输入预算（token），0 = 不裁剪
  */
-uint32_t llm_input_budget_tokens(const llm_request_config_t *cfg, uint32_t provider_window);
+uint32_t llm_budget_tokens(const llm_request_config_t *cfg, uint32_t provider_window);
 
 /** 最近保留轮数对应的消息条数（轮 = user + assistant 两条）。 */
-size_t llm_input_keep_messages(void);
+size_t llm_keep_messages(void);
 
 /**
  * @brief 原地裁剪消息数组：保留前缀 system 与最新尾部，丢弃最旧部分。

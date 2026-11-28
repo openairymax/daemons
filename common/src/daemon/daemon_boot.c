@@ -199,7 +199,7 @@ static const char *daemon_log_file_path(const char *daemon)
     return g_daemon_log_path;
 }
 
-static void daemon_install_signals(const daemon_boot_t *boot)
+static void daemon_sig_install(const daemon_boot_t *boot)
 {
 #ifdef _WIN32
     SetConsoleCtrlHandler((PHANDLER_ROUTINE)boot->signal_handler, TRUE);
@@ -247,7 +247,7 @@ static void daemon_init_core(const daemon_boot_t *boot)
         SVC_LOG_WARN("corekern init failed (%d), degraded (badge=0)", core_ret);
 }
 
-static int daemon_security_guard(const daemon_boot_t *boot)
+static int daemon_sec_guard(const daemon_boot_t *boot)
 {
     if (!boot->sec_init || boot->sec_init(boot->daemon) == AIRY_OK)
         return 0;
@@ -268,7 +268,7 @@ static void daemon_cleanup_ops(const daemon_boot_t *boot)
         boot->ops[i - 1].cleanup();
 }
 
-static void daemon_log_listen_addr(const daemon_endpoint_t *ep)
+static void daemon_log_addr(const daemon_endpoint_t *ep)
 {
     if (ep->use_tcp)
         SVC_LOG_INFO("Listening on TCP %s:%u", ep->tcp_host, (unsigned)ep->tcp_port);
@@ -276,7 +276,7 @@ static void daemon_log_listen_addr(const daemon_endpoint_t *ep)
         SVC_LOG_INFO("Listening on %s", ep->sock_unix ? ep->sock_unix : "(unset)");
 }
 
-static int daemon_register_methods(const daemon_boot_t *boot)
+static int daemon_reg_methods(const daemon_boot_t *boot)
 {
     for (size_t i = 0; i < boot->method_count; i++) {
         if (method_dispatcher_register(*boot->dispatcher, boot->methods[i].name,
@@ -302,13 +302,13 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     airy_sock_init();
     airy_mtx_init(boot->running_lock);
 
-    daemon_install_signals(boot);
+    daemon_sig_install(boot);
     daemon_setup_logging(boot);
     daemon_init_core(boot);
 
     /* 安全引导失败必须拒启：带着半初始化的安全层继续监听，会把
      * 「无凭据/无策略」的故障推迟到首个特权请求才暴露。 */
-    if (daemon_security_guard(boot) != 0) {
+    if (daemon_sec_guard(boot) != 0) {
         airy_sock_cleanup();
         return EXIT_FAILURE;
     }
@@ -332,7 +332,7 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     daemon_capture_sock(&ep, &sock_id);
     /* 监听地址日志统一机制位（0.1.19 §222 u78-1：原 llm_d/mem_d
      * svc_endpoint 内逐户副本消解，全部生成户一处发射） */
-    daemon_log_listen_addr(&ep);
+    daemon_log_addr(&ep);
 
     daemon_event_config_t ev_config = {
         .max_events = boot->pool_max_events,
@@ -357,7 +357,7 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     *boot->dispatcher = daemon_event_driver_get_dispatcher(*boot->event_driver);
     /* 注册失败必须致命：缺失的方法面在服务对外后不可恢复，此处回滚
      * 驱动与监听套接字，让启动器看到确定的失败而非残缺服务。 */
-    if (daemon_register_methods(boot) != 0)
+    if (daemon_reg_methods(boot) != 0)
         goto fail_driver;
     if (boot->svc_attach(*boot->dispatcher) != 0) {
         SVC_LOG_ERROR("Failed to attach service methods (%s.* namespace)", boot->cname);

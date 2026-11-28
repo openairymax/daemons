@@ -53,7 +53,7 @@ static uint32_t msg_tokens(const llm_message_t *m)
     return (uint32_t)(bytes / 4u) + LLM_TRIM_MSG_OVERHEAD;
 }
 
-uint32_t llm_input_budget_tokens(const llm_request_config_t *cfg, uint32_t provider_window)
+uint32_t llm_budget_tokens(const llm_request_config_t *cfg, uint32_t provider_window)
 {
     int explicit_budget = env_positive_int("AIRY_LLM_INPUT_BUDGET_TOKENS", 0);
     if (explicit_budget > 0)
@@ -78,7 +78,7 @@ uint32_t llm_input_budget_tokens(const llm_request_config_t *cfg, uint32_t provi
     return window - reserve - LLM_TRIM_SAFETY_TOKENS;
 }
 
-size_t llm_input_keep_messages(void)
+size_t llm_keep_messages(void)
 {
     int rounds = env_positive_int("AIRY_LLM_INPUT_KEEP_ROUNDS", (int)LLM_TRIM_KEEP_ROUNDS_DEFAULT);
     if (rounds > (int)LLM_TRIM_KEEP_ROUNDS_MAX)

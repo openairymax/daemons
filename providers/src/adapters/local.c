@@ -182,7 +182,7 @@ static void local_destroy(provider_ctx_t *ctx_ptr)
 
 static AIRY_THREAD_LOCAL char g_local_extra[LOCAL_EXTRA_MAX];
 
-static int local_keep_alive_valid(const char *s)
+static int local_keepalive_ok(const char *s)
 {
     size_t n;
     if (!s || !s[0])
@@ -209,7 +209,7 @@ static const char *local_extra_params(void)
     const char *ka = getenv("AIRY_LOCAL_KEEP_ALIVE");
     if (!ka || !ka[0])
         ka = LOCAL_KEEP_ALIVE_DEFAULT;
-    else if (!local_keep_alive_valid(ka))
+    else if (!local_keepalive_ok(ka))
         ka = LOCAL_KEEP_ALIVE_DEFAULT;
     if (strcmp(ka, "0") == 0)
         return NULL;

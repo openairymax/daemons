@@ -618,16 +618,16 @@ static void trim_release_msg(llm_message_t *m)
 
 /* P0-2：按 provider 窗口裁剪输入上下文。窗口未知（0）时不动原请求；
  * 返回丢弃条数，调用方据此重建选路请求并在响应里留痕。 */
-static size_t trim_input_for_window(llm_request_config_t *eff, const provider_t *prov)
+static size_t trim_input_window(llm_request_config_t *eff, const provider_t *prov)
 {
     if (!eff || !eff->messages || eff->message_count == 0)
         return 0;
     uint32_t window = (prov && prov->hw.max_context > 0) ? prov->hw.max_context : 0;
-    uint32_t budget = llm_input_budget_tokens(eff, window);
+    uint32_t budget = llm_budget_tokens(eff, window);
     if (budget == 0)
         return 0;
     size_t dropped = llm_trim_messages((llm_message_t *)eff->messages, eff->message_count, budget,
-                                       llm_input_keep_messages(), trim_release_msg);
+                                       llm_keep_messages(), trim_release_msg);
     if (dropped > 0) {
         eff->message_count -= dropped;
         SVC_LOG_WARN("C-L02: SVC: input over budget (budget=%u tokens) — dropped %zu oldest "
@@ -686,7 +686,7 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
      * 选路请求（prompt 引用消息数组，必须同步）。缓存键也改用裁剪后文本，
      * 避免“用截断上下文生成的答案”回填到完整请求的键上。 */
     llm_request_config_t eff = *manager;
-    size_t dropped = trim_input_for_window(&eff, prov);
+    size_t dropped = trim_input_window(&eff, prov);
     if (dropped > 0) {
         build_route_request(svc, &eff, false, &req);
         AIRY_FREE(cache_text);
@@ -774,7 +774,7 @@ static int stream_impl(llm_service_t *svc, const llm_request_config_t *manager,
 
     /* P0-2：与 complete 同口径裁剪；流式没有缓存键，只需重建选路请求。 */
     llm_request_config_t eff = *manager;
-    size_t dropped = trim_input_for_window(&eff, prov);
+    size_t dropped = trim_input_window(&eff, prov);
     if (dropped > 0)
         build_route_request(svc, &eff, true, &req);
     const llm_request_config_t *reqm = &eff;

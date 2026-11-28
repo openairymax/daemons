@@ -57,7 +57,7 @@ int mem_rec_tenant(const mem_record_entry_t *rec, const char *tenant)
     return mem_meta_is(rec, "tenant", tenant, "default");
 }
 
-static void mem_recent_init_outputs(mem_recent_item_t **out_items, size_t *out_count,
+static void mem_recent_init(mem_recent_item_t **out_items, size_t *out_count,
                                     int64_t *out_next, int *out_has_more)
 {
     *out_items = NULL;
@@ -160,7 +160,7 @@ int mem_recent_page(mem_service_t *svc, uint32_t limit, const mem_scope_t *scope
 
     if (!svc || !svc->initialized || !out_items || !out_count)
         return AIRY_ERR_INVALID_PARAM;
-    mem_recent_init_outputs(out_items, out_count, out_next, out_has_more);
+    mem_recent_init(out_items, out_count, out_next, out_has_more);
 
     if (limit == 0)
         limit = MEM_RECENT_DEFAULT_LIMIT;
