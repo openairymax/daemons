@@ -172,12 +172,54 @@ static void local_destroy(provider_ctx_t *ctx_ptr)
  * 不提供上下文大小设置）：上下文窗口由托管启动参数 -c 在进程启动时确定，
  * 取值来自 model.yaml 的 context_window（airy_cli mr_sync 装配），故此处
  * 不注入 num_ctx 是端点契约而非遗漏；num_predict 已由顶层 max_tokens 覆盖。
- * 常量置本件（线格式扩展面），不新增用户配置面。 */
-#define LOCAL_EXTRA_PARAMS "{\"keep_alive\":\"30m\"}"
+ * 常量置本件（线格式扩展面）。0.1.21 r57：默认仍是 "30m"，但允许
+ * AIRY_LOCAL_KEEP_ALIVE 覆盖——小显存机器需要更短驻留，长任务则需要
+ * 更长；写死 30m 会让前者显存被占、后者反复冷加载。取值仅接受
+ * 数字 + 可选时长单位（Ollama 的 Go duration 子集），空串或 "0" 表示
+ * 不注入该字段（保持端点默认）。只接受该字符集同时杜绝 JSON 注入。 */
+#define LOCAL_KEEP_ALIVE_DEFAULT "30m"
+#define LOCAL_EXTRA_MAX 128
+
+static AIRY_THREAD_LOCAL char g_local_extra[LOCAL_EXTRA_MAX];
+
+static int local_keep_alive_valid(const char *s)
+{
+    size_t n;
+    if (!s || !s[0])
+        return 0;
+    if (s[0] == '-') {
+        if (!s[1])
+            return 0;
+        s++;
+    }
+    n = 0;
+    while (s[n] >= '0' && s[n] <= '9')
+        n++;
+    if (n == 0)
+        return 0;
+    if (!s[n])
+        return 1; /* 纯数字：纳秒 */
+    return strcmp(s + n, "ns") == 0 || strcmp(s + n, "us") == 0 ||
+           strcmp(s + n, "ms") == 0 || strcmp(s + n, "s") == 0 ||
+           strcmp(s + n, "m") == 0 || strcmp(s + n, "h") == 0;
+}
+
+static const char *local_extra_params(void)
+{
+    const char *ka = getenv("AIRY_LOCAL_KEEP_ALIVE");
+    if (!ka || !ka[0])
+        ka = LOCAL_KEEP_ALIVE_DEFAULT;
+    else if (!local_keep_alive_valid(ka))
+        ka = LOCAL_KEEP_ALIVE_DEFAULT;
+    if (strcmp(ka, "0") == 0)
+        return NULL;
+    snprintf(g_local_extra, sizeof(g_local_extra), "{\"keep_alive\":\"%s\"}", ka);
+    return g_local_extra;
+}
 
 static char *local_build_request(const llm_request_config_t *manager)
 {
-    return prov_build_chat(manager, NULL, LOCAL_EXTRA_PARAMS);
+    return prov_build_chat(manager, NULL, local_extra_params());
 }
 
 static int local_complete(provider_ctx_t *ctx, const llm_request_config_t *manager,
