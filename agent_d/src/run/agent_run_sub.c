@@ -48,6 +48,7 @@ typedef struct {
     uint64_t budget;
     airy_delegate_task_t *task;
     char sub_id[AGENT_SUB_ID_LEN];
+    char ckpt_key[256]; /* 父 run_id#sub_id：父子检查点隔离 */
     uint64_t local_seq;
     const char *stop;
     uint64_t tokens;
@@ -167,6 +168,7 @@ static airy_err_t sub_exec(const char *tool, const char *args, size_t alen, char
     la.agent_id = c->agent_id;
     la.audit_id = c->audit_id;
     la.seq_ext = c->seq;
+    la.ckpt_key = c->ckpt_key;
 
     rc = agent_run_tool_loop(&la, &res);
     c->tokens += res.tokens;
@@ -182,7 +184,23 @@ static airy_err_t sub_exec(const char *tool, const char *args, size_t alen, char
     AIRY_FREE(res.resume_token);
 
     if (rc == 0 || rc == AIRY_EBUDGET) {
-        if (res.text && res.text[0]) {
+        /* 预算耗尽 ≠ 成功（0.1.21 r49）：旧实现把 EBUDGET 与 0 同等对待，
+         * 半截结论被父模型当成完整结果继续推理，形成「静默截断」。这里
+         * 在正文前加显式标记，让父模型知道内容不完整、需自行收敛或重派。 */
+        static const char kTrunc[] = "[子任务因预算耗尽被截断，以下内容可能不完整]";
+        const char *body = (res.text && res.text[0]) ? res.text : "";
+        if (rc == AIRY_EBUDGET) {
+            size_t n = strlen(kTrunc) + strlen(body) + 2;
+            char *joined = (char *)AIRY_MALLOC(n);
+            if (joined) {
+                snprintf(joined, n, "%s\n%s", kTrunc, body);
+                AIRY_FREE(res.text);
+                *out = joined;
+                *out_len = strlen(joined);
+                return AIRY_SUCCESS;
+            }
+        }
+        if (body[0]) {
             *out = res.text;
             *out_len = strlen(res.text);
             return AIRY_SUCCESS;
@@ -272,6 +290,10 @@ int sub_task_run(const agent_sub_req_t *q, agent_sub_out_t *out)
     c.model = q->model;
     c.run_id = q->run_id;
     c.sess_id = q->sess_id;
+    /* 子 run 的检查点键必须独立：父子共用 session 时 run_id 相同，工具边界
+     * 检查点会互相覆盖，子任务收尾的 done 还会清掉父 run 的续跑断点。 */
+    snprintf(c.ckpt_key, sizeof(c.ckpt_key), "%s#%s",
+             c.run_id ? c.run_id : (c.sess_id ? c.sess_id : "sub"), c.sub_id);
     c.agent_id = q->agent_id;
     c.audit_id = q->audit_id;
     c.allow_dangerous = q->allow_dangerous;

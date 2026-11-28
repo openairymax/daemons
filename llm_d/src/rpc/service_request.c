@@ -168,9 +168,25 @@ static void build_route_request(llm_service_t *svc, const llm_request_config_t *
 {
     __builtin_memset(req, 0, sizeof(*req));
 
-    if (manager->message_count > 0 && manager->messages && manager->messages[0].content) {
-        req->prompt = manager->messages[0].content;
-        req->prompt_len = strlen(req->prompt);
+    /* 选路/预算估算口径：全文累计，而不是只取 messages[0]。时间上下文
+     * 注入后 slot 0 是短 system（几十字节），只按它估算会把数万 token 的
+     * 历史当成零成本，选路与上下文超限判定同时失真。prompt 指针仅用于
+     * 日志可读性，长度才是估算权威。 */
+    if (manager->message_count > 0 && manager->messages) {
+        const char *first = "";
+        size_t total = 0;
+        for (size_t i = 0; i < manager->message_count; ++i) {
+            const char *body = manager->messages[i].content;
+            if (!body)
+                continue;
+            if (i == 0)
+                first = body;
+            total += strlen(body);
+            if (manager->messages[i].reasoning_content)
+                total += strlen(manager->messages[i].reasoning_content);
+        }
+        req->prompt = first;
+        req->prompt_len = total;
     } else {
         req->prompt = "";
         req->prompt_len = 0;

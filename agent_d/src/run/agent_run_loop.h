@@ -33,6 +33,12 @@ struct agent_run_session_s;
  * + resume_token 供客户端续跑。 */
 #define AGENT_RUN_ROUNDS_AUTO 0
 
+/* 无 usage 兜底（0.1.21 r49）：部分 provider 不回 usage，tokens 恒为 0，
+ * token 安全阀失效；AUTO 轮次下可能永不收敛（工具调用的无限循环）。
+ * 此时以 512 轮为可续跑的安全上限——到点按 budget 暂停并下发续跑令牌，
+ * 不是机制硬界，也不是把长任务判失败。 */
+#define AGENT_RUN_ROUNDS_SAFE 512
+
 /** 工具循环入参（契约 §6：超 4 参数以结构体封装）。 */
 typedef struct {
     const char *prompt;                     /* 用户输入（history 为空时构造首条消息） */
@@ -55,6 +61,11 @@ typedef struct {
     /* 事件序号外部化（N-8）：嵌套 run（子任务）与父 run 共用一条序号，
      * 调用方传入父计数器即可，NULL 则本 run 自持。 */
     uint64_t *seq_ext;
+    /* 检查点键（0.1.21 r49）：子 run 与父 run 共用 session 时会拿到同一个
+     * run_id，检查点互相覆盖——父 run 的续跑断点被子 run 的 `done` 清掉，
+     * 表现为「续跑丢步骤 / 会话错乱」。嵌套 run 必须传入独立键；缺省沿用
+     * run_id（再退 session），保持父子之外的既有语义不变。 */
+    const char *ckpt_key;
 } agent_run_loop_args_t;
 
 /** 工具循环产物（成功/熔断/预算耗尽时所有权移交调用方）。 */

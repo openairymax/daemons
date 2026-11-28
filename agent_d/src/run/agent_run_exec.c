@@ -691,7 +691,11 @@ static void run_plan_messages(run_ctx_t *c, const char *plan_str)
                                     : "Execute the user request following "
                                       "the verified action plan.");
         cJSON_AddStringToObject(sys, "role", "system");
-        cJSON_AddItemToArray(messages, sys);
+        /* 0.1.21 r49：system 必须落在序列首段。旧实现追加在历史之后，
+         * 形成 [历史…, system, user] 的中段 system——多数云端端点会忽略，
+         * 严格的本地模板（llama.cpp --jinja / vLLM）直接 400，且模型会把
+         * 计划当作用户最后一轮的一部分，表现为「答非所问」。 */
+        cJSON_InsertItemInArray(messages, 0, sys);
     }
     cJSON *usr = cJSON_CreateObject();
     if (usr) {

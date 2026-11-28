@@ -523,6 +523,7 @@ typedef struct loop_ctx_s {
     char llm_sock[AGENT_RUN_SOCK_BUF];
     const char *sess;
     const char *run_id;
+    const char *ckpt_key; /* 显式检查点键（子 run 隔离）；NULL 回落 run_id/sess */
     uint64_t seq;
     char *text;
     char *reason;
@@ -798,7 +799,8 @@ static int llm_fail_fill(loop_ctx_t *r, int lrc, agent_stream_result_t *sr)
     return AGENT_RUN_RC_LLM_FAIL;
 }
 
-/* 记账：tokens/成本累积与 reasoning 拼接。 */
+/* 记账：tokens/成本累积与 reasoning 拼接。reason 不在此释放——assistant
+ * 回填还要把本轮 reasoning_content 原样带回上下文（见 llm_append_assistant）。 */
 static void llm_record_usage(loop_ctx_t *r, agent_stream_result_t *sr)
 {
     r->out->tokens += sr->tokens;
@@ -807,7 +809,6 @@ static void llm_record_usage(loop_ctx_t *r, agent_stream_result_t *sr)
     r->out->cost += sr->cost;
     if (sr->reason && sr->reason[0])
         run_reason_add(r, sr->reason);
-    AIRY_FREE(sr->reason);
 }
 
 /* 空数组与「无 tool_calls」同义：释放后按无工具处理。 */
@@ -820,16 +821,22 @@ static cJSON *llm_take_calls(cJSON *tools)
     return tools;
 }
 
-/* 回填 assistant 消息（含 tool_calls 副本）并记台账。 */
+/* 回填 assistant 消息（含 tool_calls 副本与 reasoning_content）并记台账。
+ * 推理型端点要求 assistant 轮的 reasoning_content 在多轮重发时原样回传，
+ * 丢弃会招致上游 400（providers envelope.c 同口径），也让下一轮丢失思考链。 */
 static void llm_append_assistant(loop_ctx_t *r, agent_stream_result_t *sr, const cJSON *calls)
 {
     cJSON *am = cJSON_CreateObject();
     cJSON_AddStringToObject(am, "role", "assistant");
     cJSON_AddStringToObject(am, "content", sr->text ? sr->text : "");
+    if (sr->reason && sr->reason[0])
+        cJSON_AddStringToObject(am, "reasoning_content", sr->reason);
     if (calls)
         cJSON_AddItemToObject(am, "tool_calls", cJSON_Duplicate(calls, 1));
     cJSON_AddItemToArray(r->messages, am);
     agent_ledger_add(&r->lg, "assistant", sr->text ? sr->text : "", (size_t)sr->tokens, am);
+    AIRY_FREE(sr->reason);
+    sr->reason = NULL;
 }
 
 /* 单轮 LLM：建参 → 流式收流 → 取产物 → 回填 assistant 消息与台账。
@@ -1572,6 +1579,14 @@ static void tc_rec_event(loop_ctx_t *r, run_tc_t *c)
     run_ev_send(r, AIRY_RS_TYPE_TOOL_END, ev);
 }
 
+/* 检查点键唯一取用点：显式键（子 run 隔离）> run_id > 会话号。 */
+static const char *run_ckpt_key(const loop_ctx_t *r)
+{
+    if (r->ckpt_key && r->ckpt_key[0])
+        return r->ckpt_key;
+    return r->run_id ? r->run_id : r->sess;
+}
+
 /* D-12：工具边界即检查点。令牌只含边界前的步骤摘要，守护重启后客户端
  * 凭 agent.turns 取回令牌续跑，不会重复执行已完成的工具。 */
 static void tc_rec_checkpoint(loop_ctx_t *r, const char *tname)
@@ -1579,7 +1594,7 @@ static void tc_rec_checkpoint(loop_ctx_t *r, const char *tname)
     if (r->out->rounds_used > 0) {
         char *tok = run_resume_emit(r);
         if (tok) {
-            const char *key = r->run_id ? r->run_id : r->sess;
+            const char *key = run_ckpt_key(r);
             if (key && key[0])
                 agent_ckpt_save(key, r->sess, r->out->rounds_used, r->out->rounds_limit,
                                 cJSON_GetArraySize(r->trace), tname, tok);
@@ -1685,6 +1700,7 @@ static int run_loop_init(loop_ctx_t *r, const agent_run_loop_args_t *args,
     r->out = out;
     r->sess = args->session ? args->session->session_id : NULL;
     r->run_id = args->session ? args->session->run_id : NULL;
+    r->ckpt_key = args->ckpt_key;
     snprintf(r->llm_sock, sizeof(r->llm_sock), "%s", airy_runtime_dir_socket("llm.sock"));
     agent_ledger_init(&r->lg, r->sess);
 
@@ -1720,8 +1736,11 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
                            uint64_t tokens)
 {
     int rc = -1;
+    /* 无 usage 兜底（0.1.21 r49）：tokens==0 时 token 安全阀失效，AUTO
+     * 轮次必须另设可续跑上限，否则模型反复调用工具即可永不终止。 */
+    const int guard = (limit <= 0 && tokens == 0) ? AGENT_RUN_ROUNDS_SAFE : limit;
 
-    for (int i = 0; limit <= 0 || i < limit; i++) {
+    for (int i = 0; guard <= 0 || i < guard; i++) {
         /* 边界检查点与令牌复用同一轮次口径：先更新产物再进轮。 */
         out->rounds_used = i + 1;
         if (agent_run_is_cancelled(r->args->session)) {
@@ -1751,6 +1770,10 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
     }
     /* 「还有活」只由自然走完（rc 未被终止码改写）推出：失败与取消都
      * 必须先归零，否则前面某轮的成功会把终局篡改成预算暂停。 */
+    if (limit <= 0 && tokens == 0 && rc == -1 && out->rounds_used >= (uint64_t)guard)
+        SVC_LOG_WARN("agent.run: safety round cap reached (%d rounds, no usage reported); "
+                     "pausing resumable",
+                     guard);
     r->more = (rc == -1);
     return rc;
 }
@@ -1773,7 +1796,7 @@ static void run_loop_fuse(const loop_ctx_t *r, agent_run_loop_result_t *out)
  * 模块保留为 paused。 */
 static void run_loop_ckpt(loop_ctx_t *r, agent_run_loop_result_t *out, int cancelled, int rc)
 {
-    const char *key = r->run_id ? r->run_id : r->sess;
+    const char *key = run_ckpt_key(r);
     bool paused;
 
     if (!key || !key[0])
