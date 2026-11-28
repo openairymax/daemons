@@ -63,6 +63,15 @@ int sub_depth(void)
     return g_depth;
 }
 
+void sub_depth_seed(int depth)
+{
+    if (depth < 0)
+        depth = 0;
+    if (depth > AGENT_SUB_DEPTH_CAP)
+        depth = AGENT_SUB_DEPTH_CAP;
+    g_depth = depth;
+}
+
 int sub_enter(void)
 {
     if (g_depth >= sub_limits().max_depth)

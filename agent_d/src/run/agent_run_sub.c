@@ -301,6 +301,9 @@ int sub_task_run(const agent_sub_req_t *q, agent_sub_out_t *out)
     c.stop = AIRY_RS_STOP_DONE;
     c.own.emit = sub_emit;
     c.own.ud = &c;
+    /* 并行批次会把同一把互斥量挂在父 sink 上（P1-7）；子 run 自己的帧也
+     * 走这条通道，故继承锁，取序号与写帧在同一临界区内完成。 */
+    c.own.lock = q->sink ? q->sink->lock : NULL;
 
     ev = cJSON_CreateObject();
     if (ev) {

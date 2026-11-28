@@ -30,6 +30,11 @@ extern "C" {
 typedef struct {
     void (*emit)(const char *type, cJSON *data, void *ud);
     void *ud;
+    /* 可选的序号/写帧互斥量（P1-7）：同一轮多个委派并行时，多个工作线程
+     * 共用同一条 socket 与同一个序号计数器。置空表示单写者（父 run 常态），
+     * 不改变原有语义；置值时 agent_run_emit_event 在「取序号 + 写帧」期间
+     * 持锁，保证帧不交错、序号单调。 */
+    void *lock;
 } agent_run_event_sink_t;
 
 /**

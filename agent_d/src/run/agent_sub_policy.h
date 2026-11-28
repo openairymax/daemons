@@ -60,6 +60,11 @@ int sub_is_tool(const char *name); /* 委派工具判据：全等，本判据只
 /** @brief 当前线程调用链已处于第几层委派（顶层 run 为 0）。 */
 int sub_depth(void);
 
+/** @brief 并行工作线程继承父链层数（P1-7）：新线程局部深度从父 run 的
+ *  当前层起算，sub_enter 之后才是「父层 + 1」，避免并行子代理把深度
+ *  重新从 0 数起、突破 max_depth。入参夹到 [0, AGENT_SUB_DEPTH_CAP]。 */
+void sub_depth_seed(int depth);
+
 /** @brief 进入一层委派：0 成功；1 已达深度上限（未进入）。 */
 int sub_enter(void);
 

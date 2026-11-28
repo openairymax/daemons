@@ -113,6 +113,24 @@ static void test_slots(void)
     sub_slot_drop();
 }
 
+static void test_depth_seed(void)
+{
+    env_clear();
+    sub_limits_set(4, 4);
+    /* P1-7：并行工作线程以父链层数为起点，sub_enter 之后才是父层 + 1，
+     * 否则每个并行子代理都从 0 重新数深度，max_depth 形同虚设。 */
+    sub_depth_seed(2);
+    CHECK(sub_depth() == 2, "seed sets chain depth");
+    CHECK(sub_enter() == 0, "enter after seed");
+    CHECK(sub_depth() == 3, "seed + enter = parent + 1");
+    sub_leave();
+    sub_depth_seed(-5);
+    CHECK(sub_depth() == 0, "negative seed clamps to 0");
+    sub_depth_seed(AGENT_SUB_DEPTH_CAP + 9);
+    CHECK(sub_depth() == AGENT_SUB_DEPTH_CAP, "seed clamps to cap");
+    sub_depth_seed(0);
+}
+
 static void test_tool_name(void)
 {
     CHECK(sub_is_tool(AGENT_SUB_TOOL) == 1, "exact name matched");
@@ -154,6 +172,7 @@ int main(void)
     test_env();
     test_config_wins();
     test_depth();
+    test_depth_seed();
     test_slots();
     test_tool_name();
     test_contract();

@@ -45,6 +45,9 @@ void agent_run_emit_event(const agent_run_event_sink_t *sink, uint64_t *seq,
                           cJSON *data)
 {
     cJSON *env = NULL;
+    airy_mtx_t *lock = sink && sink->lock ? (airy_mtx_t *)sink->lock : NULL;
+    if (lock)
+        airy_mtx_lock(lock);
     if (sink && sink->emit && type && seq) {
         env = cJSON_CreateObject();
         if (env) {
@@ -64,10 +67,14 @@ void agent_run_emit_event(const agent_run_event_sink_t *sink, uint64_t *seq,
     if (!env) {
         if (data)
             cJSON_Delete(data);
+        if (lock)
+            airy_mtx_unlock(lock);
         return;
     }
     sink->emit(type, env, sink->ud);
     cJSON_Delete(env);
+    if (lock)
+        airy_mtx_unlock(lock);
 }
 
 /* 会话注册表（agent.cancel 按 session_id 置位；并发客户端模型需加锁） */

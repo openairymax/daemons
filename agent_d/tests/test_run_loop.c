@@ -207,8 +207,24 @@ static void test_appr_probe(void)
                        0};
     pthread_t st;
     CHECK(pthread_create(&st, NULL, probe_srv_run, &srv) == 0, "probe: server thread");
-    for (int i = 0; i < 200 && access(sockpath, F_OK) != 0; i++)
+    /* 只等文件出现不够：bind 已建文件而 listen 尚未执行时 connect 会被拒
+     * （负载高时服务线程可能正好停在这里）。用真实连接探活，探活连接读到
+     * EOF 即关，服务端按「无请求」忽略，不影响后续断言。 */
+    for (int i = 0; i < 200; i++) {
+        int pfd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (pfd < 0)
+            break;
+        struct sockaddr_un pa;
+        AIRY_MEMSET(&pa, 0, sizeof(pa));
+        pa.sun_family = AF_UNIX;
+        snprintf(pa.sun_path, sizeof(pa.sun_path), "%s", sockpath);
+        if (connect(pfd, (struct sockaddr *)&pa, sizeof(pa)) == 0) {
+            close(pfd);
+            break;
+        }
+        close(pfd);
         usleep(5000);
+    }
 
     appr_cap_t cap;
     AIRY_MEMSET(&cap, 0, sizeof(cap));
@@ -835,6 +851,113 @@ static void test_round_policy(void)
           "stop: denied fuse is denied");
 }
 
+/* P1-7：并行批次必须是真并发而非「计数式并发」。4 个工作项各睡 120ms，
+ * 串行至少 480ms；真并行应接近 120ms。上限取 350ms，既留调度余量，又能
+ * 明确区分串行与并行。 */
+static void *test_sleep_job(void *arg)
+{
+    run_par_job_t *j = (run_par_job_t *)arg;
+
+    airy_sleep_ms(120);
+    j->rc = j->depth_base; /* 回填可断言：每个工作项都真的跑过 */
+    return NULL;
+}
+
+static void test_parallel_batch(void)
+{
+    enum { N = 4 };
+    run_par_job_t jobs[N];
+    airy_thread_t th[N];
+    uint64_t t0, elapsed;
+
+    AIRY_MEMSET(jobs, 0, sizeof(jobs));
+    AIRY_MEMSET(th, 0, sizeof(th));
+    for (int i = 0; i < N; i++) {
+        jobs[i].fn = test_sleep_job;
+        jobs[i].depth_base = i;
+        jobs[i].q.args = "{}"; /* 已派发标记 */
+    }
+    t0 = airy_time_ms();
+    run_par_run_all(jobs, th, N);
+    elapsed = airy_time_ms() - t0;
+    CHECK(elapsed < 350, "parallel: 4x120ms jobs overlap");
+    CHECK(jobs[0].rc == 0 && jobs[3].rc == 3, "parallel: every job ran");
+    CHECK(jobs[0].ran && jobs[3].ran, "parallel: all workers joined");
+}
+
+/* P1-7：并行批次共用一条事件通道时，帧必须完整、序号必须单调。4 个线程
+ * 各发 50 帧，全部经 sink 上的批次互斥量；断言总数、序号不重不漏且按序
+ * 到达（id 在持锁期间分配并写帧，接收侧看到的顺序应与 id 一致）。 */
+#define EMIT_THREADS 4
+#define EMIT_PER 50
+
+typedef struct {
+    agent_run_event_sink_t sink;
+    airy_mtx_t seq_mu;
+    airy_mtx_t probe;
+    uint64_t seq;
+    int seen;
+    int bad;
+} emit_seq_ctx_t;
+
+typedef struct {
+    emit_seq_ctx_t *ctx;
+} emit_seq_arg_t;
+
+static void emit_probe(const char *type, cJSON *data, void *ud)
+{
+    emit_seq_ctx_t *c = (emit_seq_ctx_t *)ud;
+    cJSON *id = cJSON_GetObjectItem(data, AIRY_RS_K_ID);
+    (void)type;
+    airy_mtx_lock(&c->probe);
+    if (!cJSON_IsNumber(id) || (uint64_t)id->valuedouble != (uint64_t)c->seen)
+        c->bad++;
+    c->seen++;
+    airy_mtx_unlock(&c->probe);
+}
+
+static void *emit_job(void *arg)
+{
+    emit_seq_arg_t *a = (emit_seq_arg_t *)arg;
+
+    for (int i = 0; i < EMIT_PER; i++) {
+        cJSON *d = cJSON_CreateObject();
+        if (!d)
+            continue;
+        cJSON_AddStringToObject(d, "k", "v");
+        agent_run_emit_event(&a->ctx->sink, &a->ctx->seq, "r", "s", "delta", d);
+    }
+    return NULL;
+}
+
+static void test_parallel_emit_seq(void)
+{
+    emit_seq_ctx_t ctx;
+    emit_seq_arg_t args[EMIT_THREADS];
+    airy_thread_t th[EMIT_THREADS];
+
+    AIRY_MEMSET(&ctx, 0, sizeof(ctx));
+    AIRY_MEMSET(th, 0, sizeof(th));
+    airy_mtx_init(&ctx.seq_mu);
+    airy_mtx_init(&ctx.probe);
+    ctx.sink.emit = emit_probe;
+    ctx.sink.ud = &ctx;
+    ctx.sink.lock = &ctx.seq_mu;
+    for (int i = 0; i < EMIT_THREADS; i++)
+        args[i].ctx = &ctx;
+
+    for (int i = 0; i < EMIT_THREADS; i++)
+        airy_platform_thread_create(&th[i], emit_job, &args[i]);
+    for (int i = 0; i < EMIT_THREADS; i++)
+        airy_platform_thread_join(th[i], NULL);
+
+    CHECK(ctx.seen == EMIT_THREADS * EMIT_PER, "emit: all frames delivered");
+    CHECK(ctx.bad == 0, "emit: seq unique and ordered");
+    CHECK(ctx.seq == EMIT_THREADS * EMIT_PER, "emit: seq counter exact");
+    airy_mtx_destroy(&ctx.probe);
+    airy_mtx_destroy(&ctx.seq_mu);
+}
+
 int main(void)
 {
     /* mock 与真实守护同为单请求单响应；对端在响应前关闭时写会收到 SIGPIPE，
@@ -859,6 +982,8 @@ int main(void)
     test_alt_table();
     test_alt_switch();
     test_alt_retry();
+    test_parallel_batch();
+    test_parallel_emit_seq();
     if (g_fail)
         printf("FAILURES: %d\n", g_fail);
     else

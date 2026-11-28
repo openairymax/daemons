@@ -1656,6 +1656,182 @@ static int run_tool_one(loop_ctx_t *r, cJSON *tc)
     return r->fused;
 }
 
+/* P1-7：同一轮的多个委派必须真并行。旧实现逐条同步跑子循环，N 个独立
+ * 子目标就是 N 倍墙钟；这里把本轮的委派一次性派给工作线程，再按调用顺序
+ * 统一记账。只在「整轮都是委派工具」时启用：混入普通工具时普通工具与
+ * 事件通道都不是为并发写的（tool_d 目录/审计在父线程内联维护），串行
+ * 语义不能被打乱。
+ *
+ * 事件：各工作线程共用父 run 的序号与 socket，会互相踩踏。批次级互斥量
+ * 挂在父 sink 上，agent_run_emit_event 在「取序号 + 写帧」期间持锁，帧不
+ * 交错且序号单调；工作线程从父链深度起算，深度上限不被并行放大。 */
+#define RUN_PAR_MIN 2
+
+typedef struct {
+    run_tc_t tc;
+    agent_sub_req_t q;
+    agent_sub_out_t o;
+    airy_thread_func_t fn; /* 工作体：生产路径固定 run_par_main，测试可替换 */
+    int depth_base;
+    int rc;
+    uint64_t ms;
+    int ran; /* 1 = 由工作线程执行（需 join）；0 = 主线程内联执行或未派发 */
+} run_par_job_t;
+
+static void *run_par_main(void *arg)
+{
+    run_par_job_t *j = (run_par_job_t *)arg;
+    uint64_t t0 = airy_time_ms();
+
+    sub_depth_seed(j->depth_base);
+    j->rc = sub_task_run(&j->q, &j->o);
+    j->ms = airy_time_ms() - t0;
+    return NULL;
+}
+
+/* 批次骨架：n 个工作项各自起线程，全部 join 后才返回。线程创建失败时在
+ * 本线程内联执行同一工作体——任务不能因为资源紧张被静默丢弃。 */
+static void run_par_run_all(run_par_job_t *jobs, airy_thread_t *th, int n)
+{
+    int i;
+
+    for (i = 0; i < n; i++) {
+        if (!jobs[i].q.args && !jobs[i].fn)
+            continue;
+        if (jobs[i].fn && airy_platform_thread_create(&th[i], jobs[i].fn, &jobs[i]) == 0) {
+            jobs[i].ran = 1;
+        } else if (jobs[i].fn) {
+            jobs[i].fn(&jobs[i]);
+        }
+    }
+    for (i = 0; i < n; i++) {
+        if (jobs[i].ran)
+            airy_platform_thread_join(th[i], NULL);
+    }
+}
+
+static void run_par_fill(loop_ctx_t *r, run_par_job_t *j, const agent_run_event_sink_t *sink)
+{
+    j->fn = run_par_main;
+    j->q.args = j->tc.targs;
+    j->q.model = r->args->model;
+    j->q.session = r->args->session;
+    j->q.sink = sink;
+    j->q.seq = run_seqp(r);
+    j->q.run_id = r->run_id;
+    j->q.sess_id = r->sess;
+    j->q.agent_id = r->args->agent_id;
+    j->q.audit_id = r->args->audit_id;
+    j->q.token_cap = tokens_resolve(r->args->token_budget);
+    j->q.allow_dangerous = r->args->allow_dangerous;
+    j->depth_base = sub_depth();
+}
+
+/* 用量入账与串行路径同口径：无论是否因熔断被跳过回填，消耗过的 token
+ * 都要记账——并发批次里这一步已经发生，不能装作没跑。 */
+static void run_par_usage(loop_ctx_t *r, const run_par_job_t *j)
+{
+    r->out->tool_ms += j->ms;
+    r->out->tokens += j->o.tokens;
+    r->out->tokens_in += j->o.tokens_in;
+    r->out->tokens_out += j->o.tokens_out;
+    r->out->llm_ms += j->o.llm_ms;
+    r->out->tool_ms += j->o.tool_ms;
+    r->out->cost += j->o.cost;
+}
+
+/* 返回 1 表示该委派按取消收尾（调用方停止后续入账）。 */
+static int run_par_merge(loop_ctx_t *r, run_par_job_t *j)
+{
+    run_tc_t *c = &j->tc;
+
+    run_par_usage(r, j);
+    if (j->rc == AIRY_ECANCELLED) {
+        r->user_cancel = 1;
+        run_tc_cancel(r, c);
+        AIRY_FREE(j->o.text);
+        j->o.text = NULL;
+        return 1;
+    }
+    c->res = j->o.text;
+    j->o.text = NULL;
+    c->erc = j->rc == 0 ? 0 : -1;
+    return 0;
+}
+
+static int run_all_sub(cJSON *calls, int n)
+{
+    for (int i = 0; i < n; i++) {
+        cJSON *tc = cJSON_GetArrayItem(calls, i);
+        cJSON *fn = cJSON_GetObjectItem(tc, "function");
+        cJSON *nm = fn ? cJSON_GetObjectItem(fn, "name") : NULL;
+        if (!cJSON_IsString(nm) || !sub_is_tool(nm->valuestring))
+            return 0;
+    }
+    return 1;
+}
+
+/* 整轮委派并行执行；返回熔断是否触发。 */
+static int run_tool_parallel(loop_ctx_t *r, cJSON *calls, int n)
+{
+    run_par_job_t *jobs = (run_par_job_t *)AIRY_CALLOC((size_t)n, sizeof(*jobs));
+    airy_thread_t *th = (airy_thread_t *)AIRY_CALLOC((size_t)n, sizeof(*th));
+    agent_run_event_sink_t par = {0};
+    airy_mtx_t mtx;
+    int i, cancel = 0;
+
+    if (!jobs || !th) {
+        AIRY_FREE(jobs);
+        AIRY_FREE(th);
+        return r->fused;
+    }
+    airy_mtx_init(&mtx);
+    par.emit = r->args->sink ? r->args->sink->emit : NULL;
+    par.ud = r->args->sink ? r->args->sink->ud : NULL;
+    par.lock = &mtx;
+
+    /* 阶段一：按调用顺序解析并广播 tool_start / 目录缺失 / 重复闸门。 */
+    for (i = 0; i < n; i++) {
+        run_tc_t *c = &jobs[i].tc;
+        run_tc_head(r, c, cJSON_GetArrayItem(calls, i));
+        if (!run_cat_has(r->catalog, c->tname)) {
+            run_tc_miss(r, c);
+            continue;
+        }
+        if (c->blocked) {
+            run_tc_block(r, c);
+            continue;
+        }
+        run_par_fill(r, &jobs[i], &par);
+    }
+    /* 阶段二：起线程跑到收口（并发窗口在此闭合）。 */
+    run_par_run_all(jobs, th, n);
+    /* 阶段三：按调用顺序记账与落盘，父模型看到的工具消息顺序不被调度打乱。 */
+    for (i = 0; i < n && !r->fused && !cancel; i++) {
+        if (jobs[i].q.args) {
+            if (run_par_merge(r, &jobs[i])) {
+                cancel = 1;
+                break;
+            }
+        }
+        run_tc_acct(r, &jobs[i].tc);
+        run_tc_rec(r, &jobs[i].tc);
+    }
+    /* 熔断/取消后已执行但未落盘的子任务：用量照记，正文释放。 */
+    for (; i < n; i++) {
+        if (!jobs[i].q.args)
+            continue;
+        run_par_usage(r, &jobs[i]);
+        AIRY_FREE(jobs[i].o.text);
+        jobs[i].o.text = NULL;
+    }
+
+    airy_mtx_destroy(&mtx);
+    AIRY_FREE(jobs);
+    AIRY_FREE(th);
+    return r->fused;
+}
+
 /* 单轮推进：一轮 LLM 收流 + 本轮全部工具调用。返回 1 继续下一轮、0 终局
  * 回复已就绪（正文在 r->text）、-1 失败、熔断返回 AGENT_RUN_RC_TOOL_FUSE
  * （收尾文案写入 r->text）。 */
@@ -1673,8 +1849,12 @@ static int run_step(loop_ctx_t *r)
         return st;
 
     int n = cJSON_GetArraySize(calls);
-    for (int k = 0; k < n && !r->fused && !r->user_cancel; k++)
-        run_tool_one(r, cJSON_GetArrayItem(calls, k));
+    /* P1-7：整轮都是委派且不少于两条时才并行，其余保持原串行路径。 */
+    if (n >= RUN_PAR_MIN && n <= AGENT_SUB_CONC_CAP && run_all_sub(calls, n))
+        run_tool_parallel(r, calls, n);
+    else
+        for (int k = 0; k < n && !r->fused && !r->user_cancel; k++)
+            run_tool_one(r, cJSON_GetArrayItem(calls, k));
     cJSON_Delete(calls);
     /* R11：取消不是故障。返回 1 让主循环在下一轮起点按取消收口，
      * 不记熔断、不产出失败载荷。 */
