@@ -45,6 +45,8 @@ set(LLM_SERVICE_SOURCES
     src/config/service_config_yaml_pricing.c
     src/rpc/service_providers.c
     src/rpc/service_request.c
+    # 0.1.21 P0-2：输入侧上下文裁剪（超窗丢最旧、保 system 与最新轮次）
+    src/rpc/input_trim.c
     # 0.1.19 §3.8.4 A3：调用级链式切换机制（候选重选 + 跳数 + 预算）
     src/rpc/service_chain.c
     # 0.1.19 §3.8.4 A4：model.yaml routing 段解析（mode/chain_depth/on/deadline_sec）

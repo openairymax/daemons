@@ -62,6 +62,8 @@ set(LLM_TEST_SOURCES
     test_slots.c
     # 0.1.21 S30-P1-8：secrets.env 读前收紧 0600 与 env 覆盖优先级回归
     test_secrets_perm.c
+    # 0.1.21 P0-2：输入侧超窗裁剪（零改动 / 对齐轮次 / 最少保留 / 析构）
+    test_input_trim.c
     # 0.1.20 Gate 37：计费热路径两臂证据（单请求 fsync 计数 + 对照臂 p99）
     bench_cost_hotpath.c
 )
