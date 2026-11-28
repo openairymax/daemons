@@ -82,7 +82,8 @@ int main(void)
 
     /* 1. 未超预算：零丢弃、槽位内容不动。 */
     {
-        llm_message_t m[4];
+        /* build_dialog 固定写 8 条，数组必须按 8 条分配；本用例只看前 4 条。 */
+        llm_message_t m[8];
         build_dialog(m);
         size_t dropped = llm_trim_messages(m, 4, 100000, 2, NULL);
         check_int("under_budget_dropped", (long)dropped, 0);
@@ -126,7 +127,8 @@ int main(void)
         set_msg(&m[2], "system", "s2", NULL);
         check_int("system_only_dropped", (long)llm_trim_messages(m, 3, 1, 1, NULL), 0);
 
-        llm_message_t d[3];
+        /* 同上：build_dialog 写 8 条，这里只把前 3 条交给预算 0 分支。 */
+        llm_message_t d[8];
         build_dialog(d);
         check_int("zero_budget_dropped", (long)llm_trim_messages(d, 3, 0, 1, NULL), 0);
     }
