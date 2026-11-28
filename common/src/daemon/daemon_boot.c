@@ -199,19 +199,8 @@ static const char *daemon_log_file_path(const char *daemon)
     return g_daemon_log_path;
 }
 
-int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
+static void daemon_install_signals(const daemon_boot_t *boot)
 {
-    const char *config_path = NULL;
-    int use_tcp = 0;
-
-    int parse_rc =
-        daemon_parse_args(argc, argv, &config_path, &use_tcp, boot->print_usage);
-    if (parse_rc > 0)
-        return parse_rc == 1 ? 0 : 1;
-
-    airy_sock_init();
-    airy_mtx_init(boot->running_lock);
-
 #ifdef _WIN32
     SetConsoleCtrlHandler((PHANDLER_ROUTINE)boot->signal_handler, TRUE);
 #else
@@ -220,7 +209,10 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     signal(SIGPIPE, SIG_IGN);
     signal(SIGUSR1, boot->log_toggle);
 #endif
+}
 
+static void daemon_setup_logging(const daemon_boot_t *boot)
+{
     log_config_t log_cfg = {0};
     const char *dbg = getenv(boot->env_debug);
     /* P-E：缺省级别为 INFO 而非 WARN。受管守护的 stdout/stderr 由 supervisor
@@ -243,24 +235,84 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     /* 致命信号现场落盘（stderr 已被启动方重定向到服务日志）：进程静默
      * 消失时，日志里的 fatal/frames 是唯一可离线符号化的证据。 */
     daemon_crash();
+}
 
+static void daemon_init_core(const daemon_boot_t *boot)
+{
     int core_ret = airy_init();
     if (core_ret == AIRY_SUCCESS)
         SVC_LOG_INFO("corekern core initialized (%s, version %s, build %s, runs on corekern)",
                      boot->daemon, DAEMON_VERSION, airy_build_id());
     else
         SVC_LOG_WARN("corekern init failed (%d), degraded (badge=0)", core_ret);
+}
+
+static int daemon_security_guard(const daemon_boot_t *boot)
+{
+    if (!boot->sec_init || boot->sec_init(boot->daemon) == AIRY_OK)
+        return 0;
+    SVC_LOG_ERROR("%s: security dome init failed — refusing to start (fail-closed)",
+                  boot->daemon);
+    return -1;
+}
+
+static void daemon_init_ops(const daemon_boot_t *boot)
+{
+    for (size_t i = 0; i < boot->ops_count; i++)
+        boot->ops[i].init(boot->daemon);
+}
+
+static void daemon_cleanup_ops(const daemon_boot_t *boot)
+{
+    for (size_t i = boot->ops_count; i > 0; i--)
+        boot->ops[i - 1].cleanup();
+}
+
+static void daemon_log_listen_addr(const daemon_endpoint_t *ep)
+{
+    if (ep->use_tcp)
+        SVC_LOG_INFO("Listening on TCP %s:%u", ep->tcp_host, (unsigned)ep->tcp_port);
+    else
+        SVC_LOG_INFO("Listening on %s", ep->sock_unix ? ep->sock_unix : "(unset)");
+}
+
+static int daemon_register_methods(const daemon_boot_t *boot)
+{
+    for (size_t i = 0; i < boot->method_count; i++) {
+        if (method_dispatcher_register(*boot->dispatcher, boot->methods[i].name,
+                                       boot->methods[i].handler, NULL) != 0) {
+            SVC_LOG_ERROR("Failed to register RPC method '%s'", boot->methods[i].name);
+            return -1;
+        }
+    }
+    SVC_LOG_INFO("Registered %d RPC methods (%s.* namespace)", boot->method_total, boot->cname);
+    return 0;
+}
+
+int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
+{
+    const char *config_path = NULL;
+    int use_tcp = 0;
+
+    int parse_rc =
+        daemon_parse_args(argc, argv, &config_path, &use_tcp, boot->print_usage);
+    if (parse_rc > 0)
+        return parse_rc == 1 ? 0 : 1;
+
+    airy_sock_init();
+    airy_mtx_init(boot->running_lock);
+
+    daemon_install_signals(boot);
+    daemon_setup_logging(boot);
+    daemon_init_core(boot);
 
     /* 安全引导失败必须拒启：带着半初始化的安全层继续监听，会把
      * 「无凭据/无策略」的故障推迟到首个特权请求才暴露。 */
-    if (boot->sec_init && boot->sec_init(boot->daemon) != AIRY_OK) {
-        SVC_LOG_ERROR("%s: security dome init failed — refusing to start (fail-closed)",
-                      boot->daemon);
+    if (daemon_security_guard(boot) != 0) {
         airy_sock_cleanup();
         return EXIT_FAILURE;
     }
-    for (size_t i = 0; i < boot->ops_count; i++)
-        boot->ops[i].init(boot->daemon);
+    daemon_init_ops(boot);
 
     if (boot->svc_prepare(config_path) != 0) {
         SVC_LOG_ERROR("Service prepare failed");
@@ -280,10 +332,7 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     daemon_capture_sock(&ep, &sock_id);
     /* 监听地址日志统一机制位（0.1.19 §222 u78-1：原 llm_d/mem_d
      * svc_endpoint 内逐户副本消解，全部生成户一处发射） */
-    if (ep.use_tcp)
-        SVC_LOG_INFO("Listening on TCP %s:%u", ep.tcp_host, (unsigned)ep.tcp_port);
-    else
-        SVC_LOG_INFO("Listening on %s", ep.sock_unix ? ep.sock_unix : "(unset)");
+    daemon_log_listen_addr(&ep);
 
     daemon_event_config_t ev_config = {
         .max_events = boot->pool_max_events,
@@ -308,14 +357,8 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     *boot->dispatcher = daemon_event_driver_get_dispatcher(*boot->event_driver);
     /* 注册失败必须致命：缺失的方法面在服务对外后不可恢复，此处回滚
      * 驱动与监听套接字，让启动器看到确定的失败而非残缺服务。 */
-    for (size_t i = 0; i < boot->method_count; i++) {
-        if (method_dispatcher_register(*boot->dispatcher, boot->methods[i].name,
-                                       boot->methods[i].handler, NULL) != 0) {
-            SVC_LOG_ERROR("Failed to register RPC method '%s'", boot->methods[i].name);
-            goto fail_driver;
-        }
-    }
-    SVC_LOG_INFO("Registered %d RPC methods (%s.* namespace)", boot->method_total, boot->cname);
+    if (daemon_register_methods(boot) != 0)
+        goto fail_driver;
     if (boot->svc_attach(*boot->dispatcher) != 0) {
         SVC_LOG_ERROR("Failed to attach service methods (%s.* namespace)", boot->cname);
         goto fail_driver;
@@ -337,8 +380,7 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     boot->svc_teardown();
     daemon_cleanup(*boot->bsd, *boot->event_driver, server_fd, ep.sock_unix, &sock_id,
                    boot->svc_destroy, boot->running_lock);
-    for (size_t i = boot->ops_count; i > 0; i--)
-        boot->ops[i - 1].cleanup();
+    daemon_cleanup_ops(boot);
     if (boot->sec_cleanup)
         boot->sec_cleanup();
     log_cleanup();

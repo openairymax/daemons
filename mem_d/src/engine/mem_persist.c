@@ -29,6 +29,29 @@
 
 /* ── JSON escape helper ──────────────────────────────────────────────── */
 
+/* 单字符 JSON 转义写入（cap 仅在 \uXXXX 分支使用）。 */
+static void mem_json_put(char *buf, size_t cap, size_t *pos, unsigned char c)
+{
+    switch (c) {
+    case '"':  buf[(*pos)++] = '\\'; buf[(*pos)++] = '"';  break;
+    case '\\': buf[(*pos)++] = '\\'; buf[(*pos)++] = '\\'; break;
+    case '\n': buf[(*pos)++] = '\\'; buf[(*pos)++] = 'n';  break;
+    case '\t': buf[(*pos)++] = '\\'; buf[(*pos)++] = 't';  break;
+    case '\r': buf[(*pos)++] = '\\'; buf[(*pos)++] = 'r';  break;
+    case '\b': buf[(*pos)++] = '\\'; buf[(*pos)++] = 'b';  break;
+    case '\f': buf[(*pos)++] = '\\'; buf[(*pos)++] = 'f';  break;
+    default:
+        if (c < 0x20) {
+            int w = snprintf(buf + *pos, cap - *pos, "\\u%04x", c);
+            if (w > 0)
+                *pos += (size_t)w;
+        } else {
+            buf[(*pos)++] = (char)c;
+        }
+        break;
+    }
+}
+
 /* Escape JSON string literal content (excluding the outer quotes).
  * Returns a malloc'd buffer (caller AIRY_FREE) and the written length.
  * On failure *out = NULL and returns 0. */
@@ -49,25 +72,7 @@ static size_t mem_json_escape(const char *in, size_t len, char **out)
         return 0;
     size_t pos = 0;
     for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)in[i];
-        switch (c) {
-        case '"':  buf[pos++] = '\\'; buf[pos++] = '"';  break;
-        case '\\': buf[pos++] = '\\'; buf[pos++] = '\\'; break;
-        case '\n': buf[pos++] = '\\'; buf[pos++] = 'n';  break;
-        case '\t': buf[pos++] = '\\'; buf[pos++] = 't';  break;
-        case '\r': buf[pos++] = '\\'; buf[pos++] = 'r';  break;
-        case '\b': buf[pos++] = '\\'; buf[pos++] = 'b';  break;
-        case '\f': buf[pos++] = '\\'; buf[pos++] = 'f';  break;
-        default:
-            if (c < 0x20) {
-                int w = snprintf(buf + pos, cap - pos, "\\u%04x", c);
-                if (w > 0)
-                    pos += (size_t)w;
-            } else {
-                buf[pos++] = (char)c;
-            }
-            break;
-        }
+        mem_json_put(buf, cap, &pos, (unsigned char)in[i]);
     }
     buf[pos] = '\0';
     *out = buf;

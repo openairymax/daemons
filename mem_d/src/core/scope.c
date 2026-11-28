@@ -57,6 +57,96 @@ int mem_rec_tenant(const mem_record_entry_t *rec, const char *tenant)
     return mem_meta_is(rec, "tenant", tenant, "default");
 }
 
+static void mem_recent_init_outputs(mem_recent_item_t **out_items, size_t *out_count,
+                                    int64_t *out_next, int *out_has_more)
+{
+    *out_items = NULL;
+    *out_count = 0;
+    if (out_next)
+        *out_next = 0;
+    if (out_has_more)
+        *out_has_more = 0;
+}
+
+/* 游标是「写入序号」的排他上界；-1 或越界从最新开始。 */
+static uint64_t mem_recent_cursor(int64_t before, uint64_t newest)
+{
+    uint64_t b;
+    if (before < 0)
+        return newest;
+    b = (uint64_t)before;
+    return b < newest ? b : newest;
+}
+
+static int mem_recent_match(const mem_record_entry_t *rec, const char *kb_id,
+                            const char *conv, const char *tenant)
+{
+    if (kb_id && !mem_rec_in_kb(rec, kb_id))
+        return 0;
+    if (conv && !mem_rec_in_conv(rec, conv))
+        return 0;
+    if (tenant && !mem_rec_tenant(rec, tenant))
+        return 0;
+    return 1;
+}
+
+static int mem_recent_fill(const mem_record_entry_t *rec, mem_recent_item_t *it)
+{
+    it->record_id = AIRY_STRDUP(rec->record_id);
+    if (!mem_rec_copy_out(rec, &it->data, &it->len, &it->metadata)) {
+        AIRY_FREE(it->record_id);
+        it->record_id = NULL;
+        return 0;
+    }
+    it->created_at = rec->created_at;
+    return 1;
+}
+
+/* 扫描全量而不是只扫最新 limit 条：否则范围外记录会占满窗口，使更早的
+ * 匹配记录被静默丢弃（见 mem_service.h 的约定）。未命中的序号也计入游标
+ * 推进：下一页从本次最后检查处继续，因此范围过滤不会造成翻页漏段。
+ * 返回已填充数量，*out_end 为停止时的数组下标。 */
+static size_t mem_recent_scan(const mem_service_t *svc, size_t total, uint64_t cursor,
+                              uint32_t limit, const char *kb_id, const char *conv,
+                              const char *tenant, mem_recent_item_t *items, size_t *out_end)
+{
+    size_t n = 0;
+    size_t i = total;
+    while (i > 0 && n < limit) {
+        const mem_record_entry_t *rec;
+        i--;
+        rec = &svc->records[i];
+        if (rec->seq >= cursor)
+            continue; /* 已交付过的写入序号：跳过，不重复返回 */
+        if (!rec->record_id || !rec->data)
+            continue;
+        if (!mem_recent_match(rec, kb_id, conv, tenant))
+            continue;
+        if (mem_recent_fill(rec, &items[n]))
+            n++;
+    }
+    *out_end = i;
+    return n;
+}
+
+static size_t mem_recent_take(size_t total, uint32_t limit)
+{
+    return total < (size_t)limit ? total : (size_t)limit;
+}
+
+static mem_recent_item_t *mem_recent_alloc(size_t take)
+{
+    return take ? (mem_recent_item_t *)AIRY_CALLOC(take, sizeof(mem_recent_item_t)) : NULL;
+}
+
+static void mem_recent_finish(int64_t *out_next, int *out_has_more, size_t i, uint64_t seq)
+{
+    if (out_next)
+        *out_next = i > 0 ? (int64_t)seq : 0;
+    if (out_has_more)
+        *out_has_more = i > 0;
+}
+
 int mem_recent_page(mem_service_t *svc, uint32_t limit, const mem_scope_t *scope,
                     int64_t before, mem_recent_item_t **out_items, size_t *out_count,
                     int64_t *out_next, int *out_has_more)
@@ -64,15 +154,13 @@ int mem_recent_page(mem_service_t *svc, uint32_t limit, const mem_scope_t *scope
     const char *kb_id = scope ? scope->kb_id : NULL;
     const char *conv = scope ? scope->conv : NULL;
     const char *tenant = scope ? scope->tenant : NULL;
+    size_t total, take, n, i;
+    uint64_t cursor, next_seq = 0;
+    mem_recent_item_t *items, *shrunk;
 
     if (!svc || !svc->initialized || !out_items || !out_count)
         return AIRY_ERR_INVALID_PARAM;
-    *out_items = NULL;
-    *out_count = 0;
-    if (out_next)
-        *out_next = 0;
-    if (out_has_more)
-        *out_has_more = 0;
+    mem_recent_init_outputs(out_items, out_count, out_next, out_has_more);
 
     if (limit == 0)
         limit = MEM_RECENT_DEFAULT_LIMIT;
@@ -80,68 +168,31 @@ int mem_recent_page(mem_service_t *svc, uint32_t limit, const mem_scope_t *scope
     airy_mtx_lock(&svc->lock);
 
     /* 倒序遍历即写入序倒序：写入追加在尾部，删除以 memmove 压实只保持
-     * 相对次序，故数组按 rec->seq 严格升序。游标是「写入序号」的排他
-     * 上界：只扫描 seq < cursor 的记录；-1 或越界从最新开始（并发删除
-     * 后旧游标可能超过最大序号，按最新一页恢复）。用序号而非数组下标，
+     * 相对次序，故数组按 rec->seq 严格升序。用序号而非数组下标做游标，
      * 是为了让页间删除不会把已交付记录重新挤回窗口（X8-01b）。 */
-    size_t total = svc->record_count;
-    uint64_t newest = svc->write_seq;
-    uint64_t cursor = newest;
-    if (before >= 0) {
-        uint64_t b = (uint64_t)before;
-        cursor = b < newest ? b : newest;
-    }
-    size_t take = total < (size_t)limit ? total : (size_t)limit;
-    mem_recent_item_t *items =
-        take ? (mem_recent_item_t *)AIRY_CALLOC(take, sizeof(mem_recent_item_t)) : NULL;
+    total = svc->record_count;
+    cursor = mem_recent_cursor(before, svc->write_seq);
+    take = mem_recent_take(total, limit);
+    items = mem_recent_alloc(take);
     if (take && !items) {
         airy_mtx_unlock(&svc->lock);
         return AIRY_ERR_OUT_OF_MEMORY;
     }
 
-    /* 扫描全量而不是只扫最新 limit 条：否则范围外记录会占满窗口，
-     * 使更早的匹配记录被静默丢弃（见 mem_service.h 的约定）。
-     * 未命中的序号也计入游标推进：下一页从本次最后检查处继续，
-     * 因此范围过滤不会造成翻页漏段。 */
-    size_t n = 0;
-    size_t i = total;
-    while (i > 0 && n < limit) {
-        i--;
-        const mem_record_entry_t *rec = &svc->records[i];
-        if (rec->seq >= cursor)
-            continue; /* 已交付过的写入序号：跳过，不重复返回 */
-        if (!rec->record_id || !rec->data)
-            continue;
-        if (kb_id && !mem_rec_in_kb(rec, kb_id))
-            continue;
-        if (conv && !mem_rec_in_conv(rec, conv))
-            continue;
-        if (tenant && !mem_rec_tenant(rec, tenant))
-            continue;
-        mem_recent_item_t *it = &items[n];
-        it->record_id = AIRY_STRDUP(rec->record_id);
-        if (!mem_rec_copy_out(rec, &it->data, &it->len, &it->metadata)) {
-            AIRY_FREE(it->record_id);
-            it->record_id = NULL;
-            continue;
-        }
-        it->created_at = rec->created_at;
-        n++;
-    }
+    n = mem_recent_scan(svc, total, cursor, limit, kb_id, conv, tenant, items, &i);
+    if (i > 0)
+        next_seq = svc->records[i].seq;
 
     airy_mtx_unlock(&svc->lock);
 
-    if (out_next)
-        *out_next = i > 0 ? (int64_t)svc->records[i].seq : 0;
-    if (out_has_more)
-        *out_has_more = i > 0;
+    mem_recent_finish(out_next, out_has_more, i, next_seq);
 
     if (n == 0) {
         AIRY_FREE(items);
         return AIRY_SUCCESS;
     }
 
-    mem_recent_item_t *shrunk = (mem_recent_item_t *)AIRY_REALLOC(items, n * sizeof(*items));
+    shrunk = (mem_recent_item_t *)AIRY_REALLOC(items, n * sizeof(*items));
     *out_items = shrunk ? shrunk : items;
     *out_count = n;
     return AIRY_SUCCESS;

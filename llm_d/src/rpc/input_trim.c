@@ -96,34 +96,27 @@ static int has_tool_calls(const llm_message_t *m)
     return m && m->tool_calls_json && m->tool_calls_json[0];
 }
 
-size_t llm_trim_messages(llm_message_t *msgs, size_t count, uint32_t budget_tokens,
-                         size_t min_keep_messages, llm_msg_release_fn release)
+/* 前缀 system 是行为契约（角色、工具、约束），任何情况下都保留。 */
+static size_t system_prefix_len(const llm_message_t *msgs, size_t count)
 {
-    if (!msgs || count == 0 || budget_tokens == 0)
-        return 0;
-
-    /* 前缀 system 是行为契约（角色、工具、约束），任何情况下都保留；
-     * 纯 system 请求没有可丢的“历史”，直接返回。 */
     size_t sys = 0;
     while (sys < count && role_is(&msgs[sys], "system"))
         sys++;
-    if (sys == count)
-        return 0;
+    return sys;
+}
 
-    uint32_t total = 0;
-    for (size_t i = 0; i < count; ++i)
-        total += msg_tokens(&msgs[i]);
-    if (total <= budget_tokens)
-        return 0; /* 未超预算：字节级不改动 */
+static uint32_t tokens_range(const llm_message_t *msgs, size_t from, size_t to)
+{
+    uint32_t sum = 0;
+    for (size_t i = from; i < to; ++i)
+        sum += msg_tokens(&msgs[i]);
+    return sum;
+}
 
-    uint32_t cost = 0;
-    for (size_t i = 0; i < sys; ++i)
-        cost += msg_tokens(&msgs[i]);
-
-    size_t min_keep = min_keep_messages ? min_keep_messages : 1u;
-    if (min_keep > count - sys)
-        min_keep = count - sys;
-
+/* 从尾部向前累计，遇到“已保留满 min_keep 且再加一条即超预算”时停下。 */
+static size_t tail_keep_start(const llm_message_t *msgs, size_t count, size_t sys,
+                              uint32_t budget_tokens, uint32_t cost, size_t min_keep)
+{
     size_t start = count;
     while (start > sys) {
         uint32_t t = msg_tokens(&msgs[start - 1]);
@@ -135,9 +128,14 @@ size_t llm_trim_messages(llm_message_t *msgs, size_t count, uint32_t budget_toke
     }
     if (start >= count)
         start = count - 1; /* 预算连最后一条都放不下：至少留一条 */
+    return start;
+}
 
-    /* 对齐完整轮次：不以 tool 结果或带 tool_calls 的 assistant 开头，
-     * 否则上游会因“tool 消息没有对应的 call”直接 400。 */
+/* 对齐完整轮次：不以 tool 结果或带 tool_calls 的 assistant 开头，
+ * 否则上游会因“tool 消息没有对应的 call”直接 400。起点是 assistant
+ * 且前一条是 user 时一并保留，避免“答无所问”。 */
+static size_t align_round_start(const llm_message_t *msgs, size_t start, size_t sys)
+{
     while (start > sys) {
         const llm_message_t *m = &msgs[start];
         if (role_is(m, "tool") || (role_is(m, "assistant") && has_tool_calls(m)))
@@ -145,9 +143,31 @@ size_t llm_trim_messages(llm_message_t *msgs, size_t count, uint32_t budget_toke
         else
             break;
     }
-    /* 起点是 assistant 且前一条是 user 时一并保留，避免“答无所问”。 */
     if (start > sys && role_is(&msgs[start], "assistant") && role_is(&msgs[start - 1], "user"))
         --start;
+    return start;
+}
+
+size_t llm_trim_messages(llm_message_t *msgs, size_t count, uint32_t budget_tokens,
+                         size_t min_keep_messages, llm_msg_release_fn release)
+{
+    if (!msgs || count == 0 || budget_tokens == 0)
+        return 0;
+
+    size_t sys = system_prefix_len(msgs, count);
+    if (sys == count)
+        return 0;
+
+    if (tokens_range(msgs, 0, count) <= budget_tokens)
+        return 0; /* 未超预算：字节级不改动 */
+
+    uint32_t cost = tokens_range(msgs, 0, sys);
+    size_t min_keep = min_keep_messages ? min_keep_messages : 1u;
+    if (min_keep > count - sys)
+        min_keep = count - sys;
+
+    size_t start = tail_keep_start(msgs, count, sys, budget_tokens, cost, min_keep);
+    start = align_round_start(msgs, start, sys);
 
     if (start <= sys)
         return 0; /* 只可能丢 system 时不做裁剪：system 是行为契约 */

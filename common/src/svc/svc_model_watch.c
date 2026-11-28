@@ -96,6 +96,26 @@ static void mw_clear(svc_mw_t *w)
  * 统一的漂移判定。
  * @return 1 = 漂移（*nh 为新摘要，文件缺失时为 0）；0 = 无漂移；<0 = 监视停用
  */
+/* 配置文件缺失：清基线、置漂移待报并回填“已消失”。 */
+static int mw_absent(svc_mw_t *w, uint64_t *nh, int *absent)
+{
+    mw_clear(w);
+    w->drift_pending = 1;
+    if (nh)
+        *nh = 0;
+    if (absent)
+        *absent = 1;
+    return 1;
+}
+
+/* touch 误报消解：内容一致，仅刷新元数据基线。 */
+static void mw_refresh_meta(svc_mw_t *w, int64_t sec, int64_t nsec)
+{
+    w->mtime_sec = sec;
+    w->mtime_nsec = nsec;
+    mw_clear(w);
+}
+
 static int mw_detect(svc_mw_t *w, uint64_t *nh, int *absent)
 {
     if (!w || !w->valid || !w->path[0])
@@ -107,13 +127,7 @@ static int mw_detect(svc_mw_t *w, uint64_t *nh, int *absent)
 
     if (!st.exists) {
         /* 配置文件被删亦属漂移 */
-        mw_clear(w);
-        w->drift_pending = 1;
-        if (nh)
-            *nh = 0;
-        if (absent)
-            *absent = 1;
-        return 1;
+        return mw_absent(w, nh, absent);
     }
     if (st.size == w->size && st.mtime_sec == w->mtime_sec &&
         st.mtime_nsec == w->mtime_nsec) {
@@ -125,10 +139,7 @@ static int mw_detect(svc_mw_t *w, uint64_t *nh, int *absent)
     int64_t sec = 0, nsec = 0;
     if (mw_probe(w, &size, &sec, &nsec, &hash) == 0 &&
         size == w->size && hash == w->hash) {
-        /* touch 误报消解：内容一致，仅刷新元数据基线 */
-        w->mtime_sec = sec;
-        w->mtime_nsec = nsec;
-        mw_clear(w);
+        mw_refresh_meta(w, sec, nsec);
         return 0;
     }
 

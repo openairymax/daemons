@@ -156,6 +156,39 @@ int sched_service_submit_task(sched_service_t *service, const sched_task_info_t 
     return AIRY_SUCCESS;
 }
 
+/* 持锁查找任务记录；调用方负责加解锁。 */
+static task_record_t *task_find_locked(sched_service_t *service, const char *task_id)
+{
+    for (size_t i = 0; i < service->task_count; i++) {
+        if (strcmp(service->tasks[i]->task_id, task_id) == 0)
+            return service->tasks[i];
+    }
+    return NULL;
+}
+
+/* 任务回执 JSON；状态名越界回落 unknown。 */
+static cJSON *task_json_build(const task_record_t *rec)
+{
+    static const char *status_names[] = {"pending", "running", "completed", "failed", "canceled"};
+    const char *sname =
+        (rec->status < SCHED_TASK_STATUS_COUNT) ? status_names[rec->status] : "unknown";
+
+    cJSON *root = cJSON_CreateObject();
+    if (!root)
+        return NULL;
+    cJSON_AddStringToObject(root, "task_id", rec->task_id);
+    cJSON_AddStringToObject(root, "status", sname);
+    cJSON_AddNumberToObject(root, "priority", (double)rec->priority);
+    cJSON_AddNumberToObject(root, "timeout_ms", (double)rec->timeout_ms);
+    cJSON_AddStringToObject(root, "selected_agent_id",
+                            rec->selected_agent_id ? rec->selected_agent_id : "");
+    cJSON_AddStringToObject(root, "output", rec->output ? rec->output : "");
+    cJSON_AddStringToObject(root, "error", rec->error ? rec->error : "");
+    cJSON_AddNumberToObject(root, "created_at_ms", (double)rec->created_at_ms);
+    cJSON_AddNumberToObject(root, "finished_at_ms", (double)rec->finished_at_ms);
+    return root;
+}
+
 int sched_service_get_task(sched_service_t *service, const char *task_id, char **out_json)
 {
     if (!service || !task_id || !out_json || !service->initialized) {
@@ -168,36 +201,14 @@ int sched_service_get_task(sched_service_t *service, const char *task_id, char *
     *out_json = NULL;
 
     airy_mtx_lock(&service->lock);
-    task_record_t *rec = NULL;
-    for (size_t i = 0; i < service->task_count; i++) {
-        if (strcmp(service->tasks[i]->task_id, task_id) == 0) {
-            rec = service->tasks[i];
-            break;
-        }
-    }
+    task_record_t *rec = task_find_locked(service, task_id);
     if (!rec) {
         airy_mtx_unlock(&service->lock);
         SVC_LOG_WARN("sched_service_get_task: task not found (task_id=%s)", task_id);
         return AIRY_ERR_NOT_FOUND;
     }
 
-    static const char *status_names[] = {"pending", "running", "completed", "failed", "canceled"};
-    const char *sname =
-        (rec->status < SCHED_TASK_STATUS_COUNT) ? status_names[rec->status] : "unknown";
-
-    cJSON *root = cJSON_CreateObject();
-    if (root) {
-        cJSON_AddStringToObject(root, "task_id", rec->task_id);
-        cJSON_AddStringToObject(root, "status", sname);
-        cJSON_AddNumberToObject(root, "priority", (double)rec->priority);
-        cJSON_AddNumberToObject(root, "timeout_ms", (double)rec->timeout_ms);
-        cJSON_AddStringToObject(root, "selected_agent_id",
-                                rec->selected_agent_id ? rec->selected_agent_id : "");
-        cJSON_AddStringToObject(root, "output", rec->output ? rec->output : "");
-        cJSON_AddStringToObject(root, "error", rec->error ? rec->error : "");
-        cJSON_AddNumberToObject(root, "created_at_ms", (double)rec->created_at_ms);
-        cJSON_AddNumberToObject(root, "finished_at_ms", (double)rec->finished_at_ms);
-    }
+    cJSON *root = task_json_build(rec);
     airy_mtx_unlock(&service->lock);
 
     if (!root)

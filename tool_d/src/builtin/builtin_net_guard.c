@@ -24,16 +24,16 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* 默认拒绝的 IPv4 网段；返回 1 表示命中。 */
-static int ipv4_blocked(const unsigned char b[4])
+/* 首字节直接判定的拒绝网段（0/8、10/8、127/8、224/4 及以上）。 */
+static int ipv4_first_blocked(unsigned char a)
 {
-    if (b[0] == 0) /* 0.0.0.0/8 "this network" */
-        return 1;
-    if (b[0] == 10) /* 10.0.0.0/8 */
-        return 1;
+    return a == 0 || a == 10 || a == 127 || a >= 224;
+}
+
+/* 需要看第二字节的拒绝网段（CGNAT、链路本地、172.16/12、192.168/16、bench）。 */
+static int ipv4_pair_blocked(const unsigned char b[4])
+{
     if (b[0] == 100 && (b[1] & 0xc0) == 64) /* 100.64.0.0/10 CGNAT */
-        return 1;
-    if (b[0] == 127) /* 127.0.0.0/8 loopback */
         return 1;
     if (b[0] == 169 && b[1] == 254) /* 169.254.0.0/16 link-local/metadata */
         return 1;
@@ -43,9 +43,13 @@ static int ipv4_blocked(const unsigned char b[4])
         return 1;
     if (b[0] == 198 && (b[1] == 18 || b[1] == 19)) /* 198.18.0.0/15 bench */
         return 1;
-    if (b[0] >= 224) /* 224.0.0.0/4 multicast + 240.0.0.0/4 reserved */
-        return 1;
     return 0;
+}
+
+/* 默认拒绝的 IPv4 网段；返回 1 表示命中。 */
+static int ipv4_blocked(const unsigned char b[4])
+{
+    return ipv4_first_blocked(b[0]) || ipv4_pair_blocked(b);
 }
 
 /* 默认拒绝的 IPv6 网段；返回 1 表示命中。 */

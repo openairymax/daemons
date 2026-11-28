@@ -443,11 +443,30 @@ static int provider_url(const char *ep, const char *enc, char *url, size_t cap)
     return (w > 0 && (size_t)w < cap) ? 0 : -1;
 }
 
+/* 只发配置指定的那一种鉴权头；both 是显式的兼容开关，none 允许
+ * 依赖 endpoint 内的令牌（如 ?key=）。空 key 不追加任何鉴权头。 */
+static struct curl_slist *provider_auth_headers(struct curl_slist *hdr, const char *key,
+                                                const char *scheme)
+{
+    char line[640];
+    if (!key[0] || strcmp(scheme, "none") == 0)
+        return hdr;
+    if (strcmp(scheme, "bearer") == 0 || strcmp(scheme, "both") == 0) {
+        snprintf(line, sizeof(line), "Authorization: Bearer %s", key);
+        hdr = curl_slist_append(hdr, line);
+    }
+    if (strcmp(scheme, "x-api-key") == 0 || strcmp(scheme, "both") == 0) {
+        snprintf(line, sizeof(line), "X-API-Key: %s", key);
+        hdr = curl_slist_append(hdr, line);
+    }
+    return hdr;
+}
+
 /* 返回 0=拿到结果，-1=网络/解析失败（调用方转入 SERP 兜底）。 */
 static int provider_run(const char *query, int max, char *buf, size_t *len, int *count)
 {
     char ep[2048], key[512], enc[2048], url[4096];
-    char auth[640], apikey[640], scheme[16];
+    char scheme[16];
 
     if (!net_cfg_provider(ep, sizeof(ep), key, sizeof(key)))
         return -1;
@@ -461,18 +480,7 @@ static int provider_run(const char *query, int max, char *buf, size_t *len, int 
 
     struct curl_slist *hdr = curl_slist_append(NULL, "User-Agent: " WEB_SEARCH_UA);
     hdr = curl_slist_append(hdr, "Accept: application/json");
-    /* 只发配置指定的那一种鉴权头；both 是显式的兼容开关，none 允许
-     * 依赖 endpoint 内的令牌（如 ?key=）。 */
-    if (key[0] && strcmp(scheme, "none") != 0) {
-        if (strcmp(scheme, "bearer") == 0 || strcmp(scheme, "both") == 0) {
-            snprintf(auth, sizeof(auth), "Authorization: Bearer %s", key);
-            hdr = curl_slist_append(hdr, auth);
-        }
-        if (strcmp(scheme, "x-api-key") == 0 || strcmp(scheme, "both") == 0) {
-            snprintf(apikey, sizeof(apikey), "X-API-Key: %s", key);
-            hdr = curl_slist_append(hdr, apikey);
-        }
-    }
+    hdr = provider_auth_headers(hdr, key, scheme);
 
     net_http_req_t req;
     req.url = url;

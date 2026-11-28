@@ -20,15 +20,9 @@
 #include <string.h>
 #include <cjson/cJSON.h>
 
-static void node_fields(sched_dag_node_t *node, cJSON *nj, int *err)
+/* 重试与超时数值字段；非法或缺省保持结构体初值。 */
+static void node_limits(sched_dag_node_t *node, cJSON *nj)
 {
-    cJSON *goal = cJSON_GetObjectItem(nj, "goal");
-    node->goal =
-        AIRY_STRDUP(cJSON_IsString(goal) && goal->valuestring ? goal->valuestring : "");
-    cJSON *role = cJSON_GetObjectItem(nj, "role");
-    node->role = AIRY_STRDUP(cJSON_IsString(role) && role->valuestring ? role->valuestring
-                                                                       : AGENT_VOCAB_FALLBACK);
-
     cJSON *mretry = cJSON_GetObjectItem(nj, "max_retries");
     if (cJSON_IsNumber(mretry) && mretry->valuedouble > 0) {
         node->max_retries = (uint32_t)mretry->valuedouble;
@@ -40,6 +34,18 @@ static void node_fields(sched_dag_node_t *node, cJSON *nj, int *err)
     cJSON *timeout = cJSON_GetObjectItem(nj, "timeout_ms");
     if (cJSON_IsNumber(timeout) && timeout->valuedouble > 0)
         node->exec_timeout_ms = (uint32_t)timeout->valuedouble;
+}
+
+static void node_fields(sched_dag_node_t *node, cJSON *nj, int *err)
+{
+    cJSON *goal = cJSON_GetObjectItem(nj, "goal");
+    node->goal =
+        AIRY_STRDUP(cJSON_IsString(goal) && goal->valuestring ? goal->valuestring : "");
+    cJSON *role = cJSON_GetObjectItem(nj, "role");
+    node->role = AIRY_STRDUP(cJSON_IsString(role) && role->valuestring ? role->valuestring
+                                                                       : AGENT_VOCAB_FALLBACK);
+
+    node_limits(node, nj);
 
     cJSON *validator = cJSON_GetObjectItem(nj, "validator");
     if (cJSON_IsObject(validator)) {
@@ -97,6 +103,39 @@ static void sched_dag_validate_deps(sched_dag_t *dag, int *err)
 
 /* Kahn topological sort: nodes whose dependencies are all processed get
  * marked; if not every node is processed a dependency cycle exists. */
+/* 按 id 取节点下标；不存在返回 SIZE_MAX。 */
+static size_t dag_node_index(const sched_dag_t *dag, const char *id)
+{
+    for (size_t j = 0; j < dag->node_count; j++) {
+        if (strcmp(dag->nodes[j]->id, id) == 0)
+            return j;
+    }
+    return SIZE_MAX;
+}
+
+/* 入度统计：依赖项在图中存在才计数（悬空依赖按已满足处理）。 */
+static void dag_indegree(const sched_dag_t *dag, size_t *indeg)
+{
+    for (size_t i = 0; i < dag->node_count; i++) {
+        for (size_t k = 0; k < dag->nodes[i]->dep_count; k++) {
+            size_t j = dag_node_index(dag, dag->nodes[i]->depends[k]);
+            if (j != SIZE_MAX)
+                indeg[i]++;
+        }
+    }
+}
+
+/* 就绪判定：所有存在的依赖均已被拓扑消解。 */
+static int dag_node_ready(const sched_dag_t *dag, const size_t *indeg, size_t i)
+{
+    for (size_t k = 0; k < dag->nodes[i]->dep_count; k++) {
+        size_t j = dag_node_index(dag, dag->nodes[i]->depends[k]);
+        if (j != SIZE_MAX && indeg[j] != SIZE_MAX)
+            return 0;
+    }
+    return 1;
+}
+
 static void sched_dag_detect_cycle(sched_dag_t *dag, int *err)
 {
     size_t *indeg = (size_t *)AIRY_CALLOC(dag->node_count, sizeof(size_t));
@@ -105,16 +144,7 @@ static void sched_dag_detect_cycle(sched_dag_t *dag, int *err)
         return;
     }
 
-    for (size_t i = 0; i < dag->node_count; i++) {
-        for (size_t k = 0; k < dag->nodes[i]->dep_count; k++) {
-            for (size_t j = 0; j < dag->node_count; j++) {
-                if (strcmp(dag->nodes[j]->id, dag->nodes[i]->depends[k]) == 0) {
-                    indeg[i]++;
-                    break;
-                }
-            }
-        }
-    }
+    dag_indegree(dag, indeg);
 
     size_t processed = 0;
     int progressed = 1;
@@ -123,17 +153,7 @@ static void sched_dag_detect_cycle(sched_dag_t *dag, int *err)
         for (size_t i = 0; i < dag->node_count; i++) {
             if (indeg[i] == SIZE_MAX)
                 continue;
-            int all_ok = 1;
-            for (size_t k = 0; k < dag->nodes[i]->dep_count && all_ok; k++) {
-                for (size_t j = 0; j < dag->node_count; j++) {
-                    if (strcmp(dag->nodes[j]->id, dag->nodes[i]->depends[k]) == 0) {
-                        if (indeg[j] != SIZE_MAX)
-                            all_ok = 0;
-                        break;
-                    }
-                }
-            }
-            if (all_ok) {
+            if (dag_node_ready(dag, indeg, i)) {
                 indeg[i] = SIZE_MAX;
                 processed++;
                 progressed = 1;

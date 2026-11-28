@@ -35,12 +35,80 @@ static gateway_business_ctx_t *g_biz_ctx = NULL;
 static gateway_entry_ctx_t g_entry_ctx;
 static gw_proto_router_t *g_proto_router = NULL;
 
+/* 服务创建、初始化、路由接线与启动；失败返回 -1（清理交给 main 的 fail 路径）。 */
+static int gw_boot_service(const gateway_service_config_t *config, bool *started)
+{
+    airy_err_t err = gateway_service_create(&g_service, config);
+    if (err == AIRY_SUCCESS)
+        err = gateway_service_init(g_service);
+    if (err != AIRY_SUCCESS) {
+        SVC_LOG_ERROR("service create/init failed (err=%d)", err);
+        return -1;
+    }
+
+    /* namespace 独占性门禁：冲突 fail-closed 拒启。 */
+    if (gw_cap_ns_validate() != 0) {
+        SVC_LOG_ERROR("cap registry namespace ownership check failed, "
+                      "refusing to start gateway");
+        return -1;
+    }
+
+    g_biz_ctx = gateway_business_ctx_create();
+    if (!g_biz_ctx) {
+        SVC_LOG_ERROR("Failed to create business handler context");
+        return -1;
+    }
+
+    gateway_business_ctx_set_shutdown_cb(g_biz_ctx, gw_rpc_stop, &g_running);
+
+    gw_acl_register_defaults();
+
+    g_proto_router = gw_proto_router_create();
+    if (!g_proto_router) {
+        SVC_LOG_ERROR("Failed to create protocol router");
+        return -1;
+    }
+    if (gw_proto_wire(g_proto_router, g_biz_ctx) != 0) {
+        SVC_LOG_ERROR("Protocol router init/wiring failed");
+        return -1;
+    }
+
+    g_entry_ctx.biz_ctx = g_biz_ctx;
+    g_entry_ctx.router = g_proto_router;
+    err = gateway_service_set_handler(g_service, gateway_protocol_entry, &g_entry_ctx);
+    if (err != AIRY_SUCCESS) {
+        SVC_LOG_ERROR("Failed to register protocol entry handler (err=%d)", err);
+        return -1;
+    }
+    SVC_LOG_INFO("Protocol entry handler registered (MCP/LLM-API/A2A/JSON-RPC)");
+
+    err = gateway_service_start(g_service);
+    if (err != AIRY_SUCCESS) {
+        SVC_LOG_ERROR("Failed to start service (err=%d)", err);
+        return -1;
+    }
+    *started = true;
+    return 0;
+}
+
+/* 主循环：服务意外停止即退出；否则按秒心跳。 */
+static void gw_wait_loop(void)
+{
+    while (atomic_load_explicit(&g_running, memory_order_acquire)) {
+        if (!gateway_service_is_running(g_service)) {
+            SVC_LOG_WARN("Gateway service stopped unexpectedly");
+            break;
+        }
+        airy_sleep_ms(1000);
+        gw_health_tick(g_service);
+    }
+}
+
 int main(int argc, char *argv[])
 {
     gateway_service_config_t config;
     bool daemonize = false;
     bool started = false;
-    airy_err_t err;
 
     airy_sock_init();
 
@@ -76,69 +144,11 @@ int main(int argc, char *argv[])
 
     SVC_LOG_INFO("Gateway service starting...");
 
-    err = gateway_service_create(&g_service, &config);
-    if (err == AIRY_SUCCESS)
-        err = gateway_service_init(g_service);
-    if (err != AIRY_SUCCESS) {
-        SVC_LOG_ERROR("service create/init failed (err=%d)", err);
+    if (gw_boot_service(&config, &started) != 0)
         goto fail;
-    }
-
-    /* namespace 独占性门禁：冲突 fail-closed 拒启。 */
-    if (gw_cap_ns_validate() != 0) {
-        SVC_LOG_ERROR("cap registry namespace ownership check failed, "
-                      "refusing to start gateway");
-        goto fail;
-    }
-
-    g_biz_ctx = gateway_business_ctx_create();
-    if (!g_biz_ctx) {
-        SVC_LOG_ERROR("Failed to create business handler context");
-        goto fail;
-    }
-
-    gateway_business_ctx_set_shutdown_cb(g_biz_ctx, gw_rpc_stop, &g_running);
-
-    gw_acl_register_defaults();
-
-    g_proto_router = gw_proto_router_create();
-    if (!g_proto_router) {
-        SVC_LOG_ERROR("Failed to create protocol router");
-        goto fail;
-    }
-    if (gw_proto_wire(g_proto_router, g_biz_ctx) != 0) {
-        SVC_LOG_ERROR("Protocol router init/wiring failed");
-        goto fail;
-    }
-
-    g_entry_ctx.biz_ctx = g_biz_ctx;
-    g_entry_ctx.router = g_proto_router;
-    err = gateway_service_set_handler(g_service, gateway_protocol_entry,
-                                      &g_entry_ctx);
-    if (err != AIRY_SUCCESS) {
-        SVC_LOG_ERROR("Failed to register protocol entry handler (err=%d)", err);
-        goto fail;
-    }
-    SVC_LOG_INFO("Protocol entry handler registered (MCP/LLM-API/A2A/JSON-RPC)");
-
-    err = gateway_service_start(g_service);
-    if (err != AIRY_SUCCESS) {
-        SVC_LOG_ERROR("Failed to start service (err=%d)", err);
-        goto fail;
-    }
-    started = true;
 
     gw_sd_announce(g_service);
-
-    while (atomic_load_explicit(&g_running, memory_order_acquire)) {
-        if (!gateway_service_is_running(g_service)) {
-            SVC_LOG_WARN("Gateway service stopped unexpectedly");
-            break;
-        }
-
-        airy_sleep_ms(1000);
-        gw_health_tick(g_service);
-    }
+    gw_wait_loop();
 
 fail: /* early-start failures fall through with started=false */
     gw_teardown(g_service, g_proto_router, g_biz_ctx, started);

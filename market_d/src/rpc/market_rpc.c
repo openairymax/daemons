@@ -389,6 +389,40 @@ static void handle_get_stats(int id, airy_sock_t client_fd)
  * params.skill object, persists to $AIRY_HOME/agents or $AIRY_HOME/skills
  * and returns the install path.
  */
+/* 从 params 里挑出发布目标：agent 优先，其次 skill；同时回填 id 与版本。 */
+static void publish_target(cJSON *agent_json, cJSON *skill_json, bool *is_agent,
+                           const char **id_str, const char **version)
+{
+    *is_agent = agent_json != NULL;
+    *version = "latest";
+    if (*is_agent) {
+        *id_str = get_string_field(agent_json, "agent_id", NULL);
+        *version = get_string_field(agent_json, "version", "latest");
+    } else {
+        *id_str = get_string_field(skill_json, "skill_id", NULL);
+        *version = get_string_field(skill_json, "version", "latest");
+    }
+}
+
+/* 成功回执；字段与既有一致，缺省字段不写。 */
+static void publish_reply_ok(airy_sock_t client_fd, int id, bool is_agent, const char *id_str,
+                             const char *version, const install_result_t *result)
+{
+    cJSON *resp = cJSON_CreateObject();
+    cJSON_AddStringToObject(resp, "status", "published");
+    cJSON_AddStringToObject(resp, "type", is_agent ? "agent" : "skill");
+    cJSON_AddStringToObject(resp, "id", id_str);
+    cJSON_AddStringToObject(resp, "published_version",
+                            result->installed_version ? result->installed_version : version);
+    if (result->message)
+        cJSON_AddStringToObject(resp, "message", result->message);
+    if (result->install_path)
+        cJSON_AddStringToObject(resp, "install_path", result->install_path);
+    JSONRPC_SEND_SUCCESS(client_fd, resp, id);
+    SVC_LOG_INFO("market.publish OK: %s=%s@%s path=%s", is_agent ? "agent" : "skill", id_str,
+                 version, result->install_path ? result->install_path : "?");
+}
+
 static void handle_publish(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *agent_json = jsonrpc_get_object_param(params, "agent");
@@ -401,17 +435,10 @@ static void handle_publish(cJSON *params, int id, airy_sock_t client_fd)
     req.force_update = get_bool_field(params, "force_update", false);
     req.install_path = (char *)get_string_field(params, "install_path", NULL);
 
-    bool is_agent = agent_json != NULL;
+    bool is_agent = false;
     const char *id_str = NULL;
-    const char *version = "latest";
-
-    if (is_agent) {
-        id_str = get_string_field(agent_json, "agent_id", NULL);
-        version = get_string_field(agent_json, "version", "latest");
-    } else {
-        id_str = get_string_field(skill_json, "skill_id", NULL);
-        version = get_string_field(skill_json, "version", "latest");
-    }
+    const char *version = NULL;
+    publish_target(agent_json, skill_json, &is_agent, &id_str, &version);
     JSONRPC_REQUIRE(id_str, client_fd,
                     is_agent ? "Missing agent_id" : "Missing skill_id", id);
     req.id = (char *)id_str;
@@ -426,19 +453,7 @@ static void handle_publish(cJSON *params, int id, airy_sock_t client_fd)
         SVC_LOG_ERROR("market.publish failed: %s=%s@%s (error=%d)", is_agent ? "agent" : "skill",
                       id_str, version, ret);
     } else {
-        cJSON *resp = cJSON_CreateObject();
-        cJSON_AddStringToObject(resp, "status", "published");
-        cJSON_AddStringToObject(resp, "type", is_agent ? "agent" : "skill");
-        cJSON_AddStringToObject(resp, "id", id_str);
-        cJSON_AddStringToObject(resp, "published_version",
-                                result->installed_version ? result->installed_version : version);
-        if (result->message)
-            cJSON_AddStringToObject(resp, "message", result->message);
-        if (result->install_path)
-            cJSON_AddStringToObject(resp, "install_path", result->install_path);
-        JSONRPC_SEND_SUCCESS(client_fd, resp, id);
-        SVC_LOG_INFO("market.publish OK: %s=%s@%s path=%s", is_agent ? "agent" : "skill", id_str,
-                     version, result->install_path ? result->install_path : "?");
+        publish_reply_ok(client_fd, id, is_agent, id_str, version, result);
     }
 
     if (result) {

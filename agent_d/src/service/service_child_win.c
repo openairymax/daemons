@@ -196,36 +196,118 @@ static int win_find_python(char *out, size_t cap, int *use_launcher)
 
 /* ── launch ──────────────────────────────────────────────────────────────── */
 
+static int win_build_cmd(win_cmd_t *cmd, const char *exe, const char *spec, int run_python,
+                         int use_launcher)
+{
+    int bad = 0;
+    bad |= cmd_append_arg(cmd, exe);
+    if (run_python) {
+        if (use_launcher)
+            bad |= cmd_append_arg(cmd, "-3");
+        bad |= cmd_append_arg(cmd, "-m");
+        bad |= cmd_append_arg(cmd, "airymax_agents.runner");
+    }
+    bad |= cmd_append_arg(cmd, "--spec");
+    bad |= cmd_append_arg(cmd, spec);
+    return bad;
+}
+
+static int win_make_pipes(SECURITY_ATTRIBUTES *sa, HANDLE *in_r, HANDLE *in_w, HANDLE *out_r,
+                          HANDLE *out_w)
+{
+    if (!CreatePipe(in_r, in_w, sa, 0))
+        return -1;
+    if (!CreatePipe(out_r, out_w, sa, 0))
+        return -1;
+    /* Parent ends must not be inherited by the child. */
+    if (!SetHandleInformation(*in_w, HANDLE_FLAG_INHERIT, 0) ||
+        !SetHandleInformation(*out_r, HANDLE_FLAG_INHERIT, 0))
+        return -1;
+    return 0;
+}
+
+/* stderr -> <airy_log_dir>/agent_<id>.log, same file the POSIX transport uses,
+ * so log retention (agent_logs_prune) covers both. */
+static HANDLE win_open_child_log(const char *agent_id, SECURITY_ATTRIBUTES *sa)
+{
+    char log_path[AIRY_PATH_MAX];
+    HANDLE h;
+    agent_child_log_path(agent_id, log_path, sizeof(log_path));
+    h = CreateFileA(log_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, sa,
+                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        SVC_LOG_WARN("Agent child log open failed: agent_id=%s, path=%s", agent_id, log_path);
+    return h;
+}
+
+/* CREATE_SUSPENDED: assign to the job object before the child can fork
+ * grandchildren, so KILL_ON_JOB_CLOSE always covers the whole tree. */
+static HANDLE win_assign_job(PROCESS_INFORMATION *pi)
+{
+    HANDLE job_tmp = CreateJobObjectA(NULL, NULL);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli;
+
+    if (!job_tmp)
+        return NULL;
+    ZeroMemory(&jeli, sizeof(jeli));
+    jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (SetInformationJobObject(job_tmp, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli)) &&
+        AssignProcessToJobObject(job_tmp, pi->hProcess))
+        return job_tmp;
+    CloseHandle(job_tmp);
+    return NULL;
+}
+
+static void win_launch_cleanup(int ok, DWORD win_err, const char *agent_id, const char *exe,
+                               PROCESS_INFORMATION *pi, HANDLE *in_r, HANDLE *in_w,
+                               HANDLE *out_r, HANDLE *out_w, HANDLE *err_h,
+                               HANDLE *orphan_job, int *fd_in, int *fd_out)
+{
+    if (!ok) {
+        int kill_in = *fd_in, kill_out = *fd_out;
+        long dead_pid = (long)pi->dwProcessId;
+        int want_kill = (dead_pid > 0);
+        *fd_in = -1;
+        *fd_out = -1;
+        if (want_kill)
+            agent_kill_and_reap(&dead_pid, &kill_in, &kill_out);
+        else {
+            if (kill_in >= 0)
+                _close(kill_in);
+            if (kill_out >= 0)
+                _close(kill_out);
+        }
+        if (win_err != 0)
+            SVC_LOG_WARN("Agent child start failed: agent_id=%s, exe=%s, err=%lu", agent_id, exe,
+                         (unsigned long)win_err);
+    }
+    if (pi->hThread)
+        CloseHandle(pi->hThread);
+    if (pi->hProcess)
+        CloseHandle(pi->hProcess);
+    if (*in_r)
+        CloseHandle(*in_r);
+    if (*in_w)
+        CloseHandle(*in_w);
+    if (*out_r)
+        CloseHandle(*out_r);
+    if (*out_w)
+        CloseHandle(*out_w);
+    if (*err_h != INVALID_HANDLE_VALUE)
+        CloseHandle(*err_h);
+    /* Aborted launch with a full slot table: the job stayed out of the table,
+     * so release it here (KILL_ON_JOB_CLOSE is harmless now that the child is
+     * being terminated). On the success path it is intentionally kept. */
+    if (!ok && *orphan_job)
+        CloseHandle(*orphan_job);
+}
+
 static int win_launch(const char *spec, const char *agent_id, const char *exe, int run_python,
                       int use_launcher, long *out_pid, int *out_stdin, int *out_stdout)
 {
     char *cmd_buf = (char *)AIRY_MALLOC(WIN_CMD_MAX);
-    if (!cmd_buf)
-        return -1;
-    win_cmd_t cmd = {cmd_buf, 0, WIN_CMD_MAX};
-    cmd_buf[0] = '\0';
-
-    int bad = 0;
-    bad |= cmd_append_arg(&cmd, exe);
-    if (run_python) {
-        if (use_launcher)
-            bad |= cmd_append_arg(&cmd, "-3");
-        bad |= cmd_append_arg(&cmd, "-m");
-        bad |= cmd_append_arg(&cmd, "airymax_agents.runner");
-    }
-    bad |= cmd_append_arg(&cmd, "--spec");
-    bad |= cmd_append_arg(&cmd, spec);
-    if (bad) {
-        AIRY_FREE(cmd_buf);
-        SVC_LOG_WARN("Agent child command line too long: agent_id=%s", agent_id);
-        return -1;
-    }
-
+    win_cmd_t cmd;
     SECURITY_ATTRIBUTES sa;
-    ZeroMemory(&sa, sizeof(sa));
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
-
     HANDLE in_r = NULL, in_w = NULL, out_r = NULL, out_w = NULL;
     HANDLE err_h = INVALID_HANDLE_VALUE;
     /* Declared before the first goto so the done: cleanup never reads an
@@ -233,28 +315,33 @@ static int win_launch(const char *spec, const char *agent_id, const char *exe, i
     HANDLE job = NULL;
     HANDLE orphan_job = NULL;
     PROCESS_INFORMATION pi;
-    ZeroMemory(&pi, sizeof(pi));
     DWORD win_err = 0;
     int fd_in = -1, fd_out = -1;
     int ok = 0;
 
-    if (!CreatePipe(&in_r, &in_w, &sa, 0))
-        goto done;
-    if (!CreatePipe(&out_r, &out_w, &sa, 0))
-        goto done;
-    /* Parent ends must not be inherited by the child. */
-    if (!SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0) ||
-        !SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0))
+    if (!cmd_buf)
+        return -1;
+    cmd.cap = WIN_CMD_MAX;
+    cmd.len = 0;
+    cmd.buf = cmd_buf;
+    cmd_buf[0] = '\0';
+
+    if (win_build_cmd(&cmd, exe, spec, run_python, use_launcher)) {
+        AIRY_FREE(cmd_buf);
+        SVC_LOG_WARN("Agent child command line too long: agent_id=%s", agent_id);
+        return -1;
+    }
+
+    ZeroMemory(&sa, sizeof(sa));
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    ZeroMemory(&pi, sizeof(pi));
+
+    if (win_make_pipes(&sa, &in_r, &in_w, &out_r, &out_w) != 0)
         goto done;
 
-    /* stderr -> <airy_log_dir>/agent_<id>.log, same file the POSIX transport
-     * uses, so log retention (agent_logs_prune) covers both. */
-    char log_path[AIRY_PATH_MAX];
-    agent_child_log_path(agent_id, log_path, sizeof(log_path));
-    err_h = CreateFileA(log_path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
-                        CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (err_h == INVALID_HANDLE_VALUE)
-        SVC_LOG_WARN("Agent child log open failed: agent_id=%s, path=%s", agent_id, log_path);
+    err_h = win_open_child_log(agent_id, &sa);
 
     STARTUPINFOA si;
     ZeroMemory(&si, sizeof(si));
@@ -264,8 +351,6 @@ static int win_launch(const char *spec, const char *agent_id, const char *exe, i
     si.hStdOutput = out_w;
     si.hStdError = (err_h != INVALID_HANDLE_VALUE) ? err_h : GetStdHandle(STD_ERROR_HANDLE);
 
-    /* CREATE_SUSPENDED: assign to the job object before the child can fork
-     * grandchildren, so KILL_ON_JOB_CLOSE always covers the whole tree. */
     DWORD flags = CREATE_NO_WINDOW | CREATE_SUSPENDED;
     if (!CreateProcessA(NULL, cmd_buf, NULL, NULL, TRUE, flags, NULL, NULL, &si, &pi)) {
         win_err = GetLastError();
@@ -281,19 +366,7 @@ static int win_launch(const char *spec, const char *agent_id, const char *exe, i
         err_h = INVALID_HANDLE_VALUE;
     }
 
-    HANDLE job_tmp = CreateJobObjectA(NULL, NULL);
-    if (job_tmp) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli;
-        ZeroMemory(&jeli, sizeof(jeli));
-        jeli.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if (SetInformationJobObject(job_tmp, JobObjectExtendedLimitInformation, &jeli,
-                                   sizeof(jeli)) &&
-            AssignProcessToJobObject(job_tmp, pi.hProcess)) {
-            job = job_tmp;
-        } else {
-            CloseHandle(job_tmp);
-        }
-    }
+    job = win_assign_job(&pi);
 
     if (win_child_register((long)pi.dwProcessId, pi.hProcess, job) == 0) {
         pi.hProcess = NULL; /* ownership handed to the table */
@@ -333,42 +406,8 @@ static int win_launch(const char *spec, const char *agent_id, const char *exe, i
     agent_logs_prune();
 
 done:
-    if (!ok) {
-        int kill_in = fd_in, kill_out = fd_out;
-        long dead_pid = (long)pi.dwProcessId;
-        fd_in = -1;
-        fd_out = -1;
-        if (dead_pid > 0) {
-            agent_kill_and_reap(&dead_pid, &kill_in, &kill_out);
-        } else {
-            if (kill_in >= 0)
-                _close(kill_in);
-            if (kill_out >= 0)
-                _close(kill_out);
-        }
-        if (win_err != 0)
-            SVC_LOG_WARN("Agent child start failed: agent_id=%s, exe=%s, err=%lu", agent_id, exe,
-                         (unsigned long)win_err);
-    }
-    if (pi.hThread)
-        CloseHandle(pi.hThread);
-    if (pi.hProcess)
-        CloseHandle(pi.hProcess);
-    if (in_r)
-        CloseHandle(in_r);
-    if (in_w)
-        CloseHandle(in_w);
-    if (out_r)
-        CloseHandle(out_r);
-    if (out_w)
-        CloseHandle(out_w);
-    if (err_h != INVALID_HANDLE_VALUE)
-        CloseHandle(err_h);
-    /* Aborted launch with a full slot table: the job stayed out of the table,
-     * so release it here (KILL_ON_JOB_CLOSE is harmless now that the child is
-     * being terminated). On the success path it is intentionally kept. */
-    if (!ok && orphan_job)
-        CloseHandle(orphan_job);
+    win_launch_cleanup(ok, win_err, agent_id, exe, &pi, &in_r, &in_w, &out_r, &out_w, &err_h,
+                       &orphan_job, &fd_in, &fd_out);
     AIRY_FREE(cmd_buf);
     return ok ? 0 : -1;
 }
