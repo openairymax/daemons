@@ -83,6 +83,12 @@ int net_http_get(const net_http_req_t *req, net_http_resp_t *resp);
  * 0=未配置。缓冲区内容在返回 0 时为空串。 */
 int net_cfg_provider(char *ep, size_t ep_cap, char *key, size_t key_cap);
 
+/* 读取 provider 鉴权方式 AIRY_WEB_SEARCH_AUTH：
+ *   bearer（缺省）/ x-api-key / both / none
+ * 返回 0=合法（scheme 写入缓冲区），-1=取值非法。
+ * 非法值必须 fail-closed：调用方不得降级为“不带鉴权”继续请求。 */
+int net_cfg_auth(char *scheme, size_t cap);
+
 /* 解析 provider 的 JSON 响应，按 "[N] title\n    url\n    snippet\n"
  * 写入 buf 并累计长度；返回提取到的条目数（0 表示无结果或非法 JSON）。 */
 int net_search_json(const char *json, int max, char *buf, size_t cap, size_t *len);

@@ -352,3 +352,23 @@ int net_cfg_provider(char *ep, size_t ep_cap, char *key, size_t key_cap)
         snprintf(key, key_cap, "%s", k);
     return 1;
 }
+
+int net_cfg_auth(char *scheme, size_t cap)
+{
+    const char *a = getenv("AIRY_WEB_SEARCH_AUTH");
+
+    if (scheme && cap)
+        scheme[0] = '\0';
+    if (!a || !a[0])
+        a = "bearer";
+    /* 只接受四种白名单取值：之前无论 endpoint 需要哪一种，key 都同时
+     * 以 Authorization 与 X-API-Key 两个头发送，既泄露凭据默认语义，也
+     * 会让只认其中一种的上游在另一端报鉴权失败。非法取值必须 fail-closed，
+     * 不能静默回落到缺省后照发。 */
+    if (strcmp(a, "bearer") != 0 && strcmp(a, "x-api-key") != 0 && strcmp(a, "both") != 0 &&
+        strcmp(a, "none") != 0)
+        return -1;
+    if (scheme && cap)
+        snprintf(scheme, cap, "%s", a);
+    return 0;
+}

@@ -5,7 +5,8 @@
  * @file test_web_search.c
  * @brief S-P1-06 验收：可配置搜索 provider 的配置读取与 JSON 结果解析。
  *
- * 覆盖：未配置/仅 endpoint/endpoint+key 三种环境状态；Brave、Serper、
+ * 覆盖：未配置/仅 endpoint/endpoint+key 三种环境状态；AIRY_WEB_SEARCH_AUTH
+ * 的四种合法取值与非法值 fail-closed；Brave、Serper、
  * Bing、根数组等常见响应外壳；非法 JSON、无结果外壳与 max_results 截断。
  * 不做真实网络请求。
  */
@@ -119,9 +120,43 @@ static void test_json_invalid(void)
     assert_int_equal(net_search_json(NULL, 8, buf, sizeof(buf), &len), 0);
 }
 
+static void test_auth_cfg(void)
+{
+    char scheme[16];
+
+    /* 缺省：bearer（与历史单 Bearer 行为兼容）。 */
+    set_env("AIRY_WEB_SEARCH_AUTH", NULL);
+    assert_int_equal(net_cfg_auth(scheme, sizeof(scheme)), 0);
+    assert_string_equal(scheme, "bearer");
+
+    set_env("AIRY_WEB_SEARCH_AUTH", "x-api-key");
+    assert_int_equal(net_cfg_auth(scheme, sizeof(scheme)), 0);
+    assert_string_equal(scheme, "x-api-key");
+
+    set_env("AIRY_WEB_SEARCH_AUTH", "both");
+    assert_int_equal(net_cfg_auth(scheme, sizeof(scheme)), 0);
+    assert_string_equal(scheme, "both");
+
+    set_env("AIRY_WEB_SEARCH_AUTH", "none");
+    assert_int_equal(net_cfg_auth(scheme, sizeof(scheme)), 0);
+    assert_string_equal(scheme, "none");
+
+    /* 非法取值必须 fail-closed：不得静默回落为缺省后照发凭据。 */
+    set_env("AIRY_WEB_SEARCH_AUTH", "basic");
+    assert_int_equal(net_cfg_auth(scheme, sizeof(scheme)), -1);
+    set_env("AIRY_WEB_SEARCH_AUTH", "Bearer");
+    assert_int_equal(net_cfg_auth(scheme, sizeof(scheme)), -1);
+    assert_int_equal(net_cfg_auth(NULL, 0), -1);
+
+    set_env("AIRY_WEB_SEARCH_AUTH", "bearer");
+    assert_int_equal(net_cfg_auth(NULL, 0), 0);
+    set_env("AIRY_WEB_SEARCH_AUTH", NULL);
+}
+
 int main(void)
 {
     test_provider_cfg();
+    test_auth_cfg();
     test_json_brave();
     test_json_serper_and_bing();
     test_json_array_and_limits();

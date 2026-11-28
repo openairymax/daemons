@@ -13,8 +13,10 @@
  *          AIRY_WEB_SEARCH_ENDPOINT  JSON API URL template containing %s for
  *                                    the URL-encoded query; without %s the
  *                                    query is appended as ?q=/&q=
- *          AIRY_WEB_SEARCH_KEY       optional credential, sent both as
- *                                    "Authorization: Bearer" and "X-API-Key"
+ *          AIRY_WEB_SEARCH_KEY       optional credential
+ *          AIRY_WEB_SEARCH_AUTH      how the key is sent: bearer (default),
+ *                                    x-api-key, both, or none; any other
+ *                                    value is rejected (fail-closed)
  *
  *        When a provider is configured but unreachable and the SERP
  *        fallback also fails, the tool returns an explicit offline error
@@ -445,11 +447,13 @@ static int provider_url(const char *ep, const char *enc, char *url, size_t cap)
 static int provider_run(const char *query, int max, char *buf, size_t *len, int *count)
 {
     char ep[2048], key[512], enc[2048], url[4096];
-    char auth[640], apikey[640];
+    char auth[640], apikey[640], scheme[16];
 
     if (!net_cfg_provider(ep, sizeof(ep), key, sizeof(key)))
         return -1;
     if (search_cfg_bad(ep, key))
+        return -1;
+    if (net_cfg_auth(scheme, sizeof(scheme)) != 0)
         return -1;
     builtin_url_encode(query, enc, sizeof(enc));
     if (provider_url(ep, enc, url, sizeof(url)) != 0)
@@ -457,11 +461,17 @@ static int provider_run(const char *query, int max, char *buf, size_t *len, int 
 
     struct curl_slist *hdr = curl_slist_append(NULL, "User-Agent: " WEB_SEARCH_UA);
     hdr = curl_slist_append(hdr, "Accept: application/json");
-    if (key[0]) {
-        snprintf(auth, sizeof(auth), "Authorization: Bearer %s", key);
-        snprintf(apikey, sizeof(apikey), "X-API-Key: %s", key);
-        hdr = curl_slist_append(hdr, auth);
-        hdr = curl_slist_append(hdr, apikey);
+    /* 只发配置指定的那一种鉴权头；both 是显式的兼容开关，none 允许
+     * 依赖 endpoint 内的令牌（如 ?key=）。 */
+    if (key[0] && strcmp(scheme, "none") != 0) {
+        if (strcmp(scheme, "bearer") == 0 || strcmp(scheme, "both") == 0) {
+            snprintf(auth, sizeof(auth), "Authorization: Bearer %s", key);
+            hdr = curl_slist_append(hdr, auth);
+        }
+        if (strcmp(scheme, "x-api-key") == 0 || strcmp(scheme, "both") == 0) {
+            snprintf(apikey, sizeof(apikey), "X-API-Key: %s", key);
+            hdr = curl_slist_append(hdr, apikey);
+        }
     }
 
     net_http_req_t req;
@@ -565,11 +575,15 @@ int web_search_tool(const char *params_json, uint32_t timeout_ms, tool_result_t 
         max_results = BUILTIN_WEBSEARCH_MAX;
 
     char ep[2048], key[512];
+    char auth_scheme[16];
     int has_provider = net_cfg_provider(ep, sizeof(ep), key, sizeof(key));
     if (has_provider && search_cfg_bad(ep, key))
         return btool_fail(res, AIRY_ERR_INVALID_PARAM,
                           "Invalid AIRY_WEB_SEARCH_ENDPOINT/KEY (endpoint must be http(s) "
                           "without quotes; key must be token-safe)");
+    if (has_provider && net_cfg_auth(auth_scheme, sizeof(auth_scheme)) != 0)
+        return btool_fail(res, AIRY_ERR_INVALID_PARAM,
+                          "Invalid AIRY_WEB_SEARCH_AUTH (allowed: bearer, x-api-key, both, none)");
 
     char *buf = (char *)AIRY_CALLOC(BUILTIN_OUTPUT_CAP, 1);
     if (!buf) return btool_fail(res, AIRY_ERR_OUT_OF_MEMORY, "Out of memory");
