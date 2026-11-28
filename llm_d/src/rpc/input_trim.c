@@ -181,7 +181,10 @@ size_t llm_trim_messages(llm_message_t *msgs, size_t count, uint32_t budget_toke
     }
 
     size_t kept = count - start;
-    AIRY_MEMCPY(msgs + sys, msgs + start, kept * sizeof(*msgs));
+    /* 源区间 [start, count) 与目标区间 [sys, sys+kept) 在 sys<start 时重叠，
+     * 必须走 memmove 语义。macOS libSystem 的 memcpy 会检测重叠区间并
+     * 直接终止进程（Linux glibc 静默按正向复制，故旧实现在 CI 只在 macOS 红）。 */
+    AIRY_MEMMOVE(msgs + sys, msgs + start, kept * sizeof(*msgs));
     AIRY_MEMSET(msgs + sys + kept, 0, (start - sys) * sizeof(*msgs));
     return start - sys;
 }
