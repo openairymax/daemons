@@ -26,6 +26,7 @@
 #include "daemon_main.h"
 #include "daemon_platform_ext.h"
 #include "compat.h"
+#include "platform.h"
 
 #include <signal.h>
 #include <stdint.h>
@@ -182,6 +183,22 @@ static void daemon_cleanup(daemon_bootstrap_sd_t *bsd,
     SVC_LOG_WARN("Service stopped");
 }
 
+/* 主日志落盘路径：目录由 AIRY_LOG_DIR 决定（未设置时平台层回落到安装根
+ * 派生），与启动器/监督者读取根同源。缓冲必须静态——log_init 只保存指针，
+ * 栈缓冲会在返回后悬空。 */
+static char g_daemon_log_path[AIRY_PATH_MAX];
+
+static const char *daemon_log_file_path(const char *daemon)
+{
+    const char *dir = airy_log_dir();
+    if (!dir || dir[0] == '\0' || !daemon || daemon[0] == '\0')
+        return NULL;
+    if (airy_mkdir_p(dir) != 0)
+        return NULL;
+    snprintf(g_daemon_log_path, sizeof(g_daemon_log_path), "%s/%s.log", dir, daemon);
+    return g_daemon_log_path;
+}
+
 int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
 {
     const char *config_path = NULL;
@@ -212,7 +229,15 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
      * 在而内容空，排障时比没有文件更误导。收紧仍可由 AIRY_LOG_LEVEL 覆盖。 */
     log_cfg.level =
         (dbg && dbg[0] == '1') ? LOG_LEVEL_DEBUG : LOG_LEVEL_INFO;
-    log_cfg.outputs = (1u << LOG_OUTPUT_CONSOLE);
+    /* 主日志同时落盘到 AIRY_LOG_DIR/<daemon>.log：stdout/stderr 由监督者
+     * 重定向到 *.out，只依赖重定向会让“用户显式设置 AIRY_LOG_DIR”与 C 日志
+     * 写入位置脱节。目录不可写时退回仅控制台，不阻断启动。 */
+    log_cfg.outputs = (1u << LOG_OUTPUT_CONSOLE) | (1u << LOG_OUTPUT_FILE);
+    log_cfg.max_file_size = 10 * 1024 * 1024;
+    log_cfg.max_backup_count = 5;
+    log_cfg.file_path = daemon_log_file_path(boot->daemon);
+    if (!log_cfg.file_path)
+        log_cfg.outputs &= ~(1u << LOG_OUTPUT_FILE);
     log_init(&log_cfg);
     atexit(log_cleanup);
     /* 致命信号现场落盘（stderr 已被启动方重定向到服务日志）：进程静默
