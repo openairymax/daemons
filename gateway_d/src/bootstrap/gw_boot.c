@@ -23,6 +23,7 @@
 #include "gateway_service.h"
 #include "gateway_business_handler.h"
 #include "gateway_biz_internal.h"
+#include "gateway_cap_registry.h"
 #include "gateway_d_internal.h"
 #include "logging.h"
 #include "daemon_platform_ext.h"
@@ -109,6 +110,62 @@ void gw_sig_install(atomic_int *running)
     signal(SIGPIPE, SIG_IGN);
     signal(SIGUSR1, gw_log_toggle);
 #endif
+}
+
+int gw_service_bringup(gateway_service_t *service, const gateway_service_config_t *config,
+                       gateway_business_ctx_t **biz, gw_proto_router_t **router,
+                       gateway_entry_ctx_t *entry, bool *started)
+{
+    airy_err_t err = gateway_service_create(service, config);
+    if (err == AIRY_SUCCESS)
+        err = gateway_service_init(*service);
+    if (err != AIRY_SUCCESS) {
+        SVC_LOG_ERROR("service create/init failed (err=%d)", err);
+        return -1;
+    }
+
+    /* namespace 独占性门禁：冲突 fail-closed 拒启。 */
+    if (gw_cap_ns_validate() != 0) {
+        SVC_LOG_ERROR("cap registry namespace ownership check failed, "
+                      "refusing to start gateway");
+        return -1;
+    }
+
+    *biz = gateway_business_ctx_create();
+    if (!*biz) {
+        SVC_LOG_ERROR("Failed to create business handler context");
+        return -1;
+    }
+    gateway_business_ctx_set_shutdown_cb(*biz, gw_rpc_stop, s_running);
+
+    gw_acl_register_defaults();
+
+    *router = gw_proto_router_create();
+    if (!*router) {
+        SVC_LOG_ERROR("Failed to create protocol router");
+        return -1;
+    }
+    if (gw_proto_wire(*router, *biz) != 0) {
+        SVC_LOG_ERROR("Protocol router init/wiring failed");
+        return -1;
+    }
+
+    entry->biz_ctx = *biz;
+    entry->router = *router;
+    err = gateway_service_set_handler(*service, gateway_protocol_entry, entry);
+    if (err != AIRY_SUCCESS) {
+        SVC_LOG_ERROR("Failed to register protocol entry handler (err=%d)", err);
+        return -1;
+    }
+    SVC_LOG_INFO("Protocol entry handler registered (MCP/LLM-API/A2A/JSON-RPC)");
+
+    err = gateway_service_start(*service);
+    if (err != AIRY_SUCCESS) {
+        SVC_LOG_ERROR("Failed to start service (err=%d)", err);
+        return -1;
+    }
+    *started = true;
+    return 0;
 }
 
 void gw_rpc_stop(void *user_data)
