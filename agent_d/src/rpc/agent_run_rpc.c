@@ -166,6 +166,27 @@ static void run_send_fail(airy_sock_t fd, int id, const char *detail, const cJSO
     AIRY_FREE(resp);
 }
 
+/* O-108：取消分支必须把原因写进错误对象，不得只回固定文案。
+ * 原因取引擎 result 的 stop_reason，发起者取 cancelled_by（若引擎提供）。 */
+static void run_send_cancel(airy_sock_t fd, int id, const cJSON *result)
+{
+    const char *reason = AIRY_RS_STOP_CANCELLED;
+    cJSON *data = cJSON_CreateObject();
+    const cJSON *sr = result ? cJSON_GetObjectItem(result, AIRY_RS_K_STOP_REASON) : NULL;
+    const cJSON *by = result ? cJSON_GetObjectItem(result, AIRY_RS_K_CANCELLED_BY) : NULL;
+
+    if (cJSON_IsString(sr) && sr->valuestring && sr->valuestring[0])
+        reason = sr->valuestring;
+    if (data) {
+        cJSON_AddStringToObject(data, AIRY_RS_K_REASON, reason);
+        if (cJSON_IsString(by) && by->valuestring && by->valuestring[0])
+            cJSON_AddStringToObject(data, AIRY_RS_K_CANCELLED_BY, by->valuestring);
+    }
+    run_send_fail(fd, id, "Request cancelled by user", data);
+    if (data)
+        cJSON_Delete(data);
+}
+
 /* agent.run 请求处理：解析 params -> 引擎 -> 组装响应。 */
 static void handle_run(cJSON *params, int id, airy_sock_t client_fd)
 {
@@ -178,7 +199,7 @@ static void handle_run(cJSON *params, int id, airy_sock_t client_fd)
                                a.agent_file, a.session_id, a.rounds, a.resume_token, NULL,
                                NULL, &result);
     if (rc == 1) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Request cancelled by user", id);
+        run_send_cancel(client_fd, id, result);
         cJSON_Delete(result);
         return;
     }
@@ -395,7 +416,7 @@ static int task_needs_criteria(const task_args_t *a, const agent_run_task_meta_t
 static void task_finish_sync(airy_sock_t fd, int id, int rc, cJSON *result)
 {
     if (rc == 1) {
-        JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR, "Request cancelled by user", id);
+        run_send_cancel(fd, id, result);
         cJSON_Delete(result);
         return;
     }

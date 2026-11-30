@@ -14,15 +14,42 @@
 
 #include "svc_sched_d.h"
 
+#include "airy_memory.h"
 #include "roadmap/roadmap_rpc.h"
 #include "sched_daemon_internal.h"
 #include "svc_logger.h"
 
+#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 
 /* 服务单例：机制层经钩子间接驱动，不直接访问 */
 sched_service_t *g_service = NULL;
+
+/* O-65：健康检查/统计上报周期（来自 sched_config_t，供周期定时器消费） */
+static uint32_t g_health_iv_ms = 0;
+static uint32_t g_stats_iv_ms = 0;
+
+static void sched_health_tick(airy_event_loop_t *loop, uint64_t timer_id, void *user_data)
+{
+    (void)loop;
+    (void)timer_id;
+    bool healthy = false;
+    if (sched_service_health_check((sched_service_t *)user_data, &healthy) == AIRY_SUCCESS &&
+        !healthy)
+        SVC_LOG_WARN("sched: periodic health check reports unhealthy");
+}
+
+static void sched_stats_tick(airy_event_loop_t *loop, uint64_t timer_id, void *user_data)
+{
+    (void)loop;
+    (void)timer_id;
+    void *stats = NULL;
+    if (sched_service_get_stats((sched_service_t *)user_data, &stats) == AIRY_SUCCESS && stats) {
+        SVC_LOG_INFO("sched: periodic stats %s", (const char *)stats);
+        AIRY_FREE(stats);
+    }
+}
 
 #define SCHED_CONFIG_DEFAULT "agentrt/manager/service/sched_d/sched.yaml"
 
@@ -62,6 +89,8 @@ int svc_prepare(const char *config_path)
                              .dag_batch_size = 0,
                              .dag_fatal_cascade = true};
     sched_env_apply(&config);
+    g_health_iv_ms = config.health_check_interval_ms;
+    g_stats_iv_ms = config.stats_report_interval_ms;
 
     SVC_LOG_INFO("Scheduler service starting, manager=%s", config_path);
     int ret = sched_service_create(&config, &g_service);
@@ -80,12 +109,22 @@ int svc_prepare(const char *config_path)
 
 int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
 {
-    (void)driver;
     (void)bsd;
     sched_service_set_executor(g_service, sched_dispatch_executor);
     if (sched_service_start_workers(g_service) != AIRY_SUCCESS) {
         SVC_LOG_ERROR("Failed to start scheduler worker thread");
         return -1;
+    }
+    /* O-65：把 health/stats 周期字段真正挂到事件循环定时器上。 */
+    if (driver && g_service) {
+        if (g_health_iv_ms > 0 &&
+            daemon_event_driver_add_timer(driver, g_health_iv_ms, sched_health_tick,
+                                          g_service) == 0)
+            SVC_LOG_WARN("sched: failed to register health-check timer");
+        if (g_stats_iv_ms > 0 &&
+            daemon_event_driver_add_timer(driver, g_stats_iv_ms, sched_stats_tick,
+                                          g_service) == 0)
+            SVC_LOG_WARN("sched: failed to register stats-report timer");
     }
     return 0;
 }

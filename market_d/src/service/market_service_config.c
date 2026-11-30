@@ -45,8 +45,7 @@ static void collect_ids(const cJSON *node, char ids[][128], int cap, int *count)
         collect_ids(child, ids, cap, count);
 }
 
-/* 下载索引到 out：0 成功；1 下载失败（已记 WARN，调用方按无害路径返回）；
- * 负值为 fork 等致命错误（已入错误栈）。 */
+/* 下载索引到 out：0 成功；负值为下载/fork 等错误（已入错误栈）。 */
 static int sync_download(const char *url, const char *out)
 {
 #ifdef _WIN32
@@ -70,19 +69,18 @@ static int sync_download(const char *url, const char *out)
 #endif
     if (ret != 0) {
         SVC_LOG_WARN("Sync registry: download failed from %s (curl_ret=%d)", url, ret);
-        return 1;
+        return AIRY_ERR_IO;
     }
     return 0;
 }
 
-/* 读入并解析索引：软失败（缺失/尺寸异常/JSON 非法）返回 1 且已记 WARN，
- * 内存或读失败返回负错误码。 */
+/* 读入并解析索引：0 成功；缺失/尺寸异常/JSON 非法/读失败均返回错误码且已记 WARN。 */
 static int sync_load_index(const char *path, cJSON **root)
 {
     FILE *fp = fopen(path, "r");
     if (!fp) {
         SVC_LOG_WARN("Sync registry: cannot open downloaded index %s", path);
-        return 1;
+        return AIRY_ERR_IO;
     }
 
     fseek(fp, 0, SEEK_END);
@@ -91,7 +89,7 @@ static int sync_load_index(const char *path, cJSON **root)
     if (fsize <= 0 || fsize > 10 * 1024 * 1024) {
         fclose(fp);
         SVC_LOG_WARN("Sync registry: invalid index size %ld", fsize);
-        return 1;
+        return AIRY_ERR_IO;
     }
 
     char *data = (char *)AIRY_MALLOC((size_t)fsize + 1);
@@ -111,7 +109,7 @@ static int sync_load_index(const char *path, cJSON **root)
     AIRY_FREE(data);
     if (!*root) {
         SVC_LOG_WARN("Sync registry: index is not valid JSON");
-        return 1;
+        return AIRY_ERR_IO;
     }
     return 0;
 }
@@ -156,12 +154,12 @@ int market_service_sync_registry(market_service_t *service)
     if (!cfg_url || !cfg_url[0]) {
         SVC_LOG_WARN("Sync registry: no registry_url configured");
         airy_mtx_unlock(&service->lock);
-        return 0;
+        return AIRY_ERR_INVALID_PARAM;
     }
     if (!is_safe_for_shell(cfg_url)) {
         SVC_LOG_WARN("Sync registry: invalid registry_url, possible injection detected");
         airy_mtx_unlock(&service->lock);
-        return 0;
+        return AIRY_ERR_INVALID_PARAM;
     }
 
     char *snap_url = AIRY_STRDUP(cfg_url);
@@ -197,8 +195,6 @@ int market_service_sync_registry(market_service_t *service)
         cJSON_Delete(root);
         SVC_LOG_INFO("Sync registry: synced %d new agents from %s",
                      sync_register(service, ids, n), url);
-    } else if (rc > 0) {
-        rc = 0;
     }
 
 out:

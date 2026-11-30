@@ -56,10 +56,66 @@ int monitor_service_record_metric(monitor_service_t *service, const metric_info_
     return AIRY_SUCCESS;
 }
 
+int monit_svc_record_log(monitor_service_t *service, const log_info_t *log)
+{
+    if (!service || !log || !log->message) {
+        return AIRY_ERR_INVALID_PARAM;
+    }
+
+    airy_mtx_lock(&service->log_lock);
+
+    size_t idx = service->log_write_idx;
+    log_entry_t *entry = &service->logs[idx];
+    /* Reuse the slot: release the entry it is about to overwrite. */
+    AIRY_FREE(entry->message);
+    AIRY_FREE(entry->service_name);
+    AIRY_FREE(entry->file);
+    AIRY_FREE(entry->function);
+    entry->message = AIRY_STRDUP(log->message);
+    entry->service_name = log->service_name ? AIRY_STRDUP(log->service_name) : NULL;
+    entry->file = log->file ? AIRY_STRDUP(log->file) : NULL;
+    entry->function = log->function ? AIRY_STRDUP(log->function) : NULL;
+    if (!entry->message) {
+        AIRY_FREE(entry->service_name);
+        AIRY_FREE(entry->file);
+        AIRY_FREE(entry->function);
+        entry->service_name = NULL;
+        entry->file = NULL;
+        entry->function = NULL;
+        airy_mtx_unlock(&service->log_lock);
+        return AIRY_ENOMEM;
+    }
+    entry->level = log->level;
+    entry->line = log->line;
+    entry->timestamp = log->timestamp ? log->timestamp : airy_time_wall_ms();
+
+    service->log_write_idx = (idx + 1) % MAX_LOG_ENTRIES;
+    if (service->log_count < MAX_LOG_ENTRIES) {
+        service->log_count++;
+    }
+
+    airy_mtx_unlock(&service->log_lock);
+    return AIRY_SUCCESS;
+}
+
 int monitor_service_trigger_alert(monitor_service_t *service, const alert_info_t *alert)
 {
     if (!service || !alert) {
         return AIRY_ERR_INVALID_PARAM;
+    }
+
+    if (!service->config.enable_alerting) {
+        /* Alerting disabled: do not enqueue an alert, but keep an audit trail
+         * in the log ring so the event is still observable. */
+        log_info_t log = {0};
+        log.level = (alert->level >= ALERT_LEVEL_ERROR) ? LOG_LEVEL_ERROR : LOG_LEVEL_WARN;
+        log.message = alert->message;
+        log.service_name = alert->service_name;
+        log.timestamp = alert->timestamp;
+        (void)monit_svc_record_log(service, &log);
+        SVC_LOG_WARN("Alert suppressed (enable_alerting=false): %s",
+                     alert->message ? alert->message : "N/A");
+        return AIRY_SUCCESS;
     }
 
     airy_mtx_lock(&service->alert_lock);
@@ -319,4 +375,55 @@ int monitor_service_generate_report(monitor_service_t *service, char **report)
 
     *report = buf;
     return AIRY_SUCCESS;
+}
+
+void monit_svc_tick(monitor_service_t *service)
+{
+    if (!service || !service->initialized) {
+        return;
+    }
+
+    const monitor_config_t *cfg = &service->config;
+    uint64_t now = airy_time_wall_ms();
+
+    if (cfg->health_check_interval_ms &&
+        now - service->last_health_ms >= cfg->health_check_interval_ms) {
+        service->last_health_ms = now;
+        health_check_result_t *hr = NULL;
+        if (monitor_service_health_check(service, "monit_d", &hr) == AIRY_SUCCESS && hr) {
+            if (!hr->is_healthy) {
+                SVC_LOG_WARN("monit health check: unhealthy (%s)",
+                             hr->status_message ? hr->status_message : "unknown");
+            }
+            AIRY_FREE(hr->service_name);
+            AIRY_FREE(hr->status_message);
+            AIRY_FREE(hr);
+        }
+    }
+
+    if (cfg->log_flush_interval_ms &&
+        now - service->last_log_flush_ms >= cfg->log_flush_interval_ms) {
+        service->last_log_flush_ms = now;
+        airy_mtx_lock(&service->log_lock);
+        size_t logs = service->log_count;
+        airy_mtx_unlock(&service->log_lock);
+        SVC_LOG_INFO("monit log flush: %zu buffered entries (target=%s)", logs,
+                     cfg->log_file_path ? cfg->log_file_path : "monitor.log");
+    }
+
+    if (cfg->alert_check_interval_ms &&
+        now - service->last_alert_ms >= cfg->alert_check_interval_ms) {
+        service->last_alert_ms = now;
+        airy_mtx_lock(&service->alert_lock);
+        size_t unresolved = 0;
+        for (size_t i = 0; i < service->alert_count; i++) {
+            if (!service->alerts[i].is_resolved) {
+                unresolved++;
+            }
+        }
+        airy_mtx_unlock(&service->alert_lock);
+        if (unresolved > 0) {
+            SVC_LOG_WARN("monit alert check: %zu unresolved alerts", unresolved);
+        }
+    }
 }

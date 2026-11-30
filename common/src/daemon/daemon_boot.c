@@ -28,6 +28,8 @@
 #include "compat.h"
 #include "platform.h"
 
+#include "alert_manager.h"
+
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -314,9 +316,15 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     daemon_setup_logging(boot);
     daemon_init_core(boot);
 
+    /* 告警引擎是所有 daemon 共用的可观测组件，必须在对外服务前就绪；
+     * am_init 幂等，失败不阻塞启动但必须记录。 */
+    if (am_init(NULL) != 0)
+        SVC_LOG_WARN("Alert manager init failed");
+
     /* 安全引导失败必须拒启：带着半初始化的安全层继续监听，会把
      * 「无凭据/无策略」的故障推迟到首个特权请求才暴露。 */
     if (daemon_sec_guard(boot) != 0) {
+        am_shutdown();
         airy_sock_cleanup();
         return EXIT_FAILURE;
     }
@@ -391,6 +399,7 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     daemon_cleanup_ops(boot);
     if (boot->sec_cleanup)
         boot->sec_cleanup();
+    am_shutdown();
     log_cleanup();
     return 0;
 
@@ -401,5 +410,6 @@ fail_svc:
     boot->svc_destroy();
     airy_mtx_destroy(boot->running_lock);
     airy_sock_cleanup();
+    am_shutdown();
     return EXIT_FAILURE;
 }

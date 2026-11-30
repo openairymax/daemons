@@ -58,7 +58,7 @@ gateway_d ──(agent.spawn / invoke / run / run_stream / cancel)──▶ agen
 
 ## JSON-RPC 接口
 
-共 12 个方法，经 `method_dispatcher_register` 注册：
+共 15 个策略方法（另有协议保留 `shutdown`，合计 16 个可路由方法），经 `method_dispatcher_register` 注册：
 
 | 方法 | 参数 | 返回 | 描述 |
 |------|------|------|------|
@@ -69,11 +69,15 @@ gateway_d ──(agent.spawn / invoke / run / run_stream / cancel)──▶ agen
 | `run` | `{prompt \| messages, model?, gccp_answers?, agent?, agent_file?, session_id?}` | 执行结果 JSON | 运行一轮完整执行循环（工具往返 + LLM） |
 | `run_cancel` | `{session_id}` | `{status:"cancelling", session_id}` | 按 `session_id` 取消活跃 run 会话 |
 | `run_stream` | 同 `run` | 事件帧流 | 流式执行，逐帧推送；连接关闭即 EOF |
+| `task_submit` | `{goal \| messages \| prompt, model?, mode?, success_criteria?, gccp_answers?, session_id?, resume_token?, budget{rounds,tokens,seconds}?, client?}` | 任务结果 JSON | 统一任务编排入口（C-15）：模式裁决 + GCCP/判据门禁后执行 |
+| `task_submit_stream` | 同 `task_submit` | 事件帧流 | 任务编排的流式版本，门禁通知与执行帧逐条推送 |
 | `list` | `{}` | `{agent_ids: [string], total}` | 列出全部 Agent ID |
 | `count` | `{}` | `{count}` | 当前 Agent 数 |
 | `health_check` | `{}` | `{service, healthy, agents, timestamp}` | 服务健康检查 |
 | `get_stats` | `{}` | `{daemon, uptime_s, agents, spawn_total/ok/fail, invoke_total/ok/fail, terminate_total, lock_wait_total, peak_running, avg_spawn_us, avg_invoke_us}` | 服务与性能统计 |
-| `shutdown` | `{}` | — | 优雅退出 |
+| `vocab` | `{}` | `{fallback, roles: [string], aliases: [{alias, role}], readonly: [string]}` | 角色词表与别名映射（只读） |
+| `turns` | `{}` | `{turns: [...]}` | 回合检查点只读出口（D-12），凭令牌续跑 paused 回合 |
+| `shutdown` | `{}` | — | 优雅退出（协议保留） |
 
 `run` / `run_stream` 的 `prompt` 缺失时回落取 `messages[0].content`；两者都不满足返回
 `-32602`。取消命中已结束的会话返回 `-32601`。

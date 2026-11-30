@@ -380,9 +380,9 @@ int tool_service_execute(tool_service_t *svc, const tool_execute_request_t *req,
  * 返回 JSON {"needed":bool,"timeout_ms":n}（OWNER，调用方 AIRY_FREE）；
  * 工具不存在等异常返回 NULL，调用方按不需要审批继续（真实执行仍会经
  * 审批门 fail-closed，干跑失败不会放行任何调用）。 */
-char *tool_svc_appr_probe(tool_service_t *svc, const char *tool_id,
-                          const char *params_json, const char *agent_id,
-                          int allow_dangerous)
+char *tool_service_approval_probe(tool_service_t *svc, const char *tool_id,
+                                  const char *params_json, const char *agent_id,
+                                  int allow_dangerous)
 {
     if (!svc || !tool_id)
         return NULL;
@@ -390,10 +390,12 @@ char *tool_svc_appr_probe(tool_service_t *svc, const char *tool_id,
     if (!meta)
         return NULL;
     uint64_t timeout_ms = 0;
-    int rc = tool_exec_gate_probe(svc->executor, meta, params_json, agent_id, allow_dangerous,
-                                      &timeout_ms);
+    approval_gate_verdict_t rc = tool_exec_gate_probe(
+        svc->executor, meta, params_json, agent_id, allow_dangerous, &timeout_ms);
     tool_metadata_free(meta);
-    if (rc != 0)
+    /* DENIED 表示真实执行会被直接拒绝、无等待窗口；ALLOWED/INTERACTIVE
+     * 都是可继续的探测结果（INTERACTIVE 需要调用方先亮凭据）。 */
+    if (rc == APPROVAL_GATE_DENIED)
         return NULL;
     cJSON *obj = cJSON_CreateObject();
     if (!obj)

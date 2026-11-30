@@ -312,7 +312,8 @@ int sched_service_schedule_task(sched_service_t *service, const sched_task_info_
         res->selected_agent_id = AIRY_STRDUP(best_agent->agent_id);
         res->confidence = best_score > 0 ? (best_score > 1.0f ? 1.0f : best_score) : 0.5f;
         res->estimated_time_ms = best_agent->avg_response_time_ms;
-        service->total_success++;
+        /* O-66：选中/派发阶段不再累加 success，成功仅在任务终态
+         * COMPLETED 时计入（见 sched_service_worker.c 完成分支）。 */
         SVC_LOG_DEBUG("sched: agent selected: task=%s agent=%s score=%.3f "
                       "confidence=%.2f strategy=%d candidates=%zu (avail filtered)",
                       task_info->task_id ? task_info->task_id : "?", best_agent->agent_id,

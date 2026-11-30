@@ -78,7 +78,13 @@ int monitor_service_create(const monitor_config_t *config, monitor_service_t **s
     svc->log_count = 0;
     svc->log_write_idx = 0;
     svc->trace_count = 0;
+    for (size_t i = 0; i < MAX_ACTIVE_AGENT_TRACES; i++) {
+        svc->active_agent_traces[i] = NULL;
+    }
     svc->metric_cache_count = 0;
+    svc->last_health_ms = airy_time_wall_ms();
+    svc->last_log_flush_ms = svc->last_health_ms;
+    svc->last_alert_ms = svc->last_health_ms;
     svc->initialized = 1;
     svc->running = 0;
 
@@ -118,13 +124,32 @@ int monitor_service_destroy(monitor_service_t *service)
     airy_mtx_unlock(&service->log_lock);
     airy_mtx_destroy(&service->log_lock);
 
+    /* 未结束的活跃轨迹必须先 end 释放；end 自身取 trace_lock，故先在锁内
+     * 整体摘除活跃表，解锁后再逐个结束，避免死锁。 */
+    agent_execution_trace_t *leftover[MAX_ACTIVE_AGENT_TRACES];
     airy_mtx_lock(&service->trace_lock);
+    for (size_t i = 0; i < MAX_ACTIVE_AGENT_TRACES; i++) {
+        leftover[i] = service->active_agent_traces[i];
+        service->active_agent_traces[i] = NULL;
+    }
     for (size_t i = 0; i < service->trace_count; i++) {
         AIRY_FREE(service->traces[i].trace_id);
         AIRY_FREE(service->traces[i].operation_name);
         AIRY_FREE(service->traces[i].service_name);
+        /* AIRY_FREE 不置空调用方指针（宏内只释放副本），残留的 trace_id
+         * 会成为悬垂指针；随后 end_agent_trace 要按 trace_id 匹配，必须先
+         * 清空并归零计数，避免比较已释放内存。 */
+        service->traces[i].trace_id = NULL;
+        service->traces[i].operation_name = NULL;
+        service->traces[i].service_name = NULL;
     }
+    service->trace_count = 0;
     airy_mtx_unlock(&service->trace_lock);
+    for (size_t i = 0; i < MAX_ACTIVE_AGENT_TRACES; i++) {
+        if (leftover[i]) {
+            (void)monitor_service_end_agent_trace(service, leftover[i], AGENT_STATE_CANCELLED);
+        }
+    }
     airy_mtx_destroy(&service->trace_lock);
 
     airy_mtx_lock(&service->metric_lock);
@@ -146,4 +171,9 @@ int monitor_service_destroy(monitor_service_t *service)
 
     SVC_LOG_INFO("Monitor service destroyed");
     return AIRY_SUCCESS;
+}
+
+const monitor_config_t *monit_svc_config(const monitor_service_t *service)
+{
+    return service ? &service->config : NULL;
 }

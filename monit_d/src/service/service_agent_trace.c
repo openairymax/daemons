@@ -19,6 +19,10 @@
 #include <stdio.h>
 #include <string.h>
 
+/* 单条轨迹的采样点容量：循环检测需要至少 3 个点（check_loop），
+ * 256 点足以覆盖一个任务窗口内的状态迁移而不至于长期占内存。 */
+#define MONITOR_TRACE_POINT_CAPACITY 256
+
 int monitor_service_start_agent_trace(monitor_service_t *service,
                                       const char *agent_id,
                                       const char *task_id,
@@ -102,11 +106,28 @@ int monitor_service_start_agent_trace(monitor_service_t *service,
             t = NULL;
         } else {
             t->current_state = AGENT_STATE_INITIALIZING;
+            /* 容量原先恒为 0（calloc 后从未赋值），update_agent_state 的
+             * trace_point 写入分支永远不成立，循环检测因此永不触发。
+             * 这里显式分配采样点数组并写入容量。 */
+            t->trace_points = (agent_trace_point_t *)AIRY_CALLOC(
+                MONITOR_TRACE_POINT_CAPACITY, sizeof(agent_trace_point_t));
+            if (!t->trace_points) {
+                AIRY_FREE(t->trace_id);
+                AIRY_FREE(t->agent_id);
+                AIRY_FREE(t->task_id);
+                AIRY_FREE(t);
+                t = NULL;
+            } else {
+                t->trace_point_capacity = MONITOR_TRACE_POINT_CAPACITY;
+            }
         }
     }
 
     *trace = t;
     airy_mtx_unlock(&service->trace_lock);
+    if (!t) {
+        return AIRY_ENOMEM;
+    }
     return AIRY_SUCCESS;
 }
 
@@ -212,11 +233,16 @@ int monitor_service_end_agent_trace(monitor_service_t *service, agent_execution_
         if (service->traces[i].trace_id && trace->trace_id &&
             strcmp(service->traces[i].trace_id, trace->trace_id) == 0) {
             service->traces[i].end_time = airy_time_wall_ms();
-            service->traces[i].status = 0;
+            /* 终态必须落真实值：原先恒写 0，导致“已失败/已取消”的轨迹在
+             * 汇总里被当作成功或未知。 */
+            service->traces[i].status = (int)final_state;
             break;
         }
     }
     airy_mtx_unlock(&service->trace_lock);
+
+    trace->end_time = airy_time_wall_ms();
+    trace->current_state = final_state;
 
     AIRY_FREE(trace->agent_id);
     AIRY_FREE(trace->task_id);
@@ -251,13 +277,24 @@ int monitor_service_export_agent_trace(monitor_service_t *service, agent_executi
 
     const char *fmt = format ? format : "json";
     char buf[2048];
+    const char *trace_id = trace && trace->trace_id ? trace->trace_id : "unknown";
+    const char *agent_id = trace && trace->agent_id ? trace->agent_id : "unknown";
+    size_t point_count = trace ? trace->trace_point_count : 0;
 
     if (strcmp(fmt, "json") == 0) {
-        snprintf(buf, sizeof(buf), "{\"trace_id\":\"%s\",\"format\":\"json\"}",
-                 trace && trace->agent_id ? trace->agent_id : "unknown");
+        /* trace_id 必须取轨迹自身的 trace_id；原先误用 agent_id 冒充，
+         * 导出件无法与 start/end 的 trace_id 对齐。 */
+        snprintf(buf, sizeof(buf),
+                 "{\"trace_id\":\"%s\",\"agent_id\":\"%s\",\"task_id\":\"%s\","
+                 "\"state\":%d,\"trace_points\":%zu,\"format\":\"json\"}",
+                 trace_id, agent_id,
+                 trace && trace->task_id ? trace->task_id : "", trace ? (int)trace->current_state : -1,
+                 point_count);
     } else {
-        snprintf(buf, sizeof(buf), "trace_id=%s\nformat=%s\n",
-                 trace && trace->agent_id ? trace->agent_id : "unknown", fmt);
+        snprintf(buf, sizeof(buf),
+                 "trace_id=%s\nagent_id=%s\ntask_id=%s\nstate=%d\ntrace_points=%zu\nformat=%s\n",
+                 trace_id, agent_id, trace && trace->task_id ? trace->task_id : "",
+                 trace ? (int)trace->current_state : -1, point_count, fmt);
     }
 
     *data = AIRY_STRDUP(buf);
@@ -304,5 +341,83 @@ int monitor_service_get_active_agents(monitor_service_t *service, char ***agent_
 
     airy_mtx_unlock(&service->trace_lock);
     return AIRY_SUCCESS;
+}
+
+/* 在持 trace_lock 前提下按 trace_id 找活跃槽位；-1 表示未命中。 */
+static int trace_slot_locked(monitor_service_t *service, const char *trace_id)
+{
+    for (size_t i = 0; i < MAX_ACTIVE_AGENT_TRACES; i++) {
+        agent_execution_trace_t *t = service->active_agent_traces[i];
+        if (t && t->trace_id && strcmp(t->trace_id, trace_id) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+int monit_trace_add(monitor_service_t *service, agent_execution_trace_t *trace)
+{
+    if (!service || !trace || !trace->trace_id) {
+        return AIRY_ERR_INVALID_PARAM;
+    }
+
+    airy_mtx_lock(&service->trace_lock);
+    int slot = -1;
+    for (size_t i = 0; i < MAX_ACTIVE_AGENT_TRACES; i++) {
+        if (!service->active_agent_traces[i]) {
+            slot = (int)i;
+            break;
+        }
+    }
+    if (slot >= 0) {
+        service->active_agent_traces[slot] = trace;
+    }
+    airy_mtx_unlock(&service->trace_lock);
+
+    return slot >= 0 ? AIRY_SUCCESS : AIRY_ENOMEM;
+}
+
+int monit_trace_apply(monitor_service_t *service, const char *trace_id, monit_trace_op_t op,
+                      int state, const char *arg, char **data, size_t *size)
+{
+    if (!service || !trace_id) {
+        return AIRY_ERR_INVALID_PARAM;
+    }
+
+    int ret = AIRY_SUCCESS;
+
+    /* 查表与调用收敛在同一临界区：update/export 不取 trace_lock，可在锁内
+     * 直接执行；end 自身取 trace_lock，故先在锁内摘除槽位（摘除后其他线程
+     * 再也查不到该句柄，不会与随后的释放竞争），解锁后再调用。 */
+    airy_mtx_lock(&service->trace_lock);
+    int slot = trace_slot_locked(service, trace_id);
+    if (slot < 0) {
+        airy_mtx_unlock(&service->trace_lock);
+        return AIRY_ERR_NOT_FOUND;
+    }
+    agent_execution_trace_t *trace = service->active_agent_traces[slot];
+
+    switch (op) {
+    case MONIT_TRACE_OP_UPDATE:
+        ret = monitor_service_update_agent_state(service, trace, (agent_execution_state_t)state,
+                                                 arg);
+        break;
+    case MONIT_TRACE_OP_EXPORT:
+        ret = monitor_service_export_agent_trace(service, trace, arg, data, size);
+        break;
+    case MONIT_TRACE_OP_END:
+        service->active_agent_traces[slot] = NULL;
+        break;
+    default:
+        ret = AIRY_ERR_INVALID_PARAM;
+        break;
+    }
+    airy_mtx_unlock(&service->trace_lock);
+
+    if (op == MONIT_TRACE_OP_END) {
+        ret = monitor_service_end_agent_trace(service, trace, (agent_execution_state_t)state);
+    }
+
+    return ret;
 }
 

@@ -152,6 +152,8 @@ int gw_service_bringup(gateway_service_t *service, const gateway_service_config_
 
     entry->biz_ctx = *biz;
     entry->router = *router;
+    /* O-69：注入服务句柄，health_check/get_stats 走生产 RPC 方法表。 */
+    entry->service = *service;
     err = gateway_service_set_handler(*service, gateway_protocol_entry, entry);
     if (err != AIRY_SUCCESS) {
         SVC_LOG_ERROR("Failed to register protocol entry handler (err=%d)", err);

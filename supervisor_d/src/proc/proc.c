@@ -526,12 +526,18 @@ static int spawn_posix(sup_ctx_t *ctx, sup_proc_t *p, int slot)
 static int sup_proc_spawn(sup_ctx_t *ctx, sup_proc_t *p)
 {
     int rc;
+    int adm;
 
     if (p->pid != SUP_PID_INVALID)
         return SUP_SPAWN_OK;
-    /* 装不下就不派生：返回 DEFER，由调用方按 WAIT 处理，不计连败 */
-    if (sup_admit_room(p, NULL) == 0)
+    /* 准入 fail-closed：只有策略明确放行（1）才派生；装不下（0）或
+     * 无策略/判定不可读（-1）一律 DEFER，由调用方按 WAIT 处理，不计连败。 */
+    adm = sup_admit_room(p, NULL);
+    if (adm != 1) {
+        if (adm < 0)
+            sup_log("WARN", "%s admit: no policy -> fail-closed (defer)", p->name);
         return SUP_SPAWN_DEFER;
+    }
 #ifdef _WIN32
     rc = spawn_win(ctx, p);
 #else

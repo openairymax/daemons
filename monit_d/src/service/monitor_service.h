@@ -125,6 +125,27 @@ int monitor_service_destroy(monitor_service_t *service);
 int monitor_service_record_metric(monitor_service_t *service, const metric_info_t *metric);
 
 /**
+ * @brief Record a log entry (ring buffer, capped at MAX_LOG_ENTRIES).
+ * @param service Service handle
+ * @param log Log info (strings are copied)
+ * @return 0 on success, non-zero error code
+ */
+int monit_svc_record_log(monitor_service_t *service, const log_info_t *log);
+
+/**
+ * @brief Run configured periodic work (health/log/alert) when due.
+ * @param service Service handle
+ */
+void monit_svc_tick(monitor_service_t *service);
+
+/**
+ * @brief Get the immutable runtime config (intervals, paths, toggles).
+ * @param service Service handle
+ * @return Read-only config pointer, or NULL when @p service is NULL
+ */
+const monitor_config_t *monit_svc_config(const monitor_service_t *service);
+
+/**
  * @brief Trigger an alert.
  * @param service Service handle
  * @param alert Alert info
@@ -331,5 +352,40 @@ int monitor_service_export_agent_trace(monitor_service_t *service, agent_executi
  * @return 0 on success, non-zero error code
  */
 int monitor_service_get_active_agents(monitor_service_t *service, char ***agent_ids, size_t *count);
+
+/** @brief 活跃轨迹表的查表操作类别（monit_trace_apply）。 */
+typedef enum {
+    MONIT_TRACE_OP_UPDATE = 0, /**< 推进状态 */
+    MONIT_TRACE_OP_END,        /**< 结束并释放句柄 */
+    MONIT_TRACE_OP_EXPORT      /**< 导出轨迹数据 */
+} monit_trace_op_t;
+
+/**
+ * @brief 登记一个刚 start 的轨迹句柄（RPC 用薄封装）。
+ *
+ * @param service Monitoring-service handle
+ * @param trace start 返回的轨迹句柄
+ * @return AIRY_SUCCESS；AIRY_ERR_INVALID_PARAM 参数非法；AIRY_ENOMEM 活跃表满
+ */
+int monit_trace_add(monitor_service_t *service, agent_execution_trace_t *trace);
+
+/**
+ * @brief 按 trace_id 查表并原子化执行操作（查找与调用同一临界区，无 TOCTOU）。
+ *
+ * UPDATE/EXPORT 在 trace_lock 内直接调用（被调方不再取该锁）；END 先在锁内
+ * 摘除槽位再解锁调用（end 自身取 trace_lock，且在锁外调用避免死锁）。
+ *
+ * @param service Monitoring-service handle
+ * @param trace_id 轨迹 ID
+ * @param op 操作类别
+ * @param state 目标状态（UPDATE/END 使用）
+ * @param arg UPDATE 的 location / EXPORT 的 format / END 忽略
+ * @param data EXPORT 输出参数，导出数据（调用方 AIRY_FREE）
+ * @param size EXPORT 输出参数，数据长度
+ * @return AIRY_SUCCESS；AIRY_ERR_NOT_FOUND 无匹配活跃轨迹；
+ *         AIRY_ERR_INVALID_PARAM 参数非法
+ */
+int monit_trace_apply(monitor_service_t *service, const char *trace_id, monit_trace_op_t op,
+                      int state, const char *arg, char **data, size_t *size);
 
 #endif /* AIRY_RT_MONITOR_SERVICE_H */

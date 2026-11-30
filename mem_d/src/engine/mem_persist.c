@@ -114,8 +114,9 @@ int mem_jsonl_path_resolve(char **out_path)
 
 /* ── Record format (single source of truth) ──────────────────────────── */
 
-/* Emit one JSONL record line. Returns -1 when the underlying write failed and
- * 0 when the record was written or skipped (unescapable payload). */
+/* Emit one JSONL record line. Returns -1 when escaping or writing failed so the
+ * caller can abort the atomic rewrite and keep the previous file intact; 0 when
+ * the record was written or is intentionally skipped (no payload). */
 static int mem_jsonl_emit(FILE *f, const mem_record_entry_t *rec)
 {
     if (!rec->record_id || !rec->data)
@@ -125,7 +126,7 @@ static int mem_jsonl_emit(FILE *f, const mem_record_entry_t *rec)
     mem_json_escape((const char *)rec->data, rec->len, &esc);
     if (!esc) {
         SVC_LOG_WARN("mem_d persist: json escape failed (len=%zu)", rec->len);
-        return 0;
+        return -1;
     }
 
     int rc = fprintf(f,

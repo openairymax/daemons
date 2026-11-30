@@ -172,6 +172,7 @@ static void *sched_worker_thread(void *arg)
                 rec->status = SCHED_TASK_STATUS_COMPLETED;
                 rec->output = output;
                 output = NULL;
+                svc->total_success++; /* O-66：仅终态 COMPLETED 计入成功 */
                 SVC_LOG_INFO("Task completed: %s (agent=%s, output_len=%zu)", rec->task_id,
                              rec->selected_agent_id ? rec->selected_agent_id : "?",
                              rec->output ? strlen(rec->output) : 0);

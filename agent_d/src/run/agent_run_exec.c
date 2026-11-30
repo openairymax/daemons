@@ -1020,9 +1020,19 @@ static void run_fill_meta(run_ctx_t *c, cJSON *result)
                 cJSON_AddItemToObject(result, AIRY_RS_K_FAILURE, fail);
         }
     }
+    /* O-108：取消终态随结果下发发起者，调用方据此把取消原因写入响应/错误
+     * 对象，而不是只能拿到固定文案。 */
+    if (c->cancelled && c->cancel_by[0])
+        cJSON_AddStringToObject(result, AIRY_RS_K_CANCELLED_BY, c->cancel_by);
     cJSON *usage = run_usage_obj(c);
-    if (usage)
+    if (usage) {
         cJSON_AddItemToObject(result, AIRY_RS_K_USAGE, usage);
+        /* O-96：顶层 tokens 由 usage.total 汇总（与 usage 同源，含估算），
+         * 旧客户端读 result.tokens 无需再下钻 usage，保持向后兼容。 */
+        const cJSON *tok = cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_TOTAL);
+        if (cJSON_IsNumber(tok))
+            cJSON_AddNumberToObject(result, "tokens", tok->valuedouble);
+    }
     cJSON_AddNumberToObject(result, AIRY_RS_K_ROUNDS_USED, c->rounds_used);
     cJSON_AddNumberToObject(result, AIRY_RS_K_ROUNDS_LIMIT, c->rounds_limit);
     cJSON_AddStringToObject(result, AIRY_RS_K_STOP_REASON, run_stop_of(c));

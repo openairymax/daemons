@@ -213,6 +213,12 @@ endif()
 
 if(AIRY_HAS_LIBWEBSOCKETS)
     target_compile_definitions(airy_gateway_service PRIVATE GATEWAY_HAS_WS=1)
+    # svc.c 经 ws_gateway_internal.h 把配置写入 ws 后端，需 lws 头文件面。
+    if(libwebsockets_FOUND)
+        target_include_directories(airy_gateway_service PRIVATE ${libwebsockets_INCLUDE_DIRS})
+    elseif(LIBWEBSOCKETS_FOUND)
+        target_include_directories(airy_gateway_service PRIVATE ${LIBWEBSOCKETS_INCLUDE_DIRS})
+    endif()
 else()
     airy_print_warn("libwebsockets not found, WebSocket gateway may not compile.")
 endif()

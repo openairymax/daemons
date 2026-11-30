@@ -18,9 +18,10 @@
     "concurrent": false,
     "pool": { "max_events": 64, "min": 2, "max": 4, "queue": 128 },
     "methods": [
-      "record_metric", "get_metrics", "trigger_alert", "get_alerts",
+      "record_metric", "record_log", "get_metrics", "trigger_alert", "get_alerts",
       "health_check", "generate_report", "heartbeat",
-      "metrics", "alert_raise", "alert_resolve", "get_stats"
+      "metrics", "alert_raise", "alert_resolve", "get_stats",
+      "trace_start", "trace_update", "trace_end", "trace_export"
     ]
   },
   "deps": { "required": [], "optional": [] },

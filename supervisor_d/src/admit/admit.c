@@ -16,7 +16,8 @@
  * ——与单元侧把 75/78 移出重启策略同一条原则（拒绝是结论，不是故障）。
  *
  * 工具缺失（非 AirymaxOS 主机、裁剪镜像、执行失败、超时）时不冒充可装
- * 也不冒充装不下：记一次告警后照常派生，等同 airy-rt-cap 的 unknown。
+ * 也不冒充装不下：返回「无策略」，由调用方 fail-closed（DEFER + 审计），
+ * 只有策略明确返回 fit/unknown 才放行。
  *
  * POSIX：fork/exec airy-rt-cap，读 stdout 并解析 JSON；子进程整体限时
  *        2 秒，超时强杀，避免判定卡住调谐周期。
@@ -144,11 +145,11 @@ long sup_admit_room(const sup_proc_t *p, long long *short_out)
         return 1;
     rc = admit_run(p->need, out, sizeof(out));
     if (rc < 0 || rc == 127) {
-        sup_log("WARN", "%s admit: no policy, spawn unfiltered", p->name);
+        sup_log("WARN", "%s admit: no policy, caller must fail-closed", p->name);
         return -1;
     }
     if (sup_json_field(out, "state", state, sizeof(state)) != 0) {
-        sup_log("WARN", "%s admit: unreadable verdict, spawn unfiltered",
+        sup_log("WARN", "%s admit: unreadable verdict, caller must fail-closed",
                 p->name);
         return -1;
     }

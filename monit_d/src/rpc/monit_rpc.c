@@ -24,6 +24,7 @@
 #include <time.h>
 
 static void handle_record_metric(cJSON *params, int id, airy_sock_t client_fd);
+static void handle_record_log(cJSON *params, int id, airy_sock_t client_fd);
 static void handle_get_metrics(cJSON *params, int id, airy_sock_t client_fd);
 static void handle_get_stats(int id, airy_sock_t client_fd);
 static void free_alert_info_list(alert_info_t **alerts, size_t count);
@@ -33,8 +34,13 @@ static void handle_health_check(cJSON *params, int id, airy_sock_t client_fd);
 static void handle_generate_report(int id, airy_sock_t client_fd);
 static void handle_heartbeat(cJSON *params, int id, airy_sock_t client_fd);
 static void handle_alert_resolve(cJSON *params, int id, airy_sock_t client_fd);
+static void handle_trace_start(cJSON *params, int id, airy_sock_t client_fd);
+static void handle_trace_update(cJSON *params, int id, airy_sock_t client_fd);
+static void handle_trace_end(cJSON *params, int id, airy_sock_t client_fd);
+static void handle_trace_export(cJSON *params, int id, airy_sock_t client_fd);
 
 DAEMON_RPC_SHELL(record_metric, handle_record_metric)
+DAEMON_RPC_SHELL(record_log, handle_record_log)
 DAEMON_RPC_SHELL(get_metrics, handle_get_metrics)
 DAEMON_RPC_SHELL(trigger_alert, handle_trigger_alert)
 DAEMON_RPC_SHELL0(get_alerts, handle_get_alerts)
@@ -48,6 +54,13 @@ DAEMON_RPC_SHELL(metrics, handle_get_metrics)
 DAEMON_RPC_SHELL(alert_raise, handle_trigger_alert)
 DAEMON_RPC_SHELL(alert_resolve, handle_alert_resolve)
 DAEMON_RPC_SHELL0(get_stats, handle_get_stats)
+
+/* Agent 执行轨迹四方法（O-51）：start/update/end/export 走活跃表按
+ * trace_id 索引句柄。 */
+DAEMON_RPC_SHELL(trace_start, handle_trace_start)
+DAEMON_RPC_SHELL(trace_update, handle_trace_update)
+DAEMON_RPC_SHELL(trace_end, handle_trace_end)
+DAEMON_RPC_SHELL(trace_export, handle_trace_export)
 
 static void handle_record_metric(cJSON *params, int id, airy_sock_t client_fd)
 {
@@ -78,6 +91,37 @@ static void handle_record_metric(cJSON *params, int id, airy_sock_t client_fd)
         cJSON_AddStringToObject(result, "metric_name", mname);
         JSONRPC_SEND_SUCCESS(client_fd, result, id);
         SVC_LOG_DEBUG("Metric recorded: %s", mname);
+    }
+}
+
+static void handle_record_log(cJSON *params, int id, airy_sock_t client_fd)
+{
+    cJSON *log_json = jsonrpc_get_object_param(params, "log");
+    JSONRPC_REQUIRE(log_json, client_fd, "Missing log object", id);
+
+    const char *message = get_string_field(log_json, "message", NULL);
+    JSONRPC_REQUIRE(message, client_fd, "Missing log message", id);
+
+    log_info_t log = {0};
+    log.level = (log_level_t)get_int_field(log_json, "level", LOG_LEVEL_INFO);
+    log.message = (char *)message;
+    log.service_name = (char *)get_string_field(log_json, "service_name", NULL);
+    log.file = (char *)get_string_field(log_json, "file", NULL);
+    log.line = get_int_field(log_json, "line", 0);
+    log.function = (char *)get_string_field(log_json, "function", NULL);
+    log.timestamp = (uint64_t)time(NULL) * 1000;
+
+    int ret = monit_svc_record_log(g_service, &log);
+    if (ret != AIRY_SUCCESS) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Record log failed", id);
+        SVC_LOG_ERROR("Failed to record log (error=%d)", ret);
+    } else {
+        cJSON *result = cJSON_CreateObject();
+        cJSON_AddStringToObject(result, "status", "recorded");
+        cJSON_AddStringToObject(result, "service_name",
+                                log.service_name ? log.service_name : "unknown");
+        JSONRPC_SEND_SUCCESS(client_fd, result, id);
+        SVC_LOG_DEBUG("Log recorded: %s", message);
     }
 }
 
@@ -311,4 +355,117 @@ static void handle_alert_resolve(cJSON *params, int id, airy_sock_t client_fd)
     cJSON_AddStringToObject(result, "alert_id", alert_id);
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
     SVC_LOG_INFO("Alert resolved via RPC: %s", alert_id);
+}
+
+static void handle_trace_start(cJSON *params, int id, airy_sock_t client_fd)
+{
+    const char *agent_id = get_string_field(params, "agent_id", NULL);
+    JSONRPC_REQUIRE(agent_id, client_fd, "Missing agent_id", id);
+    const char *task_id = get_string_field(params, "task_id", NULL);
+
+    agent_execution_trace_t *trace = NULL;
+    int ret = monitor_service_start_agent_trace(g_service, agent_id, task_id, NULL, &trace);
+
+    if (ret == AIRY_SUCCESS) {
+        ret = monit_trace_add(g_service, trace);
+        if (ret != AIRY_SUCCESS) {
+            (void)monitor_service_end_agent_trace(g_service, trace, AGENT_STATE_CANCELLED);
+            trace = NULL;
+        }
+    }
+
+    if (ret != AIRY_SUCCESS || !trace) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Start agent trace failed", id);
+        SVC_LOG_ERROR("trace_start failed: agent=%s error=%d", agent_id, ret);
+        return;
+    }
+
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddStringToObject(result, "trace_id", trace->trace_id);
+    cJSON_AddStringToObject(result, "agent_id", agent_id);
+    JSONRPC_SEND_SUCCESS(client_fd, result, id);
+    SVC_LOG_DEBUG("Trace started: trace_id=%s agent_id=%s", trace->trace_id, agent_id);
+}
+
+static void handle_trace_update(cJSON *params, int id, airy_sock_t client_fd)
+{
+    const char *trace_id = get_string_field(params, "trace_id", NULL);
+    JSONRPC_REQUIRE(trace_id, client_fd, "Missing trace_id", id);
+
+    cJSON *state_json = cJSON_GetObjectItem(params, "state");
+    JSONRPC_REQUIRE(cJSON_IsNumber(state_json), client_fd, "Missing state", id);
+    int state = state_json->valueint;
+    JSONRPC_REQUIRE(state >= 0 && state < AGENT_STATE_COUNT, client_fd, "Invalid state", id);
+
+    const char *location = get_string_field(params, "location", NULL);
+
+    int ret = monit_trace_apply(g_service, trace_id, MONIT_TRACE_OP_UPDATE, state, location,
+                                NULL, NULL);
+    if (ret == AIRY_ERR_NOT_FOUND) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_NOT_FOUND, "Trace not found", id);
+        return;
+    }
+    if (ret != AIRY_SUCCESS) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Update agent state failed", id);
+        return;
+    }
+
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddStringToObject(result, "trace_id", trace_id);
+    cJSON_AddNumberToObject(result, "state", state);
+    JSONRPC_SEND_SUCCESS(client_fd, result, id);
+}
+
+static void handle_trace_end(cJSON *params, int id, airy_sock_t client_fd)
+{
+    const char *trace_id = get_string_field(params, "trace_id", NULL);
+    JSONRPC_REQUIRE(trace_id, client_fd, "Missing trace_id", id);
+
+    int state = get_int_field(params, "state", (int)AGENT_STATE_COMPLETED);
+    JSONRPC_REQUIRE(state >= 0 && state < AGENT_STATE_COUNT, client_fd, "Invalid state", id);
+
+    int ret = monit_trace_apply(g_service, trace_id, MONIT_TRACE_OP_END, state, NULL, NULL, NULL);
+    if (ret == AIRY_ERR_NOT_FOUND) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_NOT_FOUND, "Trace not found", id);
+        return;
+    }
+    if (ret != AIRY_SUCCESS) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "End agent trace failed", id);
+        return;
+    }
+
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "ended", true);
+    cJSON_AddStringToObject(result, "trace_id", trace_id);
+    JSONRPC_SEND_SUCCESS(client_fd, result, id);
+    SVC_LOG_DEBUG("Trace ended: trace_id=%s state=%d", trace_id, state);
+}
+
+static void handle_trace_export(cJSON *params, int id, airy_sock_t client_fd)
+{
+    const char *trace_id = get_string_field(params, "trace_id", NULL);
+    JSONRPC_REQUIRE(trace_id, client_fd, "Missing trace_id", id);
+    const char *format = get_string_field(params, "format", "json");
+
+    char *data = NULL;
+    size_t size = 0;
+    int ret = monit_trace_apply(g_service, trace_id, MONIT_TRACE_OP_EXPORT, 0, format, &data,
+                                &size);
+    if (ret == AIRY_ERR_NOT_FOUND) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_NOT_FOUND, "Trace not found", id);
+        return;
+    }
+    if (ret != AIRY_SUCCESS || !data) {
+        AIRY_FREE(data);
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Export agent trace failed", id);
+        return;
+    }
+
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddStringToObject(result, "trace_id", trace_id);
+    cJSON_AddStringToObject(result, "format", format);
+    cJSON_AddStringToObject(result, "data", data);
+    cJSON_AddNumberToObject(result, "size", (double)size);
+    AIRY_FREE(data);
+    JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
