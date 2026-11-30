@@ -50,6 +50,19 @@ void perf_monitor_stop(void);
 uint64_t perf_now_us(void);
 int64_t perf_slow_threshold_us(void);
 
+/* ---- O-51：Agent 执行轨迹上报（monit_d trace_* RPC，best-effort） ----
+ * 状态码是 monit_d 的 wire 契约（monitor_service.h 的
+ * agent_execution_state_t），两端必须同步修改。AIRY_AGENT_TRACE=0 关闭。 */
+#define AGENT_TRACE_STATE_RUNNING 3
+#define AGENT_TRACE_STATE_COMPLETED 9
+#define AGENT_TRACE_STATE_FAILED 10
+#define AGENT_TRACE_STATE_CANCELLED 11
+
+int agent_trace_start(const char *agent_id, const char *task_id, char *trace_id,
+                      size_t trace_id_cap);
+void agent_trace_update(const char *trace_id, int state, const char *location);
+void agent_trace_end(const char *trace_id, int state);
+
 #ifdef __cplusplus
 }
 #endif

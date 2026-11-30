@@ -15,6 +15,7 @@
  * run_free() 释放；result 挂载的节点在挂载后立即移交（源置空）。
  */
 
+#include "agent_d_internal.h"
 #include "agent_review.h"
 #include "agent_run_engine.h"
 #include "agent_run_internal.h"
@@ -92,6 +93,9 @@ typedef struct {
     char cancel_by[64];
     uint64_t cancel_at_ms;
     char run_id[AGENT_RUN_SESSION_ID_LEN];
+    /* O-51：monit_d 轨迹句柄与上报主体；trace_id 为空表示未上报。 */
+    char trace_id[64];
+    char agent_id[64];
     cJSON *verify;        /* C-17：tool_d verifier 逐项证据（可 NULL） */
     char *criteria;       /* C-17：生效判据串（任务自带或计划派生，自持有） */
 } run_ctx_t;
@@ -1282,6 +1286,10 @@ static int exec_finish(run_ctx_t *c, cJSON **out_result)
     run_tail(c, result);
     *out_result = result;
     int ret = c->cancelled ? 1 : c->rc;
+    /* O-51：轨迹终态与 run 终态一致（取消优先于 rc）；未开轨迹时为空操作。 */
+    agent_trace_end(c->trace_id, c->cancelled ? AGENT_TRACE_STATE_CANCELLED
+                                             : (c->rc == 0 ? AGENT_TRACE_STATE_COMPLETED
+                                                           : AGENT_TRACE_STATE_FAILED));
     run_free(c);
     return ret;
 }
@@ -1320,7 +1328,18 @@ int agent_run_execute(const char *prompt, const char *model, const cJSON *histor
         return -1;
     }
 
+    /* O-51：向 monit_d 开一条 Agent 轨迹（监控不可用时静默跳过）。 */
+    {
+        cJSON *spec_id = cJSON_IsObject(agent_spec) ? cJSON_GetObjectItem(agent_spec, "id") : NULL;
+        if (cJSON_IsString(spec_id) && spec_id->valuestring && spec_id->valuestring[0])
+            AIRY_STRNCPY_TERM(c.agent_id, spec_id->valuestring, sizeof(c.agent_id));
+        else
+            AIRY_STRNCPY_TERM(c.agent_id, "agent_d", sizeof(c.agent_id));
+    }
+    (void)agent_trace_start(c.agent_id, c.active->run_id, c.trace_id, sizeof(c.trace_id));
+
     run_announce(&c);
+    agent_trace_update(c.trace_id, AGENT_TRACE_STATE_RUNNING, "agent.run");
     exec_body(&c);
     exec_cancel(&c);
     exec_verdict(&c);
