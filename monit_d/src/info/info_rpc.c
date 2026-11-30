@@ -58,6 +58,48 @@ static size_t g_info_hist_head;
 static int g_info_ready;
 static int g_info_thread_started;
 
+#ifndef _WIN32
+#ifdef __linux__
+/* O-42：CPU 占用率需两次采样差值。保存上一帧 /proc/stat 的 total/idle，
+ * 首帧只建基线（沿用 0.0），此后按增量给出真实占空比。采集由单一线程
+ * 周期驱动，无并发写者。 */
+static uint64_t g_cpu_prev_total;
+static uint64_t g_cpu_prev_idle;
+static int g_cpu_prev_valid;
+
+static void cpu_usage_sample(info_snapshot_t *snap)
+{
+    FILE *fp = fopen("/proc/stat", "r");
+    if (!fp)
+        return;
+    char line[256];
+    char *got = fgets(line, sizeof(line), fp);
+    fclose(fp);
+    if (!got)
+        return;
+
+    unsigned long long user = 0, nice = 0, sys = 0, idle = 0;
+    unsigned long long iowait = 0, irq = 0, softirq = 0, steal = 0;
+    if (sscanf(line, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &user, &nice, &sys, &idle,
+               &iowait, &irq, &softirq, &steal) < 4)
+        return;
+
+    uint64_t total = (uint64_t)user + nice + sys + idle + iowait + irq + softirq + steal;
+    uint64_t idlet = (uint64_t)idle + iowait;
+    if (g_cpu_prev_valid && total > g_cpu_prev_total) {
+        uint64_t dt = total - g_cpu_prev_total;
+        uint64_t di = idlet > g_cpu_prev_idle ? idlet - g_cpu_prev_idle : 0;
+        if (di > dt)
+            di = dt;
+        snap->cpu_usage_pct = (double)(dt - di) * 100.0 / (double)dt;
+    }
+    g_cpu_prev_total = total;
+    g_cpu_prev_idle = idlet;
+    g_cpu_prev_valid = 1;
+}
+#endif
+#endif
+
 int info_rpc_collect(info_snapshot_t *snap)
 {
     if (!snap)
@@ -146,8 +188,13 @@ int info_rpc_collect(info_snapshot_t *snap)
             snap->disk_usage_pct = (double)snap->disk_used_kb / (double)snap->disk_total_kb * 100.0;
     }
 
-    /* cpu_usage_pct 需两次采样差值，单快照口径固定 0.0（保持既有契约）。 */
+    /* O-42：cpu_usage_pct 由两次 /proc/stat 采样差值计算；首帧无基线保持
+     * 0.0（单快照无法给出占空比），此后 5s 周期采集得到真实占用率。 */
+#ifdef __linux__
+    cpu_usage_sample(snap);
+#else
     snap->cpu_usage_pct = 0.0;
+#endif
 #endif
 
     return 0;
