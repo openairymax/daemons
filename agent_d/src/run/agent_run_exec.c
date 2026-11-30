@@ -888,8 +888,10 @@ static void run_verify(run_ctx_t *c)
 
 /* R16 / C-4：判据复核通过后再做一次语义复核（t2 语义审查 + t1-f 终裁）。
  * 整链由 think_d 承载（think.review pipeline 档，机制在 coreloopthree）；
- * think_d 不可达或无模型时降级 SKIP，既有结果不变。终裁拒绝按未达判据
- * 收尾。 */
+ * think_d 不可达或无模型时降级 SKIP，既有结果不变，但降级必须留证：
+ * 每次复核（含 SKIP 与不可达）都落一条 review 事件并带 degraded 标记，
+ * 回放能分辨「复核通过」与「没做复核」，不再静默跳过。
+ * 终裁拒绝按未达判据收尾。 */
 static void run_review(run_ctx_t *c)
 {
     cJSON *art = cJSON_CreateObject();
@@ -910,18 +912,23 @@ static void run_review(run_ctx_t *c)
     int arc = agent_rev_apply(c->prompt, c->text, art_json, facts, &rv);
     AIRY_FREE(facts);
     AIRY_FREE(art_json);
-    if (arc != 0 || rv.verdict == AIRY_REVIEW_SKIP)
-        return;
 
     const char *key = c->task ? ledger_key(c->task, c->sess) : c->sess;
     cJSON *evt = cJSON_CreateObject();
     if (evt) {
+        int degraded = (arc != 0 || rv.verdict == AIRY_REVIEW_SKIP);
         cJSON_AddStringToObject(evt, "event", "review");
-        cJSON_AddNumberToObject(evt, "verdict", rv.verdict);
-        cJSON_AddStringToObject(evt, "reason", rv.reason);
+        cJSON_AddNumberToObject(evt, "verdict",
+                                (double)(arc == 0 ? rv.verdict : AIRY_REVIEW_SKIP));
+        cJSON_AddStringToObject(evt, "reason",
+                                arc == 0 && rv.reason[0] ? rv.reason : "review unavailable");
+        if (degraded)
+            cJSON_AddBoolToObject(evt, "degraded", 1);
         agent_record_event(key, "review", evt);
         cJSON_Delete(evt);
     }
+    if (arc != 0 || rv.verdict == AIRY_REVIEW_SKIP)
+        return;
     if (rv.verdict != AIRY_REVIEW_REJECT)
         return;
     AIRY_FREE(c->reason);
