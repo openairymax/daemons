@@ -31,8 +31,8 @@ int tool_builtin_run(const char *tool_id, const char *params_json, uint32_t time
 /* O-1：内置工具取消令牌（线程局部，由 executor 在调用内置实现前设置）。
  * shell/git/priv 的捕获循环按此令牌终止子进程；取值为 NULL 表示不可取消。 */
 struct airy_cancel_token;
-void tool_builtin_set_cancel_token(struct airy_cancel_token *tok);
-struct airy_cancel_token *tool_builtin_cancel_token(void);
+void tool_bt_cancel_set(struct airy_cancel_token *tok);
+struct airy_cancel_token *tool_bt_cancel_get(void);
 
 /* 内置执行被取消时的退出码（与 airy_process_run_capture 的 -3 对齐）。 */
 #define BUILTIN_RC_CANCELED (-3)

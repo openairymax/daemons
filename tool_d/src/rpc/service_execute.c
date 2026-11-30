@@ -269,7 +269,7 @@ static int do_execute_tool(tool_service_t *svc, tool_metadata_t *meta, const cha
     tool_result_t *res = NULL;
     /* O-1：有令牌走可取消入口（取消会终止子进程）；无令牌保持旧语义。 */
     int ret = cancel_token
-                  ? executor_pool_run_cancel(svc->exec_pool, meta, params_json, agent_id,
+                  ? pool_run_cancel(svc->exec_pool, meta, params_json, agent_id,
                                              allow_dangerous, approval_request_id, cancel_token,
                                              &res)
                   : executor_pool_run_ex(svc->exec_pool, meta, params_json, agent_id,

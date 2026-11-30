@@ -177,7 +177,7 @@ static void *pool_worker(void *arg)
                          qleft);
 
         tool_result_t *res = NULL;
-        int ret = tool_executor_run_cancel(p->exec, &job->meta, job->params_json, job->agent_id,
+        int ret = tool_exec_cancel(p->exec, &job->meta, job->params_json, job->agent_id,
                                            job->allow_dangerous, job->approval_request_id,
                                            job->cancel_token, &res);
 
@@ -419,7 +419,7 @@ int executor_pool_run_ex(executor_pool_t *p, const tool_metadata_t *meta,
                          out_result);
 }
 
-int executor_pool_run_cancel(executor_pool_t *p, const tool_metadata_t *meta,
+int pool_run_cancel(executor_pool_t *p, const tool_metadata_t *meta,
                              const char *params_json, const char *agent_id, int allow_dangerous,
                              const char *approval_request_id,
                              struct airy_cancel_token *cancel_token, tool_result_t **out_result)

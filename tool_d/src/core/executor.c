@@ -554,9 +554,9 @@ static int executor_run_impl(tool_executor_t *exec, const tool_metadata_t *meta,
             return tool_fail(result, AIRY_STRDUP("Command cancelled by request"),
                              TOOL_RESULT_CLASS_NORMAL_FAIL, AIRY_ERR_CANCELED);
         }
-        tool_builtin_set_cancel_token(cancel_token);
+        tool_bt_cancel_set(cancel_token);
         int brc = tool_builtin_exec(exec, meta, params_json, result, start_time);
-        tool_builtin_set_cancel_token(NULL);
+        tool_bt_cancel_set(NULL);
         tool_call_log(meta, caller_agent, params_json, result);
         tool_hall_emit_result(meta, caller_agent, result);
         *out_result = result;
@@ -632,7 +632,7 @@ int tool_executor_run_ex(tool_executor_t *exec, const tool_metadata_t *meta,
 
 /* O-1：带取消令牌的执行入口。取消会终止子进程（外置 execvp 与内置
  * shell/git/priv 两条路径都支持），结果按 AIRY_ERR_CANCELED 上报。 */
-int tool_executor_run_cancel(tool_executor_t *exec, const tool_metadata_t *meta,
+int tool_exec_cancel(tool_executor_t *exec, const tool_metadata_t *meta,
                              const char *params_json, const char *agent_id, int allow_dangerous,
                              const char *approval_request_id, airy_cancel_token_t *cancel_token,
                              tool_result_t **out_result)

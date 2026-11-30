@@ -50,12 +50,12 @@
  * 内置实现与 executor 同线程执行，故无需额外的参数透传。 */
 static _Thread_local struct airy_cancel_token *g_builtin_cancel;
 
-void tool_builtin_set_cancel_token(struct airy_cancel_token *tok)
+void tool_bt_cancel_set(struct airy_cancel_token *tok)
 {
     g_builtin_cancel = tok;
 }
 
-struct airy_cancel_token *tool_builtin_cancel_token(void)
+struct airy_cancel_token *tool_bt_cancel_get(void)
 {
     return g_builtin_cancel;
 }
@@ -246,7 +246,7 @@ static int capture_loop(pid_t pid, int rfd, uint32_t timeout_ms, int *wstatus, i
     uint64_t deadline_ms = airy_time_ms() + timeout_ms;
 
     for (;;) {
-        struct airy_cancel_token *tok = tool_builtin_cancel_token();
+        struct airy_cancel_token *tok = tool_bt_cancel_get();
         if (tok && airy_cancel_token_is_canceled(tok)) {
             *canceled = 1;
             return 0;
