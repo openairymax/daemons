@@ -279,7 +279,12 @@ int market_service_install_agent(market_service_t *service, const install_reques
         return AIRY_ERR_OUT_OF_MEMORY;
     }
 
-    c.ver = request->version ? request->version : (c.version ? c.version : "0.0.1");
+    /* O-21：显式 "latest" 与缺省同义，必须解析成市场登记的真实版本，
+     * 不能把占位符当成版本号落盘。 */
+    if (request->version && strcmp(request->version, "latest") == 0)
+        c.ver = c.version ? c.version : "0.0.1";
+    else
+        c.ver = request->version ? request->version : (c.version ? c.version : "0.0.1");
     if (mkt_dir_prep(&c) != 0)
         return mkt_inst_fail(&c, -4, "Failed to create install directory");
     if (mkt_meta_write(&c) != 0)

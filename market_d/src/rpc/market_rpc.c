@@ -131,7 +131,10 @@ static void handle_install_agent(cJSON *params, int id, airy_sock_t client_fd)
     const char *aid = get_string_field(params, "agent_id", NULL);
     JSONRPC_REQUIRE(aid, client_fd, "Missing agent_id", id);
 
-    const char *version = get_string_field(params, "version", "latest");
+    /* O-21：版本缺省不得写成占位符 "latest" —— 它会原样落盘为
+     * installed_version，让后续更新检查永远拿不到真实版本。缺省交给
+     * 服务层解析市场登记的版本。 */
+    const char *version = get_string_field(params, "version", NULL);
     const char *install_path = get_string_field(params, "install_path", NULL);
     cJSON *force_json = cJSON_GetObjectItem(params, "force_update");
     bool force = cJSON_IsTrue(force_json);
@@ -148,13 +151,15 @@ static void handle_install_agent(cJSON *params, int id, airy_sock_t client_fd)
 
     if (ret != AIRY_SUCCESS || !result) {
         JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Install failed", id);
-        SVC_LOG_ERROR("Failed to install agent: %s@%s (error=%d)", aid, version, ret);
+        SVC_LOG_ERROR("Failed to install agent: %s@%s (error=%d)", aid,
+                      version ? version : "(default)", ret);
     } else {
         cJSON *resp = cJSON_CreateObject();
         cJSON_AddStringToObject(resp, "status", result->success ? "installed" : "failed");
         cJSON_AddStringToObject(resp, "agent_id", aid);
         cJSON_AddStringToObject(resp, "installed_version",
-                                result->installed_version ? result->installed_version : version);
+                                result->installed_version ? result->installed_version
+                                                          : (version ? version : ""));
         if (result->message) {
             cJSON_AddStringToObject(resp, "message", result->message);
         }
@@ -163,7 +168,7 @@ static void handle_install_agent(cJSON *params, int id, airy_sock_t client_fd)
         }
         JSONRPC_SEND_SUCCESS(client_fd, resp, id);
         SVC_LOG_INFO("Agent install %s: %s@%s (ret=%d)", result->success ? "OK" : "FAILED", aid,
-                     version, ret);
+                     version ? version : "(default)", ret);
     }
 
     if (result) {
@@ -394,13 +399,13 @@ static void publish_target(cJSON *agent_json, cJSON *skill_json, bool *is_agent,
                            const char **id_str, const char **version)
 {
     *is_agent = agent_json != NULL;
-    *version = "latest";
+    *version = NULL;
     if (*is_agent) {
         *id_str = get_string_field(agent_json, "agent_id", NULL);
-        *version = get_string_field(agent_json, "version", "latest");
+        *version = get_string_field(agent_json, "version", NULL);
     } else {
         *id_str = get_string_field(skill_json, "skill_id", NULL);
-        *version = get_string_field(skill_json, "version", "latest");
+        *version = get_string_field(skill_json, "version", NULL);
     }
 }
 
@@ -413,14 +418,16 @@ static void publish_reply_ok(airy_sock_t client_fd, int id, bool is_agent, const
     cJSON_AddStringToObject(resp, "type", is_agent ? "agent" : "skill");
     cJSON_AddStringToObject(resp, "id", id_str);
     cJSON_AddStringToObject(resp, "published_version",
-                            result->installed_version ? result->installed_version : version);
+                            result->installed_version ? result->installed_version
+                                                      : (version ? version : ""));
     if (result->message)
         cJSON_AddStringToObject(resp, "message", result->message);
     if (result->install_path)
         cJSON_AddStringToObject(resp, "install_path", result->install_path);
     JSONRPC_SEND_SUCCESS(client_fd, resp, id);
     SVC_LOG_INFO("market.publish OK: %s=%s@%s path=%s", is_agent ? "agent" : "skill", id_str,
-                 version, result->install_path ? result->install_path : "?");
+                 version ? version : "(default)",
+                 result->install_path ? result->install_path : "?");
 }
 
 static void handle_publish(cJSON *params, int id, airy_sock_t client_fd)
@@ -451,7 +458,7 @@ static void handle_publish(cJSON *params, int id, airy_sock_t client_fd)
     if (ret != AIRY_SUCCESS || !result || !result->success) {
         JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Publish failed", id);
         SVC_LOG_ERROR("market.publish failed: %s=%s@%s (error=%d)", is_agent ? "agent" : "skill",
-                      id_str, version, ret);
+                      id_str, version ? version : "(default)", ret);
     } else {
         publish_reply_ok(client_fd, id, is_agent, id_str, version, result);
     }
