@@ -117,6 +117,14 @@ static int daemon_init_driver(const char *daemon_name, const char *service_type,
                               daemon_bootstrap_sd_t **p_bsd)
 {
     if (p_bsd) {
+        /* O-74：服务发现默认后端按运行时域选择文件后端，前提是运行时根
+         * 已解析并把 AIRY_RUNTIME_DIR 回写进环境——必须早于 SD 引导，
+         * 否则环境变量尚未导出，会退回进程内注册表，守护之间互相看不见。
+         * 失败只降级不拒启：路径体系随后在 svc_activate 仍会再试，而监听
+         * 套接字创建本身也会因目录缺失而失败。 */
+        if (airy_paths_init() != AIRY_SUCCESS)
+            SVC_LOG_WARN("paths init failed before SD bootstrap; "
+                         "discovery degrades to in-process registry");
         const char *sd_addr = use_tcp ? "127.0.0.1" : socket_path;
         *p_bsd = daemon_bootstrap_sd_start(daemon_name, service_type, sd_addr, tcp_port, tags, 0);
     }
