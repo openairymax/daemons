@@ -67,6 +67,30 @@ static uint64_t g_cpu_prev_total;
 static uint64_t g_cpu_prev_idle;
 static int g_cpu_prev_valid;
 
+/* 解析 /proc/stat 首行的 8 个 CPU 时间片。sscanf 在 AIRY_COMPLIANCE_STRICT
+ * 下被毒化（banned_functions.h），故用 strtoull 逐字段取值。返回非 0 表示
+ * 至少取到 user/nice/sys/idle 四列。 */
+static int cpu_line_parse(const char *line, uint64_t fields[8])
+{
+    if (strncmp(line, "cpu ", 4) != 0)
+        return 0;
+    const char *p = line + 4;
+    int got = 0;
+    for (; got < 8; got++) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p < '0' || *p > '9')
+            break;
+        char *end = NULL;
+        unsigned long long v = strtoull(p, &end, 10);
+        if (end == p)
+            break;
+        fields[got] = (uint64_t)v;
+        p = end;
+    }
+    return got >= 4;
+}
+
 static void cpu_usage_sample(info_snapshot_t *snap)
 {
     FILE *fp = fopen("/proc/stat", "r");
@@ -78,14 +102,12 @@ static void cpu_usage_sample(info_snapshot_t *snap)
     if (!got)
         return;
 
-    unsigned long long user = 0, nice = 0, sys = 0, idle = 0;
-    unsigned long long iowait = 0, irq = 0, softirq = 0, steal = 0;
-    if (sscanf(line, "cpu %llu %llu %llu %llu %llu %llu %llu %llu", &user, &nice, &sys, &idle,
-               &iowait, &irq, &softirq, &steal) < 4)
+    uint64_t f[8] = {0};
+    if (!cpu_line_parse(line, f))
         return;
 
-    uint64_t total = (uint64_t)user + nice + sys + idle + iowait + irq + softirq + steal;
-    uint64_t idlet = (uint64_t)idle + iowait;
+    uint64_t total = f[0] + f[1] + f[2] + f[3] + f[4] + f[5] + f[6] + f[7];
+    uint64_t idlet = f[3] + f[4];
     if (g_cpu_prev_valid && total > g_cpu_prev_total) {
         uint64_t dt = total - g_cpu_prev_total;
         uint64_t di = idlet > g_cpu_prev_idle ? idlet - g_cpu_prev_idle : 0;
