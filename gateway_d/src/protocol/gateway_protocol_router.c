@@ -55,6 +55,28 @@ struct gw_proto_router {
 
 static int gw_proto_router_shutdown(gw_proto_router_t *router);
 
+/* O-46：释放三路子 server 并清空适配表。初始化失败回滚与正常关闭共用
+ * 同一收口，避免「创建一半」时把已建对象漏掉，也避免漏置 initialized。 */
+static void gw_proto_router_teardown(gw_proto_router_t *router)
+{
+    if (router->mcp_server) {
+        gw_mcp_server_shutdown(router->mcp_server);
+        gw_mcp_server_destroy(router->mcp_server);
+        router->mcp_server = NULL;
+    }
+    if (router->a2a_handler) {
+        gw_a2a_handler_shutdown(router->a2a_handler);
+        gw_a2a_handler_destroy(router->a2a_handler);
+        router->a2a_handler = NULL;
+    }
+    if (router->llm_api) {
+        gw_llm_api_shutdown(router->llm_api);
+        gw_llm_api_destroy(router->llm_api);
+        router->llm_api = NULL;
+    }
+    router->adapter_count = 0;
+}
+
 static gw_proto_detect_result_t detect_from_content_type(const char *content_type)
 {
     if (!content_type)
@@ -146,30 +168,53 @@ int gw_proto_router_init(gw_proto_router_t *router)
 
     gw_mcp_server_config_t mcp_cfg = GW_MCP_SERVER_CONFIG_DEFAULTS;
     router->mcp_server = gw_mcp_server_create(&mcp_cfg);
-    if (router->mcp_server) {
-        gw_mcp_server_init(router->mcp_server);
-        gw_proto_router_register(router, GW_PROTO_DETECT_MCP,
-                                 gw_mcp_server_get_handler(router->mcp_server),
-                                 gw_mcp_server_get_handler_data(router->mcp_server));
+    if (!router->mcp_server) {
+        AIRY_LOG_ERROR("gateway: protocol router mcp server create failed");
+        return AIRY_ERR_OUT_OF_MEMORY;
     }
+    int rc = gw_mcp_server_init(router->mcp_server);
+    if (rc != 0) {
+        AIRY_LOG_ERROR("gateway: protocol router mcp server init failed rc=%d", rc);
+        gw_proto_router_teardown(router);
+        return rc;
+    }
+    gw_proto_router_register(router, GW_PROTO_DETECT_MCP,
+                             gw_mcp_server_get_handler(router->mcp_server),
+                             gw_mcp_server_get_handler_data(router->mcp_server));
 
     gw_a2a_handler_config_t a2a_cfg = GW_A2A_HANDLER_CONFIG_DEFAULTS;
     router->a2a_handler = gw_a2a_handler_create(&a2a_cfg);
-    if (router->a2a_handler) {
-        gw_a2a_handler_init(router->a2a_handler);
-        gw_proto_router_register(router, GW_PROTO_DETECT_A2A,
-                                 gw_a2a_handler_get_handler(router->a2a_handler),
-                                 gw_a2a_handler_get_handler_data(router->a2a_handler));
+    if (!router->a2a_handler) {
+        AIRY_LOG_ERROR("gateway: protocol router a2a handler create failed");
+        gw_proto_router_teardown(router);
+        return AIRY_ERR_OUT_OF_MEMORY;
     }
+    rc = gw_a2a_handler_init(router->a2a_handler);
+    if (rc != 0) {
+        AIRY_LOG_ERROR("gateway: protocol router a2a handler init failed rc=%d", rc);
+        gw_proto_router_teardown(router);
+        return rc;
+    }
+    gw_proto_router_register(router, GW_PROTO_DETECT_A2A,
+                             gw_a2a_handler_get_handler(router->a2a_handler),
+                             gw_a2a_handler_get_handler_data(router->a2a_handler));
 
     gw_llm_api_config_t llm_cfg = GW_LLM_API_CONFIG_DEFAULTS;
     router->llm_api = gw_llm_api_create(&llm_cfg);
-    if (router->llm_api) {
-        gw_llm_api_init(router->llm_api);
-        gw_proto_router_register(router, GW_PROTO_DETECT_LLM_API,
-                                 gw_llm_get_handler(router->llm_api),
-                                 gw_llm_get_hdata(router->llm_api));
+    if (!router->llm_api) {
+        AIRY_LOG_ERROR("gateway: protocol router llm api create failed");
+        gw_proto_router_teardown(router);
+        return AIRY_ERR_OUT_OF_MEMORY;
     }
+    rc = gw_llm_api_init(router->llm_api);
+    if (rc != 0) {
+        AIRY_LOG_ERROR("gateway: protocol router llm api init failed rc=%d", rc);
+        gw_proto_router_teardown(router);
+        return rc;
+    }
+    gw_proto_router_register(router, GW_PROTO_DETECT_LLM_API,
+                             gw_llm_get_handler(router->llm_api),
+                             gw_llm_get_hdata(router->llm_api));
 
     router->initialized = true;
     router->healthy = true;
@@ -181,23 +226,7 @@ static int gw_proto_router_shutdown(gw_proto_router_t *router)
     if (!router || !router->initialized)
         return AIRY_ERR_INVALID_PARAM;
 
-    if (router->mcp_server) {
-        gw_mcp_server_shutdown(router->mcp_server);
-        gw_mcp_server_destroy(router->mcp_server);
-        router->mcp_server = NULL;
-    }
-    if (router->a2a_handler) {
-        gw_a2a_handler_shutdown(router->a2a_handler);
-        gw_a2a_handler_destroy(router->a2a_handler);
-        router->a2a_handler = NULL;
-    }
-    if (router->llm_api) {
-        gw_llm_api_shutdown(router->llm_api);
-        gw_llm_api_destroy(router->llm_api);
-        router->llm_api = NULL;
-    }
-
-    router->adapter_count = 0;
+    gw_proto_router_teardown(router);
     router->initialized = false;
     router->healthy = false;
     return 0;
