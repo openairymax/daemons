@@ -87,6 +87,14 @@ int executor_pool_run_ex(executor_pool_t *pool, const tool_metadata_t *meta,
                          const char *params_json, const char *agent_id, int allow_dangerous,
                          const char *approval_request_id, tool_result_t **out_result);
 
+/* O-1：可取消提交。cancel_token 由调用方持有；取消（或等待预算耗尽）时
+ * 执行面会终止可中断的子进程，结果以 AIRY_ERR_CANCELED 落账。 */
+struct airy_cancel_token;
+int executor_pool_run_cancel(executor_pool_t *pool, const tool_metadata_t *meta,
+                             const char *params_json, const char *agent_id, int allow_dangerous,
+                             const char *approval_request_id,
+                             struct airy_cancel_token *cancel_token, tool_result_t **out_result);
+
 #ifdef __cplusplus
 }
 #endif

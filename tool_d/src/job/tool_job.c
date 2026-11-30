@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "airy_memory.h"
+#include "cancel_token.h"
 #include "error.h"
 #include "io.h"
 #include "job/tool_audit.h"
@@ -35,6 +36,7 @@ struct job_entry {
     int cancel;      /* 协作取消：结果作废 */
     int thread_done;
     int allow_dangerous; /* D-9：提交时声明的高危放行，透传给执行层 */
+    airy_cancel_token_t cancel_token; /* O-1：取消即终止子进程 */
     airy_thread_t thread;
 };
 
@@ -63,6 +65,7 @@ static void job_release(struct job_entry *e)
     AIRY_FREE(e->info.error);
     AIRY_FREE(e->params);
     AIRY_FREE(e->principal);
+    airy_cancel_token_destroy(&e->cancel_token);
     AIRY_FREE(e);
 }
 
@@ -95,8 +98,16 @@ static struct job_entry *job_get(tooljob_t *j, const char *id)
 static struct job_entry *job_slot(tooljob_t *j)
 {
     for (int i = 0; i < TOOL_JOB_SLOTS; i++) {
-        if (!j->slots[i])
-            return j->slots[i] = AIRY_CALLOC(1, sizeof(struct job_entry));
+        if (!j->slots[i]) {
+            struct job_entry *e = AIRY_CALLOC(1, sizeof(struct job_entry));
+            if (!e)
+                return NULL;
+            if (airy_cancel_token_init(&e->cancel_token) != 0) {
+                AIRY_FREE(e);
+                return NULL;
+            }
+            return j->slots[i] = e;
+        }
     }
     return NULL;
 }
@@ -284,6 +295,8 @@ static tool_job_state_t job_state_for(const tool_result_t *res)
 {
     if (res->err_code == 0)
         return TOOL_JOB_DONE;
+    if (res->err_code == AIRY_ERR_CANCELED)
+        return TOOL_JOB_CANCELLED;
     if (res->err_code == AIRY_ETIMEDOUT || res->err_code == AIRY_ERR_TIMEOUT)
         return TOOL_JOB_TIMED_OUT;
     return TOOL_JOB_FAILED;
@@ -334,6 +347,7 @@ static void *job_worker(void *arg)
     req.audit_id = e->info.agent_id[0] ? e->info.agent_id : NULL;
     req.timeout_sec = e->info.timeout_sec;
     req.allow_dangerous = e->allow_dangerous;
+    req.cancel_token = &e->cancel_token;
     rc = j->run(j->ctx, &req, &res);
     airy_mtx_lock(&j->lock);
     job_fill(j, e, rc, res);
@@ -530,13 +544,15 @@ int tooljob_cancel(tooljob_t *jobs, const char *job_id)
         airy_mtx_unlock(&jobs->lock);
         return AIRY_ERR_STATE_ERROR;
     }
-    /* 协作取消：进程受 timeout 预算约束；此处立即对调用方生效，结果作废。 */
+    /* O-1 真取消：令牌置位后执行面在下一个轮询点终止子进程（外置 execvp
+     * 与内置 shell/git/priv 都走同一捕获链路），结果以 cancelled 落账。 */
     e->cancel = 1;
     e->info.state = TOOL_JOB_CANCELLED;
     e->info.finished_ms = airy_time_wall_ms();
+    airy_cancel_token_cancel(&e->cancel_token);
     job_save(jobs, &e->info);
     airy_mtx_unlock(&jobs->lock);
-    SVC_LOG_INFO("tool job %s cancelled by client", job_id);
+    SVC_LOG_INFO("tool job %s cancelled by client (execution terminated)", job_id);
     return 0;
 }
 

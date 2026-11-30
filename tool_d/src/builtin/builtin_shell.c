@@ -497,6 +497,10 @@ int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
         res->error = AIRY_STRDUP("Command timed out");
         return AIRY_OK;
     }
+    if (exit_code == BUILTIN_RC_CANCELED) {
+        /* O-1：取消已真正终止子进程；取消语义统一由 btool_finish 收口。 */
+        return btool_finish(res, out, exit_code, "Command");
+    }
     if (exit_code != 0) {
         /* C-26 环境可行性归因：确定的「包/命令/仓库不可达」改判
          * ERR_EXEC_ENV 并附探针事实，避免同一命令继续盲试。 */

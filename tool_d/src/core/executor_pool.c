@@ -26,6 +26,7 @@
 #include "tool_service.h"
 #include "platform_misc.h"
 #include "platform_process.h"
+#include "cancel_token.h"
 #include "svc_logger.h"
 
 #include <stdlib.h>
@@ -52,6 +53,7 @@ typedef struct pool_job {
     int started; /* worker 已出队取走（等待方据以报告 queued/running） */
     int allow_dangerous; /* D-9：高危放行标记随 job 深拷贝 */
     char *approval_request_id; /* N-9：预指定审批凭据随 job 深拷贝 */
+    struct airy_cancel_token *cancel_token; /* O-1：BORROW，调用方持有 */
     uint64_t enqueue_ms; /* 入队时刻（排队/等座可见化的时长基准） */
 } pool_job_t;
 
@@ -79,7 +81,7 @@ static char *dup_str(const char *s)
 
 static pool_job_t *job_new(const tool_metadata_t *meta, const char *params_json,
                            const char *agent_id, int allow_dangerous,
-                           const char *approval_request_id)
+                           const char *approval_request_id, struct airy_cancel_token *cancel_token)
 {
     pool_job_t *job = (pool_job_t *)AIRY_CALLOC(1, sizeof(pool_job_t));
     if (!job)
@@ -92,6 +94,7 @@ static pool_job_t *job_new(const tool_metadata_t *meta, const char *params_json,
     job->agent_id = dup_str(agent_id);
     job->approval_request_id = dup_str(approval_request_id);
     job->allow_dangerous = allow_dangerous;
+    job->cancel_token = cancel_token;
     return job;
 }
 
@@ -174,8 +177,9 @@ static void *pool_worker(void *arg)
                          qleft);
 
         tool_result_t *res = NULL;
-        int ret = tool_executor_run_ex(p->exec, &job->meta, job->params_json, job->agent_id,
-                                       job->allow_dangerous, job->approval_request_id, &res);
+        int ret = tool_executor_run_cancel(p->exec, &job->meta, job->params_json, job->agent_id,
+                                           job->allow_dangerous, job->approval_request_id,
+                                           job->cancel_token, &res);
 
         airy_mtx_lock(&p->lock);
         job->ret = ret;
@@ -345,16 +349,18 @@ static int pool_wait_locked(executor_pool_t *p, pool_job_t *job, const tool_meta
     return 0;
 }
 
-int executor_pool_run_ex(executor_pool_t *p, const tool_metadata_t *meta,
-                         const char *params_json, const char *agent_id, int allow_dangerous,
-                         const char *approval_request_id, tool_result_t **out_result)
+static int pool_run_impl(executor_pool_t *p, const tool_metadata_t *meta, const char *params_json,
+                         const char *agent_id, int allow_dangerous,
+                         const char *approval_request_id, struct airy_cancel_token *cancel_token,
+                         tool_result_t **out_result)
 {
     if (!p || !meta || !out_result)
         return AIRY_ERR_INVALID_PARAM;
     *out_result = NULL;
 
     uint64_t budget = wait_budget_ms(p, meta);
-    pool_job_t *job = job_new(meta, params_json, agent_id, allow_dangerous, approval_request_id);
+    pool_job_t *job = job_new(meta, params_json, agent_id, allow_dangerous, approval_request_id,
+                              cancel_token);
     if (!job)
         return AIRY_ERR_OUT_OF_MEMORY;
 
@@ -385,6 +391,10 @@ int executor_pool_run_ex(executor_pool_t *p, const tool_metadata_t *meta,
     int canceled = pool_wait_locked(p, job, meta, budget);
 
     if (canceled) {
+        /* O-1：预算耗尽时也向执行面发取消，让可中断的工具（外置进程、
+         * shell/git/priv）真正终止，而不是仅与池脱钩后继续占用资源。 */
+        if (cancel_token)
+            airy_cancel_token_cancel(cancel_token);
         airy_mtx_unlock(&p->lock);
         SVC_LOG_WARN("executor_pool: '%s' still running after budget %llu ms — reporting canceled, "
                      "job detached (tool did not honor its deadline)",
@@ -399,4 +409,21 @@ int executor_pool_run_ex(executor_pool_t *p, const tool_metadata_t *meta,
     job->detached = 0; /* 非 detach 完成：result 已移交，仅释放 job 壳 */
     job_free(job);
     return ret;
+}
+
+int executor_pool_run_ex(executor_pool_t *p, const tool_metadata_t *meta,
+                         const char *params_json, const char *agent_id, int allow_dangerous,
+                         const char *approval_request_id, tool_result_t **out_result)
+{
+    return pool_run_impl(p, meta, params_json, agent_id, allow_dangerous, approval_request_id, NULL,
+                         out_result);
+}
+
+int executor_pool_run_cancel(executor_pool_t *p, const tool_metadata_t *meta,
+                             const char *params_json, const char *agent_id, int allow_dangerous,
+                             const char *approval_request_id,
+                             struct airy_cancel_token *cancel_token, tool_result_t **out_result)
+{
+    return pool_run_impl(p, meta, params_json, agent_id, allow_dangerous, approval_request_id,
+                         cancel_token, out_result);
 }

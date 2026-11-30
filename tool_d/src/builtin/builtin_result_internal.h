@@ -79,6 +79,14 @@ static inline int btool_okout(tool_result_t *res, char *out)
 static inline int btool_finish(tool_result_t *res, char *out, int exit_code, const char *what)
 {
     res->output = out ? out : AIRY_STRDUP("");
+    /* O-1：取消（-3）不是「程序以 -3 退出」，按取消上报，作业句柄才能映射
+     * cancelled；git/priv 与 shell 共用本收尾点，语义一处定义。 */
+    if (exit_code == BUILTIN_RC_CANCELED) {
+        res->err_code = AIRY_ERR_CANCELED;
+        res->exit_code = -1;
+        res->error = AIRY_STRDUP("Command cancelled by request");
+        return AIRY_OK;
+    }
     res->err_code = (exit_code == 0) ? AIRY_OK : AIRY_ERR_GENERIC_FAIL;
     res->exit_code = exit_code;
     if (exit_code != 0) {

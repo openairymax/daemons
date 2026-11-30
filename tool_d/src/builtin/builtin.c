@@ -24,6 +24,7 @@
 #include "network_common.h"
 
 #include "platform.h"
+#include "cancel_token.h"
 
 #ifndef _WIN32
 #include <dirent.h>
@@ -44,6 +45,20 @@
 #include "builtin/builtin_priv_internal.h"
 #include "builtin/builtin_toolmake_internal.h"
 #include "builtin/builtin_time_internal.h"
+
+/* O-1：线程局部取消令牌（executor 调用内置实现前 set，调用后清空）。
+ * 内置实现与 executor 同线程执行，故无需额外的参数透传。 */
+static _Thread_local struct airy_cancel_token *g_builtin_cancel;
+
+void tool_builtin_set_cancel_token(struct airy_cancel_token *tok)
+{
+    g_builtin_cancel = tok;
+}
+
+struct airy_cancel_token *tool_builtin_cancel_token(void)
+{
+    return g_builtin_cancel;
+}
 
 int builtin_fs_confine(const char *orig_path, int for_write, char *resolved, size_t resolved_cap,
                        tool_result_t *res)
@@ -221,14 +236,21 @@ static void capture_feed(int wfd, const char *data, size_t len)
 
 /* Pump the child's merged output until it is reaped or the deadline passes.
  * Returns 1 once reaped (wstatus valid), 0 on timeout or when the output cap
- * stops further reads; *timed_out distinguishes the deadline case. */
+ * stops further reads; *timed_out distinguishes the deadline case,
+ * *canceled the O-1 cancel-token case (child killed by the caller). */
 static int capture_loop(pid_t pid, int rfd, uint32_t timeout_ms, int *wstatus, int *timed_out,
-                        char **buf, size_t *cap, size_t *len, int *truncated)
+                        int *canceled, char **buf, size_t *cap, size_t *len, int *truncated)
 {
     *timed_out = 0;
+    *canceled = 0;
     uint64_t deadline_ms = airy_time_ms() + timeout_ms;
 
     for (;;) {
+        struct airy_cancel_token *tok = tool_builtin_cancel_token();
+        if (tok && airy_cancel_token_is_canceled(tok)) {
+            *canceled = 1;
+            return 0;
+        }
         if (waitpid(pid, wstatus, WNOHANG) == pid) return 1;
 
         uint64_t now_ms = airy_time_ms();
@@ -279,10 +301,13 @@ static void capture_drain(int rfd, char **buf, size_t *cap, size_t *len, int *tr
 }
 
 /* Resolve the exit code and append the timeout/truncation notices. */
-static void capture_finish(int timed_out, int exited, int wstatus, int truncated, char *buf,
-                           size_t cap, size_t *len, int *exit_code)
+static void capture_finish(int timed_out, int canceled, int exited, int wstatus, int truncated,
+                           char *buf, size_t cap, size_t *len, int *exit_code)
 {
-    if (timed_out) {
+    if (canceled) {
+        builtin_buf_mark(buf, cap, len, "\n[command cancelled]");
+        *exit_code = BUILTIN_RC_CANCELED;
+    } else if (timed_out) {
         builtin_buf_mark(buf, cap, len, "\n[command timed out after 60s]");
         *exit_code = -1;
     } else if (exited) {
@@ -329,10 +354,11 @@ int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char 
 
     int wstatus = 0;
     int timed_out = 0;
+    int canceled = 0;
     int truncated = 0;
-    int exited =
-        capture_loop(pid, outfd[0], timeout_ms, &wstatus, &timed_out, &buf, &cap, &len, &truncated);
-    if (timed_out) {
+    int exited = capture_loop(pid, outfd[0], timeout_ms, &wstatus, &timed_out, &canceled, &buf,
+                              &cap, &len, &truncated);
+    if (timed_out || canceled) {
         kill(pid, SIGKILL);
         waitpid(pid, NULL, 0);
     }
@@ -340,7 +366,7 @@ int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char 
     capture_drain(outfd[0], &buf, &cap, &len, &truncated);
     close(outfd[0]);
 
-    capture_finish(timed_out, exited, wstatus, truncated, buf, cap, &len, exit_code);
+    capture_finish(timed_out, canceled, exited, wstatus, truncated, buf, cap, &len, exit_code);
     if (out_truncated)
         *out_truncated = truncated;
     *out = buf;

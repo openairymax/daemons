@@ -15,6 +15,8 @@
 #include "airy_sandbox.h"
 
 #include "syscalls.h"
+#include "cancel_token.h"
+#include "platform_process.h"
 #include "daemon_errors.h"
 #include "daemon_security.h"
 #include "core/executor.h"
@@ -331,6 +333,16 @@ static void tool_set_exit(tool_executor_t *exec, tool_result_t *result, int ret,
         result->failure_class = TOOL_RESULT_CLASS_NORMAL_FAIL;
         return;
     }
+    if (ret == AIRY_PROCESS_RC_CANCELED) {
+        /* O-1：取消不是「信号 3 杀死」。子进程已被终止，结果按取消上报，
+         * 作业句柄据此映射 TOOL_JOB_CANCELLED 且不覆盖客户端已写入的终态。 */
+        SVC_LOG_INFO("tool_executor_run: command cancelled (executable=%s)", name);
+        result->error = AIRY_STRDUP("Command cancelled by request");
+        result->err_code = AIRY_ERR_CANCELED;
+        result->exit_code = -1;
+        result->failure_class = TOOL_RESULT_CLASS_NORMAL_FAIL;
+        return;
+    }
     if (ret > 0) {
         SVC_LOG_ERROR("tool_executor_run: command failed with exit code %d (executable=%s)", ret,
                       name);
@@ -415,8 +427,8 @@ static void exec_build_argv(const tool_metadata_t *meta, const char *params_json
 /* 经沙箱执行（三层拦截）；失败时释放 output 并回填 deny_msg。 */
 static airy_err_t exec_sandbox_run(tool_executor_t *exec, const tool_metadata_t *meta,
                                    const char *const *argv, char *output_buffer, size_t cap_size,
-                                   uint32_t timeout_ms, char **output, int *exec_result,
-                                   const char **deny_msg)
+                                   uint32_t timeout_ms, airy_cancel_token_t *cancel_token,
+                                   char **output, int *exec_result, const char **deny_msg)
 {
     *deny_msg = NULL;
     if (!exec->sandbox) {
@@ -433,7 +445,8 @@ static airy_err_t exec_sandbox_run(tool_executor_t *exec, const tool_metadata_t 
                                  .timeout_ms = timeout_ms,
                                  .output_buffer = output_buffer,
                                  .cap_size = cap_size,
-                                 .exec_result = 0};
+                                 .exec_result = 0,
+                                 .cancel_token = cancel_token};
     void *invoke_args[1] = {&targs};
     void *sb_out_result = NULL;
     airy_err_t sb_ret =
@@ -451,9 +464,10 @@ static airy_err_t exec_sandbox_run(tool_executor_t *exec, const tool_metadata_t 
     return AIRY_OK;
 }
 
-int tool_executor_run_ex(tool_executor_t *exec, const tool_metadata_t *meta,
-                         const char *params_json, const char *agent_id, int allow_dangerous,
-                         const char *approval_request_id, tool_result_t **out_result)
+static int executor_run_impl(tool_executor_t *exec, const tool_metadata_t *meta,
+                             const char *params_json, const char *agent_id, int allow_dangerous,
+                             const char *approval_request_id, airy_cancel_token_t *cancel_token,
+                             tool_result_t **out_result)
 {
     if (!exec || !meta || !out_result) {
         SVC_LOG_ERROR("tool_executor_run: NULL parameter (exec/meta/out_result)");
@@ -533,7 +547,16 @@ int tool_executor_run_ex(tool_executor_t *exec, const tool_metadata_t *meta,
      * executor thread for 158s and stalled the DAG pipeline. Every builtin
      * now honors the per-tool metadata budget (fallback: manager default). */
     if (tool_builtin_is_builtin(meta->executable)) {
+        /* O-1：内置工具走同线程执行，取消令牌经线程局部变量传给
+         * builtin_proc_capture（shell/git/priv 的子进程可被真正终止）。 */
+        if (cancel_token && airy_cancel_token_is_canceled(cancel_token)) {
+            *out_result = result;
+            return tool_fail(result, AIRY_STRDUP("Command cancelled by request"),
+                             TOOL_RESULT_CLASS_NORMAL_FAIL, AIRY_ERR_CANCELED);
+        }
+        tool_builtin_set_cancel_token(cancel_token);
         int brc = tool_builtin_exec(exec, meta, params_json, result, start_time);
+        tool_builtin_set_cancel_token(NULL);
         tool_call_log(meta, caller_agent, params_json, result);
         tool_hall_emit_result(meta, caller_agent, result);
         *out_result = result;
@@ -576,7 +599,7 @@ int tool_executor_run_ex(tool_executor_t *exec, const tool_metadata_t *meta,
     int exec_result = 0;
     const char *deny_msg = NULL;
     airy_err_t sb_ret = exec_sandbox_run(exec, meta, argv, output_buffer, cap_size, timeout_ms,
-                                         &output_buffer, &exec_result, &deny_msg);
+                                         cancel_token, &output_buffer, &exec_result, &deny_msg);
     if (sb_ret != AIRY_OK) {
         result->duration_ms = (uint32_t)((time(NULL) - start_time) * 1000);
         *out_result = result;
@@ -597,6 +620,25 @@ int tool_executor_run_ex(tool_executor_t *exec, const tool_metadata_t *meta,
 
     *out_result = result;
     return AIRY_OK;
+}
+
+int tool_executor_run_ex(tool_executor_t *exec, const tool_metadata_t *meta,
+                         const char *params_json, const char *agent_id, int allow_dangerous,
+                         const char *approval_request_id, tool_result_t **out_result)
+{
+    return executor_run_impl(exec, meta, params_json, agent_id, allow_dangerous,
+                             approval_request_id, NULL, out_result);
+}
+
+/* O-1：带取消令牌的执行入口。取消会终止子进程（外置 execvp 与内置
+ * shell/git/priv 两条路径都支持），结果按 AIRY_ERR_CANCELED 上报。 */
+int tool_executor_run_cancel(tool_executor_t *exec, const tool_metadata_t *meta,
+                             const char *params_json, const char *agent_id, int allow_dangerous,
+                             const char *approval_request_id, airy_cancel_token_t *cancel_token,
+                             tool_result_t **out_result)
+{
+    return executor_run_impl(exec, meta, params_json, agent_id, allow_dangerous,
+                             approval_request_id, cancel_token, out_result);
 }
 
 int tool_executor_run_async(tool_executor_t *exec, const tool_metadata_t *meta,

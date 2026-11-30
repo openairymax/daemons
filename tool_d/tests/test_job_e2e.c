@@ -24,6 +24,9 @@
 #include "platform.h"
 #include "tool_service.h"
 
+#include <ctype.h>
+#include <dirent.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -115,6 +118,55 @@ static int e2e_prepare(char *ws, size_t ws_cap, char *root, size_t root_cap,
     return 0;
 }
 
+/* O-1：扫描 /proc 判定带唯一标记的子进程是否仍存活。用于证明「取消确实
+ * 终止了执行」，而不是只把作业状态改成 cancelled 后放任子进程继续跑。 */
+static int proc_alive(const char *tag)
+{
+    DIR *d = opendir("/proc");
+    struct dirent *de;
+    int found = 0;
+
+    if (!d)
+        return -1;
+    while (!found && (de = readdir(d)) != NULL) {
+        char path[300];
+        char buf[512];
+        ssize_t n;
+        int fd;
+
+        if (!isdigit((unsigned char)de->d_name[0]))
+            continue;
+        snprintf(path, sizeof(path), "/proc/%s/cmdline", de->d_name);
+        fd = open(path, O_RDONLY);
+        if (fd < 0)
+            continue;
+        n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n <= 0)
+            continue;
+        buf[n] = '\0';
+        if (strstr(buf, tag))
+            found = 1;
+    }
+    closedir(d);
+    return found;
+}
+
+/* 等子进程出现/消失；到达期望状态返回 1，超时返回 0。 */
+static int wait_proc_state(const char *tag, int want_alive, int budget_ms)
+{
+    int waited = 0;
+
+    for (;;) {
+        if (proc_alive(tag) == want_alive)
+            return 1;
+        if (waited >= budget_ms)
+            return 0;
+        airy_sleep_ms(50);
+        waited += 50;
+    }
+}
+
 /* 1. 长命令：submit 返回 running，完成后取回完整 stdout。 */
 static void e2e_long_cmd(tooljob_t *jobs, int long_ms, char *id, size_t cap,
                          tool_job_info_t *info)
@@ -162,10 +214,20 @@ static void e2e_timeout(tooljob_t *jobs, char *id, size_t cap, tool_job_info_t *
     tooljob_rel(info);
 }
 
-/* 4. 取消：运行中 cancel 立即生效，执行线程收尾不覆盖终态。 */
+/* 4. 取消：运行中 cancel 立即生效，执行线程收尾不覆盖终态；
+ *    O-1：子进程必须被真正终止（/proc 中不再存在该命令）。 */
 static void e2e_cancel(tooljob_t *jobs, char *id, size_t cap, tool_job_info_t *info)
 {
-    TEST(submit(jobs, "sleep 10", 60, id, cap) == 0, "取消用例 submit 成功");
+    char cmd[160];
+    char tag[80];
+
+    snprintf(tag, sizeof(tag), "airy_cancel_probe_%d", (int)getpid());
+    /* 必须保留 shell 父进程：dash 对单条命令会直接 exec 替换自身，标记串
+     * 随 sh 的 cmdline 一起消失，/proc 探测就失去靶子。串联一条 true 强制
+     * 派生子进程，标记稳定留在 sh 的 cmdline 上。 */
+    snprintf(cmd, sizeof(cmd), "sleep 30 && true # %s", tag);
+    TEST(submit(jobs, cmd, 60, id, cap) == 0, "取消用例 submit 成功");
+    TEST(wait_proc_state(tag, 1, 5000), "取消前子进程已在运行");
     TEST(tooljob_cancel(jobs, id) == 0, "运行中 cancel 成功");
     TEST(tooljob_poll(jobs, id, info) == 0 && info->state == TOOL_JOB_CANCELLED,
          "取消后状态为 cancelled");
@@ -174,6 +236,7 @@ static void e2e_cancel(tooljob_t *jobs, char *id, size_t cap, tool_job_info_t *i
     TEST(tooljob_poll(jobs, id, info) == 0 && info->state == TOOL_JOB_CANCELLED,
          "执行线程收尾后仍为 cancelled");
     tooljob_rel(info);
+    TEST(wait_proc_state(tag, 0, 5000), "取消后子进程已被终止（O-1：执行可中断）");
 }
 
 static void e2e_teardown(tooljob_t *jobs, tool_service_t *svc, const char *root, const char *ws)
