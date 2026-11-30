@@ -377,6 +377,78 @@ int monitor_service_generate_report(monitor_service_t *service, char **report)
     return AIRY_SUCCESS;
 }
 
+/* Append the buffered remote logs to log_file_path and drain only after a
+ * complete write. A short/failed write keeps the entries in the ring and
+ * reports a WARN; the next flush retries (at worst duplicating the prefix). */
+static void monit_flush_logs(monitor_service_t *service)
+{
+    const char *path = service->config.log_file_path;
+    if (!path || !path[0]) {
+        return;
+    }
+
+    airy_mtx_lock(&service->log_lock);
+    size_t pending = service->log_count;
+    if (pending == 0) {
+        airy_mtx_unlock(&service->log_lock);
+        return;
+    }
+
+    FILE *f = fopen(path, "a");
+    if (!f) {
+        airy_mtx_unlock(&service->log_lock);
+        SVC_LOG_WARN("monit log flush: open %s failed, %zu entries retained", path, pending);
+        return;
+    }
+
+    size_t start = (service->log_write_idx + MAX_LOG_ENTRIES - pending) % MAX_LOG_ENTRIES;
+    size_t written = 0;
+    bool failed = false;
+    for (size_t i = 0; i < pending; i++) {
+        log_entry_t *e = &service->logs[(start + i) % MAX_LOG_ENTRIES];
+        if (!e->message) {
+            written++;
+            continue;
+        }
+        int rc = fprintf(f, "[%llu] level=%d svc=%s %s:%d %s\n",
+                         (unsigned long long)e->timestamp, (int)e->level,
+                         e->service_name ? e->service_name : "-",
+                         e->file ? e->file : "-", e->line, e->message);
+        if (rc < 0) {
+            failed = true;
+            break;
+        }
+        written++;
+    }
+    if (fclose(f) != 0) {
+        failed = true;
+    }
+
+    if (failed) {
+        SVC_LOG_WARN("monit log flush: %s incomplete (%zu/%zu), entries retained", path, written,
+                     pending);
+        airy_mtx_unlock(&service->log_lock);
+        return;
+    }
+
+    for (size_t i = 0; i < pending; i++) {
+        log_entry_t *e = &service->logs[(start + i) % MAX_LOG_ENTRIES];
+        AIRY_FREE(e->message);
+        AIRY_FREE(e->service_name);
+        AIRY_FREE(e->file);
+        AIRY_FREE(e->function);
+        e->message = NULL;
+        e->service_name = NULL;
+        e->file = NULL;
+        e->function = NULL;
+    }
+    service->log_count = 0;
+    service->log_write_idx = 0;
+    airy_mtx_unlock(&service->log_lock);
+
+    SVC_LOG_INFO("monit log flush: %zu entries written to %s", pending, path);
+}
+
 void monit_svc_tick(monitor_service_t *service)
 {
     if (!service || !service->initialized) {
@@ -404,11 +476,7 @@ void monit_svc_tick(monitor_service_t *service)
     if (cfg->log_flush_interval_ms &&
         now - service->last_log_flush_ms >= cfg->log_flush_interval_ms) {
         service->last_log_flush_ms = now;
-        airy_mtx_lock(&service->log_lock);
-        size_t logs = service->log_count;
-        airy_mtx_unlock(&service->log_lock);
-        SVC_LOG_INFO("monit log flush: %zu buffered entries (target=%s)", logs,
-                     cfg->log_file_path ? cfg->log_file_path : "monitor.log");
+        monit_flush_logs(service);
     }
 
     if (cfg->alert_check_interval_ms &&
