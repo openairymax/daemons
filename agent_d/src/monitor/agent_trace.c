@@ -17,7 +17,7 @@
  * AIRY_AGENT_TRACE=0 可显式关闭。
  */
 
-#include "agent_d_internal.h"
+#include "monitor/agent_trace.h"
 
 #include "airy_memory.h"
 #include "daemon_rpc_client.h"

@@ -15,8 +15,8 @@
  * run_free() 释放；result 挂载的节点在挂载后立即移交（源置空）。
  */
 
-#include "agent_d_internal.h"
 #include "agent_review.h"
+#include "monitor/agent_trace.h"
 #include "agent_run_engine.h"
 #include "agent_run_internal.h"
 #include "agent_run_loop.h"
