@@ -12,6 +12,7 @@ set(AGENT_D_SOURCES
     src/rpc/agent_run_rpc.c
     src/rpc/agent_turn_rpc.c
     src/monitor/agent_d_monitor.c
+    src/monitor/agent_trace.c
     src/run/agent_review.c
     src/run/agent_run_alt.c
     src/run/agent_run_engine.c

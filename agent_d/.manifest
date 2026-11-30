@@ -31,7 +31,8 @@
       "rpc/agent_turn_rpc.c"
     ]},
     {"name": "monitor", "sources": [
-      "monitor/agent_d_monitor.c"
+      "monitor/agent_d_monitor.c",
+      "monitor/agent_trace.c"
     ]},
     {"name": "run", "sources": [
       "run/agent_review.c",

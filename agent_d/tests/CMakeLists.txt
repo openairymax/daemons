@@ -51,6 +51,8 @@ set(AGENT_RUN_CORE_SOURCES
     # N-8: 工具循环新增委派分支，白盒测试须同编策略面 + 机制件
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_sub_policy.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_sub.c
+    # O-51: exec 生命周期上报 monit 轨迹，白盒测试须同编轨迹面
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/monitor/agent_trace.c
 )
 
 set(AGENT_COMMON_INCLUDES
