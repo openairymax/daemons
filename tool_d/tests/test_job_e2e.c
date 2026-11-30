@@ -24,9 +24,8 @@
 #include "platform.h"
 #include "tool_service.h"
 
-#include <ctype.h>
-#include <dirent.h>
-#include <fcntl.h>
+#include <errno.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -118,47 +117,36 @@ static int e2e_prepare(char *ws, size_t ws_cap, char *root, size_t root_cap,
     return 0;
 }
 
-/* O-1：扫描 /proc 判定带唯一标记的子进程是否仍存活。用于证明「取消确实
- * 终止了执行」，而不是只把作业状态改成 cancelled 后放任子进程继续跑。 */
-static int proc_alive(const char *tag)
+/* O-1：子进程用 `echo $$` 自报 pid 落盘，用 kill(pid,0) 判定存活。不依赖
+ * /proc 与 cmdline：macOS 无 /proc，且 dash 可能 exec 掉 shell 使标记消失。 */
+static long read_pid_file(const char *path)
 {
-    DIR *d = opendir("/proc");
-    struct dirent *de;
-    int found = 0;
+    FILE *f = fopen(path, "r");
+    long pid = -1;
 
-    if (!d)
+    if (!f)
         return -1;
-    while (!found && (de = readdir(d)) != NULL) {
-        char path[300];
-        char buf[512];
-        ssize_t n;
-        int fd;
-
-        if (!isdigit((unsigned char)de->d_name[0]))
-            continue;
-        snprintf(path, sizeof(path), "/proc/%s/cmdline", de->d_name);
-        fd = open(path, O_RDONLY);
-        if (fd < 0)
-            continue;
-        n = read(fd, buf, sizeof(buf) - 1);
-        close(fd);
-        if (n <= 0)
-            continue;
-        buf[n] = '\0';
-        if (strstr(buf, tag))
-            found = 1;
-    }
-    closedir(d);
-    return found;
+    if (fscanf(f, "%ld", &pid) != 1)
+        pid = -1;
+    fclose(f);
+    return pid;
 }
 
-/* 等子进程出现/消失；到达期望状态返回 1，超时返回 0。 */
-static int wait_proc_state(const char *tag, int want_alive, int budget_ms)
+static int pid_alive(long pid)
+{
+    if (pid <= 0)
+        return 0;
+    return kill((pid_t)pid, 0) == 0 || errno == EPERM;
+}
+
+/* 等 pid 出现/消失；到达期望状态返回 1，超时或 pid 从未落盘返回 0。 */
+static int wait_pid_state(const char *pidfile, int want_alive, int budget_ms)
 {
     int waited = 0;
 
     for (;;) {
-        if (proc_alive(tag) == want_alive)
+        long pid = read_pid_file(pidfile);
+        if (pid > 0 && pid_alive(pid) == want_alive)
             return 1;
         if (waited >= budget_ms)
             return 0;
@@ -216,18 +204,19 @@ static void e2e_timeout(tooljob_t *jobs, char *id, size_t cap, tool_job_info_t *
 
 /* 4. 取消：运行中 cancel 立即生效，执行线程收尾不覆盖终态；
  *    O-1：子进程必须被真正终止（/proc 中不再存在该命令）。 */
-static void e2e_cancel(tooljob_t *jobs, char *id, size_t cap, tool_job_info_t *info)
+static void e2e_cancel(tooljob_t *jobs, const char *ws, char *id, size_t cap,
+                       tool_job_info_t *info)
 {
-    char cmd[160];
-    char tag[80];
+    char cmd[256];
+    char pidfile[300];
 
-    snprintf(tag, sizeof(tag), "airy_cancel_probe_%d", (int)getpid());
-    /* 必须保留 shell 父进程：dash 对单条命令会直接 exec 替换自身，标记串
-     * 随 sh 的 cmdline 一起消失，/proc 探测就失去靶子。串联一条 true 强制
-     * 派生子进程，标记稳定留在 sh 的 cmdline 上。 */
-    snprintf(cmd, sizeof(cmd), "sleep 30 && true # %s", tag);
+    snprintf(pidfile, sizeof(pidfile), "%s/cancel_probe.pid", ws);
+    unlink(pidfile);
+    /* exec 保证 sleep 与被取消的直接子进程同 pid：取消 SIGKILL 后既证明
+     * 「执行可中断」，也不会留下孤儿孙进程。 */
+    snprintf(cmd, sizeof(cmd), "echo $$ > %s; exec sleep 30", pidfile);
     TEST(submit(jobs, cmd, 60, id, cap) == 0, "取消用例 submit 成功");
-    TEST(wait_proc_state(tag, 1, 5000), "取消前子进程已在运行");
+    TEST(wait_pid_state(pidfile, 1, 5000), "取消前子进程已在运行");
     TEST(tooljob_cancel(jobs, id) == 0, "运行中 cancel 成功");
     TEST(tooljob_poll(jobs, id, info) == 0 && info->state == TOOL_JOB_CANCELLED,
          "取消后状态为 cancelled");
@@ -236,7 +225,8 @@ static void e2e_cancel(tooljob_t *jobs, char *id, size_t cap, tool_job_info_t *i
     TEST(tooljob_poll(jobs, id, info) == 0 && info->state == TOOL_JOB_CANCELLED,
          "执行线程收尾后仍为 cancelled");
     tooljob_rel(info);
-    TEST(wait_proc_state(tag, 0, 5000), "取消后子进程已被终止（O-1：执行可中断）");
+    TEST(wait_pid_state(pidfile, 0, 5000), "取消后子进程已被终止（O-1：执行可中断）");
+    unlink(pidfile);
 }
 
 static void e2e_teardown(tooljob_t *jobs, tool_service_t *svc, const char *root, const char *ws)
@@ -271,7 +261,7 @@ int main(void)
     e2e_long_cmd(jobs, long_ms, id, sizeof(id), &info);
     e2e_reopen(root, svc, id, &info);
     e2e_timeout(jobs, id, sizeof(id), &info);
-    e2e_cancel(jobs, id, sizeof(id), &info);
+    e2e_cancel(jobs, ws, id, sizeof(id), &info);
 
     TEST(tooljob_drain(jobs, 30000) == 0, "drain 等待在途作业收尾");
     e2e_teardown(jobs, svc, root, ws);
