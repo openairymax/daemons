@@ -206,16 +206,13 @@ static void test_send_message(void)
     assert(a2a_service_register_agent(svc, A2A_CARD_BETA, &result) == AIRY_SUCCESS);
     a2a_result_free(result);
 
+    /* O-22：未配置 message_handler 时适配器必须显式失败，不得伪造
+     * {"responses":[...],"count":N} 冒充对端已收。调用方据非零返回提示
+     * 「未配置消息处理器」，否则会把未投递的消息当作已送达。 */
     result = NULL;
     int ret = a2a_service_send_message(svc, "agent_beta", "user", "{\"prompt\":\"hi\"}", &result);
-    assert(ret == AIRY_SUCCESS);
-    cJSON *root = A2A_PARSE(result);
-    assert(root != NULL);
-    cJSON *arr = cJSON_GetObjectItem(root, "responses");
-    cJSON *cnt = cJSON_GetObjectItem(root, "count");
-    assert(arr != NULL && cJSON_IsArray(arr));
-    assert(cnt != NULL && cJSON_IsNumber(cnt) && (size_t)cnt->valuedouble >= 1);
-    cJSON_Delete(root);
+    assert(ret != AIRY_SUCCESS);
+    assert(result == NULL);
 
     a2a_service_destroy(svc);
 
