@@ -113,7 +113,12 @@ int channel_service_start(channel_service_t *svc)
     if (svc->running)
         return 0;
 
-    backend_svc_start(svc);
+    /* O-44：平台启动前准备失败即返回失败，绝不置 running/healthy——
+     * 否则调用方看到「启动成功」却在首次收发时才发现目录不可用。 */
+    if (backend_svc_start(svc) != 0) {
+        svc->healthy = false;
+        return AIRY_ERR_IO;
+    }
     svc->running = true;
     svc->healthy = true;
     return 0;

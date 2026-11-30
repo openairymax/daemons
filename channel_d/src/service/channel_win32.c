@@ -28,9 +28,10 @@ int backend_svc_init(channel_service_t *svc)
     return 0;
 }
 
-void backend_svc_start(channel_service_t *svc)
+int backend_svc_start(channel_service_t *svc)
 {
     (void)svc;
+    return 0;
 }
 
 void backend_entry_free(channel_entry_t *entry)

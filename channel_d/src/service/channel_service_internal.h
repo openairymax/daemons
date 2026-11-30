@@ -73,9 +73,10 @@ static inline channel_entry_t *ping_target(channel_service_t *svc,
 void channel_entry_free(channel_entry_t *entry);
 
 /* 后端钩子（平台文件实现，channel_book.c 经此注入平台策略）：
- * 平台运行目录自举，非 0 表示失败；平台启动前准备；条目平台资源回收。 */
+ * 平台运行目录自举，非 0 表示失败；平台启动前准备，非 0 表示失败；
+ * 条目平台资源回收。 */
 int backend_svc_init(channel_service_t *svc);
-void backend_svc_start(channel_service_t *svc);
+int backend_svc_start(channel_service_t *svc);
 void backend_entry_free(channel_entry_t *entry);
 
 AIRY_ABI_END

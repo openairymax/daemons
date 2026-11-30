@@ -49,10 +49,15 @@ int backend_svc_init(channel_service_t *svc)
     return 0;
 }
 
-void backend_svc_start(channel_service_t *svc)
+int backend_svc_start(channel_service_t *svc)
 {
-    if (svc->config.socket_dir[0])
-        (void)airy_io_mkdir_p(svc->config.socket_dir, 0755);
+    /* O-44：启动前补创目录失败必须上抛，调用方据此保持 running/healthy
+     * 为假；吞掉返回值会让簿记层把「目录不可写」记成「服务已就绪」。 */
+    if (svc->config.socket_dir[0] && airy_io_mkdir_p(svc->config.socket_dir, 0755) != 0) {
+        fprintf(stderr, "channel: mkdir %s failed on start\n", svc->config.socket_dir);
+        return -1;
+    }
+    return 0;
 }
 
 void backend_entry_free(channel_entry_t *entry)
