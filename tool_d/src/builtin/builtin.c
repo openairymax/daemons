@@ -221,6 +221,18 @@ static int capture_spawn(builtin_child_fn child_fn, void *child_ctx, int outfd[2
     return 0;
 }
 
+/* O-110：子进程 fork 后自建进程组（setpgid(0,0)），因此 pgid == pid。
+ * 超时/取消必须按组回收，否则工具派生的孙进程在父进程被回收后仍存活，
+ * 成为孤儿并继续占用配额。若子进程尚未执行到 setpgid（竞态），按组发送
+ * 返回 ESRCH，此时退回按 pid 单杀。 */
+static void capture_kill_group(pid_t pid)
+{
+    if (pid <= 0)
+        return;
+    if (kill(-pid, SIGKILL) != 0 && errno == ESRCH)
+        (void)kill(pid, SIGKILL);
+}
+
 /* Feed the child's stdin to completion (git_apply's patch), retrying EINTR so
  * a slow consumer cannot lose a partial write. */
 static void capture_feed(int wfd, const char *data, size_t len)
@@ -348,7 +360,7 @@ int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char 
     size_t len = 0;
     char *buf = (char *)AIRY_MALLOC(cap);
     if (!buf) {
-        kill(pid, SIGKILL);
+        capture_kill_group(pid);
         waitpid(pid, NULL, 0);
         close(outfd[0]);
         return -1;
@@ -362,7 +374,7 @@ int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char 
     int exited = capture_loop(pid, outfd[0], timeout_ms, &wstatus, &timed_out, &canceled, &buf,
                               &cap, &len, &truncated);
     if (timed_out || canceled) {
-        kill(pid, SIGKILL);
+        capture_kill_group(pid);
         waitpid(pid, NULL, 0);
     }
 
