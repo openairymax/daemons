@@ -94,13 +94,17 @@ int mem_emb_client_init(mem_emb_client_t *client)
     client->retry_after_ms = MEM_EMB_RETRY_AFTER_MS;
 
 #ifndef AIRY_HAS_CURL
-    SVC_LOG_DEBUG("mem_d embedding backend disabled (libcurl unavailable)");
+    /* O-14：未配置向量后端时记忆仍可用，但语义召回会静默退化为纯文本匹配。
+     * 启动期必须显式提示，避免用户以为语义检索已生效。 */
+    SVC_LOG_WARN("mem_d embedding backend disabled (libcurl unavailable) — "
+                 "semantic recall degraded to lexical matching");
     return AIRY_SUCCESS;
 #else
     const char *url = getenv("AIRY_MEM_EMBEDDING_URL");
     const char *key = getenv("AIRY_MEM_EMBEDDING_KEY");
     if (!url || !url[0]) {
-        SVC_LOG_DEBUG("mem_d embedding backend disabled (AIRY_MEM_EMBEDDING_URL unset)");
+        SVC_LOG_WARN("mem_d embedding backend disabled (AIRY_MEM_EMBEDDING_URL unset) — "
+                     "semantic recall degraded to lexical matching");
         return AIRY_SUCCESS;
     }
 
