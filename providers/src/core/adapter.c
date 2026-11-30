@@ -224,8 +224,14 @@ static int stream_finish(const provider_adapter_t *ops, const provider_base_ctx_
                      ops->tag, resp->model ? resp->model : model, resp->prompt_tokens,
                      resp->completion_tokens, resp->total_tokens, http_code);
     } else {
+        /* O-45：上游 200 但未产出任何可解析内容（空 SSE/被中间层吞掉）
+         * 不是成功；回 NULL 值 + OK 会让调用方把「无回答」当「回答为空」。
+         * 按 provider 失败收口，诊断原因随日志留证。 */
         SVC_LOG_WARN("C-L02: %s: STREAM-FAIL model=%s http_code=%ld DIAGNOSIS=null_response_built",
                      ops->tag, model, http_code);
+        if (out_response)
+            *out_response = NULL;
+        return AIRY_ERR_LLM_PROVIDER_FAIL;
     }
 
     if (out_response)
