@@ -1912,13 +1912,40 @@ static const char *run_stop_reason(int rc, int cancelled, int hit_tokens, int de
 /* 主轮次推进（N-7）：limit<=0 不设上限，运行到完成；每轮先查取消与 token
  * 预算，再由 run_step 推进一步。r->more 表示到点暂停时模型仍在推进（可
  * 续跑），r->hit_tokens 区分 token 越限与显式轮次到点。 */
+/* O-2：初始轮次闸门。limit>0 用调用方上限；tokens==0 时 token 安全阀失效，
+ * AUTO 直接套 512；tokens>0 先不设上限，由 loop 内按 usage 是否增长决定。 */
+int rounds_guard_initial(int limit, uint64_t tokens)
+{
+    if (limit > 0)
+        return limit;
+    return (tokens == 0) ? AGENT_RUN_ROUNDS_SAFE : 0;
+}
+
+/* O-2：用量可见性判定。返回 1 表示「连续 N 轮 out->tokens 未增长，token
+ * 安全阀无法止损，应启用轮次上限」；用量一旦增长即清零计数。 */
+int rounds_usage_stalled(int *stall, uint64_t *last_usage, uint64_t used)
+{
+    if (used > *last_usage) {
+        *last_usage = used;
+        *stall = 0;
+        return 0;
+    }
+    return ++*stall >= AGENT_RUN_ROUNDS_USAGE_GRACE;
+}
+
 static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limit,
                            uint64_t tokens)
 {
     int rc = -1;
-    /* 无 usage 兜底（0.1.21 r49）：tokens==0 时 token 安全阀失效，AUTO
-     * 轮次必须另设可续跑上限，否则模型反复调用工具即可永不终止。 */
-    const int guard = (limit <= 0 && tokens == 0) ? AGENT_RUN_ROUNDS_SAFE : limit;
+    /* 安全上限两处生效（0.1.21 r49 + O-2）：
+     * ① tokens==0：token 安全阀失效，AUTO 轮次直接套 512；
+     * ② tokens>0 但 provider 不回 usage（out->tokens 连续 N 轮不增长）：
+     *    token 阀同样永不触发，从判定该轮起套用同一 512 上限。
+     * 两者都是「到点按 budget 暂停 + 可续跑」，不是把长任务判失败。 */
+    int guard = rounds_guard_initial(limit, tokens);
+    const int usage_cap_pending = (limit <= 0 && tokens > 0);
+    uint64_t last_usage = 0;
+    int usage_stall = 0;
 
     for (int i = 0; guard <= 0 || i < guard; i++) {
         /* 边界检查点与令牌复用同一轮次口径：先更新产物再进轮。 */
@@ -1931,11 +1958,21 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
         }
         /* token 安全阀只挡下一轮：已完成轮次的产物照常移交，命中按 budget
          * 暂停并下发续跑令牌，而不是把已做的工作当失败丢弃。 */
-        if (i > 0 && tokens > 0 && out->tokens >= tokens) {
-            SVC_LOG_INFO("agent.run: token budget reached (limit=%llu used=%llu round=%d)",
-                         (unsigned long long)tokens, (unsigned long long)out->tokens, i + 1);
-            r->hit_tokens = 1;
-            break;
+        if (i > 0 && tokens > 0) {
+            if (out->tokens >= tokens) {
+                SVC_LOG_INFO("agent.run: token budget reached (limit=%llu used=%llu round=%d)",
+                             (unsigned long long)tokens, (unsigned long long)out->tokens, i + 1);
+                r->hit_tokens = 1;
+                break;
+            }
+            if (usage_cap_pending &&
+                rounds_usage_stalled(&usage_stall, &last_usage, out->tokens)) {
+                /* 用量不可见：token 阀无法止损，启用轮次安全上限。 */
+                guard = AGENT_RUN_ROUNDS_SAFE;
+                SVC_LOG_WARN("agent.run: usage stopped growing for %d rounds — token valve "
+                             "ineffective, safety round cap %d applied",
+                             usage_stall, guard);
+            }
         }
         agent_ledger_fit(&r->lg, r->messages);
 
@@ -1950,9 +1987,8 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
     }
     /* 「还有活」只由自然走完（rc 未被终止码改写）推出：失败与取消都
      * 必须先归零，否则前面某轮的成功会把终局篡改成预算暂停。 */
-    if (limit <= 0 && tokens == 0 && rc == -1 && out->rounds_used >= (uint64_t)guard)
-        SVC_LOG_WARN("agent.run: safety round cap reached (%d rounds, no usage reported); "
-                     "pausing resumable",
+    if (limit <= 0 && guard > 0 && rc == -1 && out->rounds_used >= (uint64_t)guard)
+        SVC_LOG_WARN("agent.run: safety round cap reached (%d rounds); pausing resumable",
                      guard);
     r->more = (rc == -1);
     return rc;

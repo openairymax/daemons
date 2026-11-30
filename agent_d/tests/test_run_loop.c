@@ -849,6 +849,21 @@ static void test_round_policy(void)
           "stop: token valve is budget");
     CHECK(strcmp(run_stop_reason(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 1), AIRY_RS_REASON_DENIED) == 0,
           "stop: denied fuse is denied");
+
+    /* O-2：provider 不回 usage 时 token 阀永不触发，轮次必须有界。 */
+    CHECK(rounds_guard_initial(0, 0) == AGENT_RUN_ROUNDS_SAFE,
+          "O-2: tokens=0 auto uses safety cap");
+    CHECK(rounds_guard_initial(0, 1000000ULL) == 0,
+          "O-2: tokens>0 keeps token valve (no preemptive cap)");
+    CHECK(rounds_guard_initial(7, 0) == 7, "O-2: explicit rounds win");
+    int stall = 0;
+    uint64_t last = 0;
+    for (int i = 0; i < AGENT_RUN_ROUNDS_USAGE_GRACE - 1; i++)
+        CHECK(!rounds_usage_stalled(&stall, &last, 0), "O-2: grace rounds not capped yet");
+    CHECK(rounds_usage_stalled(&stall, &last, 0),
+          "O-2: N rounds without usage growth applies safety cap");
+    CHECK(!rounds_usage_stalled(&stall, &last, 120) && stall == 0,
+          "O-2: usage growth resets the stall counter");
 }
 
 /* P1-7：并行批次必须是真并发而非「计数式并发」。4 个工作项各睡 120ms，

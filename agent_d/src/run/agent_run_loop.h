@@ -39,6 +39,11 @@ struct agent_run_session_s;
  * 不是机制硬界，也不是把长任务判失败。 */
 #define AGENT_RUN_ROUNDS_SAFE 512
 
+/* O-2：tokens 配了正值但 provider 不回 usage 时，token 安全阀永远不触发
+ * （out->tokens 恒 0），轮次仍会无界。连续 N 轮用量不增长即判定「用量
+ * 不可见」，从该轮起套用同一 512 轮可续跑安全上限。 */
+#define AGENT_RUN_ROUNDS_USAGE_GRACE 8
+
 /** 工具循环入参（契约 §6：超 4 参数以结构体封装）。 */
 typedef struct {
     const char *prompt;                     /* 用户输入（history 为空时构造首条消息） */
@@ -111,6 +116,14 @@ int rounds_resolve(int requested);
 /** @brief token 预算解析：请求 > 策略（AIRY_AGENT_TOKEN_BUDGET，0=不限）
  *         > 机制缺省 AGENT_RUN_TOKENS_DEFAULT。 */
 uint64_t tokens_resolve(uint64_t requested);
+
+/** @brief O-2 初始轮次闸门（纯函数）：limit>0 用 limit；tokens==0 用 512；
+ *         tokens>0 返回 0 表示「暂不设上限，由用量可见性在循环内决定」。 */
+int rounds_guard_initial(int limit, uint64_t tokens);
+
+/** @brief O-2 用量可见性判定（纯函数）：连续 N 轮 used 不增长返回 1
+ *         （token 安全阀失效，需启用轮次安全上限），增长则清零计数。 */
+int rounds_usage_stalled(int *stall, uint64_t *last_usage, uint64_t used);
 
 /**
  * @brief ReAct 工具循环：LLM complete_stream -> 增量上屏 -> tool_calls ->
