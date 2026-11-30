@@ -192,6 +192,9 @@ static int capture_spawn(builtin_child_fn child_fn, void *child_ctx, int outfd[2
         return -1;
     }
     if (*pid == 0) {
+        /* O-110：工具子进程自建进程组，超时/取消时按组回收，防止工具
+         * 派生的孙进程在守护退出后成为孤儿；失败不致命。 */
+        (void)setpgid(0, 0);
         close(outfd[0]);
         close(infd[1]);
         dup2(outfd[1], STDOUT_FILENO);
