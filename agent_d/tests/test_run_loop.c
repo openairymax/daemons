@@ -850,11 +850,12 @@ static void test_round_policy(void)
     CHECK(strcmp(run_stop_reason(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 1), AIRY_RS_REASON_DENIED) == 0,
           "stop: denied fuse is denied");
 
-    /* O-2：provider 不回 usage 时 token 阀永不触发，轮次必须有界。 */
+    /* O-2：provider 不回 usage 时 token 阀永不触发，轮次必须有界；即便
+     * tokens>0，AUTO 也有 512 轮绝对上限（token 预算是更早触发的第一阀）。 */
     CHECK(rounds_guard_initial(0, 0) == AGENT_RUN_ROUNDS_SAFE,
           "O-2: tokens=0 auto uses safety cap");
-    CHECK(rounds_guard_initial(0, 1000000ULL) == 0,
-          "O-2: tokens>0 keeps token valve (no preemptive cap)");
+    CHECK(rounds_guard_initial(0, 1000000ULL) == AGENT_RUN_ROUNDS_SAFE,
+          "O-2: tokens>0 auto still has absolute round cap");
     CHECK(rounds_guard_initial(7, 0) == 7, "O-2: explicit rounds win");
     int stall = 0;
     uint64_t last = 0;

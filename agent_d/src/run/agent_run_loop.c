@@ -1912,13 +1912,15 @@ static const char *run_stop_reason(int rc, int cancelled, int hit_tokens, int de
 /* 主轮次推进（N-7）：limit<=0 不设上限，运行到完成；每轮先查取消与 token
  * 预算，再由 run_step 推进一步。r->more 表示到点暂停时模型仍在推进（可
  * 续跑），r->hit_tokens 区分 token 越限与显式轮次到点。 */
-/* O-2：初始轮次闸门。limit>0 用调用方上限；tokens==0 时 token 安全阀失效，
- * AUTO 直接套 512；tokens>0 先不设上限，由 loop 内按 usage 是否增长决定。 */
+/* O-2：初始轮次闸门。limit>0 用调用方上限；AUTO 一律套 512 绝对上限，
+ * token 预算（默认 1M）是更早触发的第一道阀，轮次上限是兜底第二道阀，
+ * 两道都按「到点暂停 + 可续跑」收口，长任务不会被判失败。 */
 int rounds_guard_initial(int limit, uint64_t tokens)
 {
     if (limit > 0)
         return limit;
-    return (tokens == 0) ? AGENT_RUN_ROUNDS_SAFE : 0;
+    (void)tokens;
+    return AGENT_RUN_ROUNDS_SAFE;
 }
 
 /* O-2：用量可见性判定。返回 1 表示「连续 N 轮 out->tokens 未增长，token
@@ -1937,11 +1939,9 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
                            uint64_t tokens)
 {
     int rc = -1;
-    /* 安全上限两处生效（0.1.21 r49 + O-2）：
-     * ① tokens==0：token 安全阀失效，AUTO 轮次直接套 512；
-     * ② tokens>0 但 provider 不回 usage（out->tokens 连续 N 轮不增长）：
-     *    token 阀同样永不触发，从判定该轮起套用同一 512 上限。
-     * 两者都是「到点按 budget 暂停 + 可续跑」，不是把长任务判失败。 */
+    /* 安全上限（O-2）：AUTO 一律套 512 轮绝对上限，token 预算是更早触发
+     * 的阀；provider 不回 usage 时 token 阀无法止损，仅补一条告警留证，
+     * 上限本身不变。到点按 budget 暂停 + 可续跑，不把长任务判失败。 */
     int guard = rounds_guard_initial(limit, tokens);
     const int usage_cap_pending = (limit <= 0 && tokens > 0);
     uint64_t last_usage = 0;
