@@ -558,7 +558,7 @@ static void rpc_appr_probe(cJSON *params, int id, airy_sock_t client_fd)
         JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "JSON serialization failed", id);
         return;
     }
-    char *probe = tool_service_approval_probe(g_service, tid, params_json, agent_id,
+    char *probe = tool_approval_probe(g_service, tid, params_json, agent_id,
                                               allow_dangerous);
     AIRY_FREE((void *)params_json);
     if (!probe) {

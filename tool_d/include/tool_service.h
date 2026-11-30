@@ -79,7 +79,7 @@ int tool_service_execute(tool_service_t *svc, const tool_execute_request_t *req,
  *         callers must then proceed without an approval window (the real
  *         execution still passes the fail-closed gate).
  */
-char *tool_service_approval_probe(tool_service_t *svc, const char *tool_id,
+char *tool_approval_probe(tool_service_t *svc, const char *tool_id,
                                   const char *params_json, const char *agent_id,
                                   int allow_dangerous);
 

@@ -380,7 +380,7 @@ int tool_service_execute(tool_service_t *svc, const tool_execute_request_t *req,
  * 返回 JSON {"needed":bool,"timeout_ms":n}（OWNER，调用方 AIRY_FREE）；
  * 工具不存在等异常返回 NULL，调用方按不需要审批继续（真实执行仍会经
  * 审批门 fail-closed，干跑失败不会放行任何调用）。 */
-char *tool_service_approval_probe(tool_service_t *svc, const char *tool_id,
+char *tool_approval_probe(tool_service_t *svc, const char *tool_id,
                                   const char *params_json, const char *agent_id,
                                   int allow_dangerous)
 {
