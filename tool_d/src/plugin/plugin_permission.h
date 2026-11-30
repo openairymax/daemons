@@ -43,6 +43,8 @@ typedef enum {
 typedef struct {
     bool enable_strict_mode;
     bool enable_audit_log;
+    /* 插件权限策略文件：一行一个权限名（见文件头映射表），"#" 起注释。
+     * 这是授权的唯一来源——路径为空、文件不可读或权限未列出时一律拒绝。 */
     char safety_policy_path[512];
     const char *agent_id;
 } plugin_permission_config_t;

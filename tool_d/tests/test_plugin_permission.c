@@ -14,7 +14,9 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int g_failures = 0;
 
@@ -130,7 +132,8 @@ static void test_check_unknown_permission_strict(void)
         plugin_permission_check(permissions, 2, "test-plugin", denied, sizeof(denied));
     CHECK(res == PLUGIN_PERM_UNKNOWN);
     CHECK(strstr(denied, "mystery_perm") != NULL);
-    CHECK(strstr(denied, "file_read") == NULL);
+    /* 未配置策略时已知权限同样被拒，且被逐条列入 denied。 */
+    CHECK(strstr(denied, "file_read") != NULL);
 
     printf("    PASSED\n");
 }
@@ -150,13 +153,53 @@ static void test_check_valid_permissions(void)
     char denied[128] = {0};
     plugin_permission_result_t res =
         plugin_permission_check(permissions, 3, "test-plugin", denied, sizeof(denied));
-    /* 新守卫上下文未注册任何守卫，默认放行已知权限 */
-    CHECK(res == PLUGIN_PERM_ALLOWED);
+    /* 未配置策略文件：无授权来源，已知权限同样按 fail-closed 拒绝。 */
+    CHECK(res == PLUGIN_PERM_DENIED);
+    CHECK(strstr(denied, "file_read") != NULL);
 
-    /* 空权限项被跳过 */
+    /* 空权限项被跳过，其余项仍逐条拒绝 */
     const char mixed[][64] = {"file_read", "", "tool_execute"};
     res = plugin_permission_check(mixed, 3, "test-plugin", denied, sizeof(denied));
-    CHECK(res == PLUGIN_PERM_ALLOWED);
+    CHECK(res == PLUGIN_PERM_DENIED);
+
+    printf("    PASSED\n");
+}
+
+static void test_check_with_policy(void)
+{
+    printf("  test_check_with_policy...\n");
+
+    char path[64];
+    snprintf(path, sizeof(path), "/tmp/airy_plugin_perm_%ld.conf", (long)getpid());
+    FILE *fp = fopen(path, "w");
+    CHECK(fp != NULL);
+    if (!fp)
+        return;
+    fprintf(fp, "# plugin permission allowlist\nfile_read\ntool_execute\n");
+    fclose(fp);
+
+    plugin_permission_destroy();
+    plugin_permission_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.enable_strict_mode = true;
+    cfg.enable_audit_log = false;
+    cfg.agent_id = "tool_d";
+    snprintf(cfg.safety_policy_path, sizeof(cfg.safety_policy_path), "%s", path);
+    CHECK(plugin_permission_init(&cfg) == 0);
+
+    const char granted[][64] = {"file_read", "tool_execute"};
+    char denied[128] = {0};
+    CHECK(plugin_permission_check(granted, 2, "test-plugin", denied, sizeof(denied)) ==
+          PLUGIN_PERM_ALLOWED);
+
+    const char not_granted[][64] = {"network_outbound"};
+    denied[0] = '\0';
+    CHECK(plugin_permission_check(not_granted, 1, "test-plugin", denied, sizeof(denied)) ==
+          PLUGIN_PERM_DENIED);
+    CHECK(strstr(denied, "network_outbound") != NULL);
+
+    plugin_permission_destroy();
+    remove(path);
 
     printf("    PASSED\n");
 }
@@ -171,6 +214,7 @@ int main(void)
     test_check_no_permissions_lenient();
     test_check_unknown_permission_strict();
     test_check_valid_permissions();
+    test_check_with_policy();
 
     plugin_permission_destroy();
 

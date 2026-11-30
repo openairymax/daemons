@@ -21,6 +21,7 @@
 #include "error.h"
 #include "jsonrpc_helpers.h"
 #include "method_dispatcher.h"
+#include "platform_paths.h"
 #include "plugin_discovery.h"
 #include "plugin_permission.h"
 #include "plugin_service.h"
@@ -28,6 +29,7 @@
 
 #include <cjson/cJSON.h>
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -83,6 +85,16 @@ int plugin_rpc_init(void)
     perm_cfg.enable_strict_mode = true;
     perm_cfg.enable_audit_log = true;
     perm_cfg.agent_id = "tool_d";
+    /* 权限策略是插件授权的唯一来源：显式环境变量优先，否则取安装路径下的
+     * 标准文件；文件缺失即全部拒绝（fail-closed），由启动告警指明路径。 */
+    const char *policy_env = getenv("AIRY_PLUGIN_POLICY");
+    if (policy_env && policy_env[0] != '\0') {
+        snprintf(perm_cfg.safety_policy_path, sizeof(perm_cfg.safety_policy_path),
+                 "%s", policy_env);
+    } else {
+        snprintf(perm_cfg.safety_policy_path, sizeof(perm_cfg.safety_policy_path),
+                 "%s/config/plugin-permissions.conf", airy_home_dir());
+    }
     if (plugin_permission_init(&perm_cfg) != 0)
         SVC_LOG_WARN("plugin_rpc: permission module init failed");
 

@@ -56,6 +56,91 @@ static struct {
     bool initialized;
 } g_permission;
 
+/* 策略允许的权限位（下标对应 PERM_META）。策略文件是唯一授权来源：
+ * 未配置、不可读或未列出的权限一律拒绝（fail-closed），不再让「守卫表为空」
+ * 等价于放行。 */
+static bool g_perm_allowed[PERM_META_COUNT];
+
+/* 跳过行首空白并就地切除行尾空白。 */
+static char *perm_trim(char *s)
+{
+    while (*s == ' ' || *s == '\t')
+        s++;
+    size_t n = strlen(s);
+    while (n > 0) {
+        char c = s[n - 1];
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n')
+            break;
+        s[--n] = '\0';
+    }
+    return s;
+}
+
+/* 读取 safety_policy_path：一行一个权限名，# 起注释。 */
+static void perm_policy_load(void)
+{
+    const char *path = g_permission.config.safety_policy_path;
+    if (!path || path[0] == '\0') {
+        AIRY_LOG_WARN("PluginPermission: safety_policy_path not configured; "
+                      "all plugin permissions denied");
+        return;
+    }
+
+    FILE *fp = fopen(path, "r");
+    if (!fp) {
+        AIRY_LOG_WARN("PluginPermission: safety policy '%s' unreadable; "
+                      "all plugin permissions denied",
+                      path);
+        return;
+    }
+
+    char line[128];
+    size_t granted = 0;
+    while (fgets(line, sizeof(line), fp)) {
+        char *name = perm_trim(line);
+        if (name[0] == '\0' || name[0] == '#')
+            continue;
+        for (size_t i = 0; i < PERM_META_COUNT; i++) {
+            if (strcmp(name, PERM_META[i].name) == 0) {
+                if (!g_perm_allowed[i]) {
+                    g_perm_allowed[i] = true;
+                    granted++;
+                }
+                break;
+            }
+        }
+    }
+    fclose(fp);
+
+    AIRY_LOG_INFO("PluginPermission: policy '%s' grants %zu permission(s)", path, granted);
+}
+
+/* 为已授权的权限登记对应守卫；未登记的权限类型在
+ * safety_guard_check_permission 内按未授权拒绝。 */
+static void perm_register_guards(void)
+{
+    if (!g_permission.guard_ctx)
+        return;
+
+    for (size_t i = 0; i < PERM_META_COUNT; i++) {
+        if (!g_perm_allowed[i])
+            continue;
+
+        safety_guard_descriptor_t desc;
+        __builtin_memset(&desc, 0, sizeof(desc));
+        snprintf(desc.name, sizeof(desc.name), "perm:%s", PERM_META[i].name);
+        snprintf(desc.description, sizeof(desc.description), "%s", PERM_META[i].desc);
+        desc.type = PERM_META[i].guard;
+        desc.priority = SAFETY_PRIORITY_NORMAL;
+        desc.enabled = true;
+        desc.blocking = true;
+        desc.audit_enabled = g_permission.config.enable_audit_log;
+
+        if (safety_guard_register_guard(g_permission.guard_ctx, &desc, NULL, NULL) != 0)
+            AIRY_LOG_WARN("PluginPermission: register guard '%s' failed", desc.name);
+    }
+}
+
 int plugin_permission_init(const plugin_permission_config_t *config)
 {
     if (g_permission.initialized)
@@ -72,10 +157,15 @@ int plugin_permission_init(const plugin_permission_config_t *config)
         g_permission.config.agent_id = "tool_d";
     }
 
+    __builtin_memset(g_perm_allowed, 0, sizeof(g_perm_allowed));
+
     g_permission.guard_ctx = safety_guard_create();
     if (!g_permission.guard_ctx) {
         AIRY_LOG_WARN("PluginPermission: safety_guard_create failed, "
-                      "permission checks will be local-only");
+                      "all plugin permissions will be denied");
+    } else {
+        perm_policy_load();
+        perm_register_guards();
     }
 
     g_permission.initialized = true;
@@ -144,8 +234,25 @@ static plugin_permission_result_t perm_check_one(const char *perm, const char *p
                       plugin_name, perm);
         return PLUGIN_PERM_UNKNOWN;
     }
+
+    /* 策略按权限名逐条授权：guard 类型会合并近义权限（如 config_read /
+     * config_write 同为 SAFETY_GUARD_CONFIG），仅凭类型判定会放大授权面。 */
+    bool granted = false;
+    for (size_t i = 0; i < PERM_META_COUNT; i++) {
+        if (strcmp(perm, PERM_META[i].name) == 0) {
+            granted = g_perm_allowed[i];
+            break;
+        }
+    }
+    if (!granted) {
+        AIRY_LOG_WARN("PluginPermission: permission '%s' not granted by policy "
+                      "for plugin '%s'",
+                      perm, plugin_name);
+        return PLUGIN_PERM_DENIED;
+    }
+
     if (!g_permission.guard_ctx)
-        return PLUGIN_PERM_ALLOWED;
+        return PLUGIN_PERM_DENIED;
 
     bool allowed = false;
     int check_ret = safety_guard_check_permission(
