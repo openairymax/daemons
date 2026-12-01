@@ -71,13 +71,19 @@ int agent_rev_apply(const char *goal, const char *body, const char *artifact_jso
     int rc = daemon_rpc_call(airy_runtime_dir_socket(ARV_SOCK), "review", req, &resp, ARV_MS);
     AIRY_FREE(req);
     if (rc != AIRY_SUCCESS || !resp) {
+        /* O-64：不可达必须作为失败上报，不能返回 0 把「未复核」伪装成
+         * 「复核完成且 SKIP」——调用方据此把它降级为 UNVERIFIED。 */
         SVC_LOG_WARN("agent.review: think.review unreachable, keep run result");
         AIRY_FREE(resp);
-        return 0;
+        return -1;
     }
 
     cJSON *res = cJSON_Parse(resp);
     AIRY_FREE(resp);
+    if (!res) {
+        SVC_LOG_WARN("agent.review: malformed think.review response");
+        return -1;
+    }
     arv_take(res, out);
     cJSON_Delete(res);
     return 0;

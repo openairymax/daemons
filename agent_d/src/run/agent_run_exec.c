@@ -888,11 +888,11 @@ static void run_verify(run_ctx_t *c)
 
 /* R16 / C-4：判据复核通过后再做一次语义复核（t2 语义审查 + t1-f 终裁）。
  * 整链由 think_d 承载（think.review pipeline 档，机制在 coreloopthree）；
- * think_d 不可达或无模型时降级 SKIP，既有结果不变，但降级必须留证：
  * 每次复核（含 SKIP 与不可达）都落一条 review 事件并带 degraded 标记，
  * 回放能分辨「复核通过」与「没做复核」，不再静默跳过。
- * 终裁拒绝按未达判据收尾。 */
-static void run_review(run_ctx_t *c)
+ * advisory=true 用于 chat 轮：该轮没有可取证判据，复核不可达只留证不降级，
+ * 但终裁拒绝仍按 UNMET 收尾。 */
+static void run_review(run_ctx_t *c, bool advisory)
 {
     cJSON *art = cJSON_CreateObject();
     if (!art)
@@ -928,9 +928,10 @@ static void run_review(run_ctx_t *c)
         cJSON_Delete(evt);
     }
     /* O-10：复核不可达不得静默跳过并当成功；若此前无其它终态，显式降级为
-     * UNVERIFIED，让结果/trace/run_end 如实反映“未能复核”。 */
+     * UNVERIFIED，让结果/trace/run_end 如实反映“未能复核”。chat 轮没有
+     * 可取证判据，advisory 模式下只留 degraded 证据，不改变 rc。 */
     if (arc != 0 || rv.verdict == AIRY_REVIEW_SKIP) {
-        if (c->rc == 0) {
+        if (!advisory && c->rc == 0) {
             c->rc = AGENT_RUN_RC_UNVERIFIED;
             if (!c->reason)
                 c->reason = AIRY_STRDUP(arc != 0 ? "review unavailable" : "review skipped");
@@ -945,7 +946,8 @@ static void run_review(run_ctx_t *c)
 }
 
 /* 判据来源二选一：请求自带优先；task 模式缺失时由计划节点 postcondition
- * 汇总派生（用户未给判据的唯一补全路径）。chat 轮不复核。 */
+ * 汇总派生（用户未给判据的唯一补全路径）。chat 轮不派生判据，但仍在
+ * exec_verdict 中走 advisory 语义复核（O-10）。 */
 static void run_criteria_prepare(run_ctx_t *c, const cJSON *plan)
 {
     if (!c->task || strcmp(c->task->mode, AGENT_TASK_MODE_TASK) != 0)
@@ -1285,11 +1287,18 @@ static void verdict_gap(run_ctx_t *c)
 static void exec_verdict(run_ctx_t *c)
 {
     verdict_gap(c);
-    if (c->rc != 0 || c->cancelled || c->gccp_round || !c->criteria || !c->criteria[0])
+    if (c->rc != 0 || c->cancelled || c->gccp_round)
         return;
-    run_verify(c);
-    if (c->rc == 0)
-        run_review(c);
+    if (c->criteria && c->criteria[0]) {
+        run_verify(c);
+        if (c->rc == 0)
+            run_review(c, false);
+        return;
+    }
+    /* O-10：chat 轮没有判据可取证，但语义复核仍要覆盖——否则 chat 回答
+     * 完全不受复核。不可达只留 degraded 证据（advisory），不把正常对话
+     * 判成 UNVERIFIED。 */
+    run_review(c, true);
 }
 
 /* 收尾：先落 run_id 副本再注销，装配 result 后发终态帧。 */
