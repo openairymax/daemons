@@ -11,6 +11,7 @@
  */
 
 #include "airy_memory.h"
+#include "alert_manager.h"
 #include "daemon_errors.h"
 #include "daemon_platform_ext.h"
 #include "monitor_service_internal.h"
@@ -490,6 +491,12 @@ void monit_svc_tick(monitor_service_t *service)
             }
         }
         airy_mtx_unlock(&service->alert_lock);
+        /* O-80：告警规则周期评估进入生产 tick。此前 am_init 已装配但
+         * am_evaluate_all 全仓零调用，规则永不触发。评估失败不阻断
+         * 巡检（下一周期重试），但需留痕。 */
+        if (am_evaluate_all() != 0) {
+            SVC_LOG_WARN("monit alert check: rule evaluation failed");
+        }
         if (unresolved > 0) {
             SVC_LOG_WARN("monit alert check: %zu unresolved alerts", unresolved);
         }
