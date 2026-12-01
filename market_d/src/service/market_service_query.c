@@ -195,14 +195,32 @@ int market_service_get_installed_skills(market_service_t *service, skill_info_t 
     return 0;
 }
 
-/* 解析 x.y.z 版本号；允许缺省尾段（如 1.2），缺失段按 0 处理。 */
+/* 解析 x.y.z 版本号；允许缺省尾段（如 1.2），缺失段按 0 处理。
+ * strict 合规禁 sscanf（banned_functions.h 毒化），按 %lu.%lu.%lu
+ * 语义手写点分解析：段首非数字即停（seg==0 判失败），段间遇
+ * 非点亦停，多余段忽略。 */
 static int mk_ver_parse(const char *s, unsigned long v[3])
 {
     v[0] = v[1] = v[2] = 0;
     if (!s || !s[0])
         return -1;
-    int n = sscanf(s, "%lu.%lu.%lu", &v[0], &v[1], &v[2]);
-    return n >= 1 ? 0 : -1;
+    int seg = 0;
+    const char *p = s;
+    while (seg < 3) {
+        if (*p < '0' || *p > '9')
+            break;
+        unsigned long cur = 0;
+        while (*p >= '0' && *p <= '9') {
+            cur = cur * 10UL + (unsigned long)(*p - '0');
+            p++;
+        }
+        v[seg++] = cur;
+        if (*p == '.')
+            p++;
+        else
+            break;
+    }
+    return seg >= 1 ? 0 : -1;
 }
 
 /* 版本比较：a>b 返回 1，相等 0，a<b 返回 -1。 */

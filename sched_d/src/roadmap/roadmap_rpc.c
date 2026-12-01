@@ -24,7 +24,12 @@
 #include <cjson/cJSON.h>
 #include <stdlib.h>
 #include <string.h>
+/* MSVC 无 <strings.h>（C1083）且无 strcasecmp：映射为 _stricmp */
+#if defined(_WIN32)
+#define strcasecmp _stricmp
+#else
 #include <strings.h>
+#endif
 
 #define ROADMAP_PERSIST_SUBDIR "agentrt/roadmap"
 #define ROADMAP_L2_FILE "l2_semantic_cache.json"
