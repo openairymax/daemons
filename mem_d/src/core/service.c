@@ -277,7 +277,17 @@ int mem_service_write(mem_service_t *svc, const mem_write_request_t *req, char *
 
     mem_record_build_vector(svc, rec);
 
-    int rc = hindex_put(&svc->record_index, rec->record_id, idx);
+    /* Persist before publishing the record: if the JSONL store cannot take
+     * it, the caller must see the failure instead of a write that only
+     * exists in volatile memory (O-61). */
+    int rc = mem_persist_append_record(svc, rec);
+    if (rc != AIRY_SUCCESS) {
+        mem_rec_release(rec);
+        airy_mtx_unlock(&svc->lock);
+        return rc;
+    }
+
+    rc = hindex_put(&svc->record_index, rec->record_id, idx);
     if (rc != AIRY_SUCCESS) {
         mem_rec_release(rec);
         airy_mtx_unlock(&svc->lock);
@@ -287,7 +297,7 @@ int mem_service_write(mem_service_t *svc, const mem_write_request_t *req, char *
     *out_record_id = AIRY_STRDUP(rec->record_id);
     svc->record_count++;
     size_t total = svc->record_count;
-    mem_persist_append_record(svc, rec);
+    (void)total; /* only referenced by the debug log below */
 
     /* 解锁前先拷贝内容到本地缓冲：防并发 delete 导致 use-after-free */
     char *copy = mem_emb_should_try(&svc->emb) ? mem_dup_data(rec->data, rec->len) : NULL;

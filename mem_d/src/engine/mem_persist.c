@@ -194,29 +194,42 @@ static bool mem_sink_jsonl(FILE *f, void *ctx)
 
 /* ── Append ──────────────────────────────────────────────────────────── */
 
-void mem_persist_append_record(mem_service_t *svc, const mem_record_entry_t *rec)
+int mem_persist_append_record(mem_service_t *svc, const mem_record_entry_t *rec)
 {
     if (!svc || !svc->jsonl_path || !rec || !rec->record_id || !rec->data)
-        return;
+        return AIRY_ERR_INVALID_PARAM;
 
     if (!svc->jsonl_append_fp) {
         svc->jsonl_append_fp = fopen(svc->jsonl_path, "a");
         if (!svc->jsonl_append_fp) {
-            SVC_LOG_WARN("mem_d persist: open append failed (path=%s errno=%d)", svc->jsonl_path,
-                         errno);
-            return;
+            SVC_LOG_ERROR("mem_d persist: open append failed (path=%s errno=%d)",
+                          svc->jsonl_path, errno);
+            return AIRY_ERR_SYS_FILE;
         }
     }
 
-    if (mem_jsonl_emit(svc->jsonl_append_fp, rec) < 0)
-        SVC_LOG_WARN("mem_d persist: append write failed (errno=%d)", errno);
-    else if (fflush(svc->jsonl_append_fp) != 0)
-        SVC_LOG_WARN("mem_d persist: fflush failed (errno=%d)", errno);
+    /* A failed emit can leave a partial line, so any write/flush/sync failure
+     * is repaired by rewriting the committed records atomically; the caller
+     * then sees the error instead of a silently dropped record (O-61). */
+    if (mem_jsonl_emit(svc->jsonl_append_fp, rec) < 0) {
+        SVC_LOG_ERROR("mem_d persist: append encode failed (errno=%d)", errno);
+        mem_persist_rewrite_all(svc);
+        return AIRY_ERR_SYS_FILE;
+    }
+    if (fflush(svc->jsonl_append_fp) != 0) {
+        SVC_LOG_ERROR("mem_d persist: fflush failed (errno=%d)", errno);
+        mem_persist_rewrite_all(svc);
+        return AIRY_ERR_SYS_FILE;
+    }
     /* Durability: the append is the only copy of the record until the next
      * full rewrite, so push it to stable storage before returning (S-P1-17).
      * Memory writes are per-turn, not per-token, so one sync is affordable. */
-    else if (airy_io_sync(svc->jsonl_append_fp) != 0)
-        SVC_LOG_WARN("mem_d persist: sync failed (errno=%d)", errno);
+    if (airy_io_sync(svc->jsonl_append_fp) != 0) {
+        SVC_LOG_ERROR("mem_d persist: sync failed (errno=%d)", errno);
+        mem_persist_rewrite_all(svc);
+        return AIRY_ERR_SYS_FILE;
+    }
+    return AIRY_SUCCESS;
 }
 
 /* ── Full rewrite (crash-safe) ───────────────────────────────────────── */

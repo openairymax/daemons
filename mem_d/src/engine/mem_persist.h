@@ -18,8 +18,12 @@ extern "C" {
 /** Resolve the JSONL data-file path (creates parent directory). */
 int  mem_jsonl_path_resolve(char **out_path);
 
-/** Append a single record to the open JSONL file. */
-void mem_persist_append_record(mem_service_t *svc, const mem_record_entry_t *rec);
+/** Append a single record to the open JSONL file.
+ *  Returns AIRY_SUCCESS only when the record is durably on disk; on any
+ *  failure the on-disk store is rewritten to match the committed records
+ *  and an error is returned so the caller can fail the write instead of
+ *  silently dropping the record. */
+int mem_persist_append_record(mem_service_t *svc, const mem_record_entry_t *rec);
 
 /** Rewrite the full JSONL file atomically (tmp + rename). */
 void mem_persist_rewrite_all(mem_service_t *svc);
