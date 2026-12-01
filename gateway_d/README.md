@@ -168,8 +168,7 @@ SD / IPC bootstrap 与真实监听一致。
 
 | 环境变量 | 作用 |
 |----------|------|
-| `AIRY_<NS>_SOCK`（LLM / TOOL / AGENT / MEM / SCHED / THINK / A2A / NOTIFY / MARKET / HOOK / MONIT / CHANNEL / CUPOLAS / MATHS） | 覆盖对应 daemon 端点 |
-| `AIRY_LLM_TCP_ADDR` / `AIRY_LLM_TCP_PORT` | LLM TCP 地址 / 端口 |
+| `AIRY_AGENT_SOCK` / `AIRY_SUPERVISOR_SOCK` / `AIRY_SCHED_AGENT_SOCK` | 覆盖对应 daemon 端点（其余命名空间端点由运行时域推导，无环境变量覆盖） |
 | `AIRY_AGENT_MODEL` | 覆盖默认模型（其次 `$AIRY_CONFIG_DIR/model.yaml` 的 `global.default_model`） |
 | `AIRY_MCP_CLIENTS` | 外部 MCP 服务器 JSON 数组（stdio / http） |
 | `AIRY_GATEWAY_DISABLE_WS` | 非空即禁用 WebSocket 网关 |
