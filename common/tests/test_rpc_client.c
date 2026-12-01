@@ -14,6 +14,7 @@
  * 慢速滴流对端必须让预算真实耗尽并中断，而非拖到对端关闭。
  */
 
+#include "daemon_platform_ext.h"
 #include "daemon_rpc_client.h"
 #include "error_codes.h"
 #include "platform_misc.h"
@@ -47,7 +48,6 @@ static void test_tmo_table(void)
 #include <pthread.h>
 #include <signal.h>
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -102,20 +102,10 @@ static void *srv_run(void *arg)
 /* 在指定路径建立一次性 mock daemon；成功返回 0，线程句柄写入 tid。 */
 static int srv_at(mock_srv_t *m, const char *path, pthread_t *tid)
 {
-    struct sockaddr_un a;
-
     snprintf(m->path, sizeof(m->path), "%s", path);
-    unlink(m->path);
-    m->fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    m->fd = airy_sock_bind_unix(m->path, 1, 0);
     if (m->fd < 0)
         return -1;
-    memset(&a, 0, sizeof(a));
-    a.sun_family = AF_UNIX;
-    snprintf(a.sun_path, sizeof(a.sun_path), "%s", m->path);
-    if (bind(m->fd, (const struct sockaddr *)&a, sizeof(a)) != 0 || listen(m->fd, 1) != 0) {
-        close(m->fd);
-        return -1;
-    }
     return pthread_create(tid, NULL, srv_run, m);
 }
 

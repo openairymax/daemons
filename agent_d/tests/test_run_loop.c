@@ -9,13 +9,14 @@
 
 #include "../src/run/agent_run_loop.c"
 
+#include "daemon_platform_ext.h"
+
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 /* engine.c 引用的 daemon 全局服务句柄：产品侧由 main.c 定义，测试环境
@@ -126,18 +127,9 @@ typedef struct {
 static void *probe_srv_run(void *ud)
 {
     probe_srv_t *s = (probe_srv_t *)ud;
-    int lfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int lfd = airy_sock_bind_unix(s->path, 4, 0);
     if (lfd < 0)
         return NULL;
-    struct sockaddr_un a;
-    AIRY_MEMSET(&a, 0, sizeof(a));
-    a.sun_family = AF_UNIX;
-    snprintf(a.sun_path, sizeof(a.sun_path), "%s", s->path);
-    unlink(s->path);
-    if (bind(lfd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(lfd, 4) != 0) {
-        close(lfd);
-        return NULL;
-    }
     while (!s->stop) {
         int c = accept(lfd, NULL, NULL);
         if (c < 0)
@@ -211,18 +203,11 @@ static void test_appr_probe(void)
      * （负载高时服务线程可能正好停在这里）。用真实连接探活，探活连接读到
      * EOF 即关，服务端按「无请求」忽略，不影响后续断言。 */
     for (int i = 0; i < 200; i++) {
-        int pfd = socket(AF_UNIX, SOCK_STREAM, 0);
-        if (pfd < 0)
-            break;
-        struct sockaddr_un pa;
-        AIRY_MEMSET(&pa, 0, sizeof(pa));
-        pa.sun_family = AF_UNIX;
-        snprintf(pa.sun_path, sizeof(pa.sun_path), "%s", sockpath);
-        if (connect(pfd, (struct sockaddr *)&pa, sizeof(pa)) == 0) {
+        int pfd = airy_sock_conn_unix(sockpath, 0);
+        if (pfd >= 0) {
             close(pfd);
             break;
         }
-        close(pfd);
         usleep(5000);
     }
 
@@ -265,15 +250,9 @@ static void test_appr_probe(void)
     CHECK(rid4[0] == '\0' && wait4 == 0, "probe: NULL ui skips probing entirely");
 
     srv.stop = 1;
-    int wfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int wfd = airy_sock_conn_unix(sockpath, 0);
     if (wfd >= 0) {
-        struct sockaddr_un a;
-        AIRY_MEMSET(&a, 0, sizeof(a));
-        a.sun_family = AF_UNIX;
-        snprintf(a.sun_path, sizeof(a.sun_path), "%s", sockpath);
-        if (connect(wfd, (struct sockaddr *)&a, sizeof(a)) == 0) {
-            shutdown(wfd, SHUT_RDWR);
-        }
+        shutdown(wfd, SHUT_RDWR);
         close(wfd);
     }
     pthread_join(st, NULL);

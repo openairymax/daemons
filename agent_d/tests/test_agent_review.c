@@ -15,6 +15,7 @@
 
 #include "agent_review.h"
 
+#include "daemon_platform_ext.h"
 #include "platform_paths.h"
 
 #include <assert.h>
@@ -23,7 +24,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 typedef struct {
@@ -50,20 +50,11 @@ static void *srv_run(void *arg)
 
 static int srv_open(srv_t *s, const char *path, const char *reply)
 {
-    struct sockaddr_un a;
     memset(s, 0, sizeof(*s));
     s->reply = reply;
-    s->fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    s->fd = airy_sock_bind_unix(path, 2, 0);
     if (s->fd < 0)
         return -1;
-    memset(&a, 0, sizeof(a));
-    a.sun_family = AF_UNIX;
-    snprintf(a.sun_path, sizeof(a.sun_path), "%s", path);
-    unlink(path);
-    if (bind(s->fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(s->fd, 2) != 0) {
-        close(s->fd);
-        return -1;
-    }
     return 0;
 }
 

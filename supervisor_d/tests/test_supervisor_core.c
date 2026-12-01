@@ -26,7 +26,6 @@
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -85,14 +84,8 @@ static void env_clear(void)
 static void client_roundtrip(const char *req, const char *n1, const char *n2,
                              const char *n3)
 {
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int fd = sup_uds_conn(g_ep, -1);
     if (fd < 0)
-        _exit(2);
-    struct sockaddr_un sa;
-    memset(&sa, 0, sizeof(sa));
-    sa.sun_family = AF_UNIX;
-    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", g_ep);
-    if (connect(fd, (const struct sockaddr *)&sa, sizeof(sa)) != 0)
         _exit(3);
     struct timeval tv = {3, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));

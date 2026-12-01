@@ -13,13 +13,14 @@
 
 #include "../src/run/agent_run_loop.c"
 
+#include "daemon_platform_ext.h"
+
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 #include "agent_d_internal.h"
@@ -45,17 +46,9 @@ typedef struct {
 static void *srv_run(void *ud)
 {
     srv_t *s = (srv_t *)ud;
-    int lfd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int lfd = airy_sock_bind_unix(s->path, 1, 0);
     if (lfd < 0)
         return NULL;
-    struct sockaddr_un a;
-    AIRY_MEMSET(&a, 0, sizeof(a));
-    a.sun_family = AF_UNIX;
-    snprintf(a.sun_path, sizeof(a.sun_path), "%s", s->path);
-    if (bind(lfd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(lfd, 1) != 0) {
-        close(lfd);
-        return NULL;
-    }
     s->fd = lfd;
     int c = accept(lfd, NULL, NULL);
     if (c >= 0) {

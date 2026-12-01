@@ -20,6 +20,7 @@
 #include "gateway_biz_internal.h"
 #include "daemon_security.h"
 #include "daemon_security_dome.h"
+#include "daemon_platform_ext.h"
 #include "platform.h"
 
 #include <assert.h>
@@ -32,7 +33,6 @@
 
 #ifndef _WIN32
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <unistd.h>
 #endif
 
@@ -63,18 +63,9 @@ static _Atomic int g_stop;
 static void *fake_pdp(void *arg)
 {
     (void)arg;
-    int srv = socket(AF_UNIX, SOCK_STREAM, 0);
+    int srv = airy_sock_bind_unix(g_sock_path, 4, 0);
     if (srv < 0)
         return NULL;
-    struct sockaddr_un a;
-    memset(&a, 0, sizeof(a));
-    a.sun_family = AF_UNIX;
-    strcpy(a.sun_path, g_sock_path);
-    unlink(g_sock_path);
-    if (bind(srv, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(srv, 4) != 0) {
-        close(srv);
-        return NULL;
-    }
     for (;;) {
         int c = accept(srv, NULL, NULL);
         if (c < 0)
@@ -111,17 +102,11 @@ static void fake_start(void)
     pthread_create(&g_srv, NULL, fake_pdp, NULL);
     /* 等待服务端就绪 */
     for (int i = 0; i < 50; i++) {
-        struct sockaddr_un a;
-        memset(&a, 0, sizeof(a));
-        a.sun_family = AF_UNIX;
-        strcpy(a.sun_path, g_sock_path);
-        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-        if (fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0) {
+        int fd = airy_sock_conn_unix(g_sock_path, 0);
+        if (fd >= 0) {
             close(fd);
             break;
         }
-        if (fd >= 0)
-            close(fd);
         airy_sleep_ms(20);
     }
     /* 就绪探测的连接会触发一次 accept，不计入 RPC 计数 */
@@ -132,15 +117,9 @@ static void fake_stop(void)
 {
     g_stop = 1;
     /* 触碰 socket 让 accept 返回（未监听时失败无害） */
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd >= 0) {
-        struct sockaddr_un a;
-        memset(&a, 0, sizeof(a));
-        a.sun_family = AF_UNIX;
-        strcpy(a.sun_path, g_sock_path);
-        (void)connect(fd, (struct sockaddr *)&a, sizeof(a));
+    int fd = airy_sock_conn_unix(g_sock_path, 0);
+    if (fd >= 0)
         close(fd);
-    }
     pthread_join(g_srv, NULL);
     unlink(g_sock_path);
 }

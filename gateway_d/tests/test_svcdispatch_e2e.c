@@ -24,6 +24,7 @@
 
 #include "gateway_biz_internal.h"
 
+#include "daemon_platform_ext.h"
 #include "svc_model_defaults.h"
 #include "syscalls.h"
 
@@ -32,7 +33,6 @@
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/un.h>
 #include <unistd.h>
 
 #include <errno.h>
@@ -177,24 +177,9 @@ static void *mock_daemon_thread(void *arg)
 
 static int mock_start(void)
 {
-    g_mock_listen_fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    g_mock_listen_fd = airy_sock_bind_unix(g_mock_sock, 8, 0);
     if (g_mock_listen_fd < 0)
         return -1;
-    struct sockaddr_un addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", g_mock_sock);
-    unlink(g_mock_sock);
-    if (bind(g_mock_listen_fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        close(g_mock_listen_fd);
-        g_mock_listen_fd = -1;
-        return -1;
-    }
-    if (listen(g_mock_listen_fd, 8) != 0) {
-        close(g_mock_listen_fd);
-        g_mock_listen_fd = -1;
-        return -1;
-    }
     g_mock_running = 1;
     if (pthread_create(&g_mock_thread, NULL, mock_daemon_thread, NULL) != 0) {
         g_mock_running = 0;
