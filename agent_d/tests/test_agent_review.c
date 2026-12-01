@@ -9,7 +9,8 @@
  *   T1 挂载点真的走 pipeline 档——请求体必须携带 mode=pipeline，否则
  *      think_d 侧整链复核不会被驱动；
  *   T2 判定搬运——DRIFT 与 REJECT 原样回到调用方；
- *   T3 不可达降级——无 think_d 时返回 SKIP 且不阻塞调用方；
+ *   T3 不可达上报——无 think_d 时返回 -1（verdict 缺省 SKIP），由调用方
+ *      降级为 UNVERIFIED，不得把「未复核」伪装成「复核完成且 SKIP」；
  *   T4 空正文——门禁前置拒绝，返回 -1 且不发请求。
  */
 
@@ -111,10 +112,10 @@ int main(void)
     test_pipeline(sock, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"verdict\":2,\"reason\":\"bad\"}}",
                   AIRY_REVIEW_REJECT);
 
-    printf("  test_degrade_unreachable...\n");
+    printf("  test_unreachable_reported...\n");
     agent_review_result_t rv;
     int rc = agent_rev_apply("goal", "body", NULL, NULL, &rv);
-    assert(rc == 0 && rv.verdict == AIRY_REVIEW_SKIP);
+    assert(rc == -1 && rv.verdict == AIRY_REVIEW_SKIP);
 
     printf("  test_empty_body...\n");
     assert(agent_rev_apply("goal", "", NULL, NULL, &rv) == -1);
