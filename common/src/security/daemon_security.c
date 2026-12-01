@@ -142,7 +142,12 @@ int daemon_security_init(const daemon_security_config_t *config, airy_err_t *err
             SVC_LOG_WARN("Cannot open audit log: %s, falling back to syslog",
                          g_security_ctx.audit_log_path);
         } else {
-            aud_rot_init();
+            if (aud_rot_init() != 0) {
+                /* O-63：加密策略无法兑现（密钥不可用）——轮转保持
+                 * fail-closed，审计继续追加到当前文件，明文备份不产生。 */
+                SVC_LOG_ERROR("audit rotation init failed: encryption policy cannot be "
+                              "honored (rotation disabled until key is available)");
+            }
         }
     }
 
