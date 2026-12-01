@@ -180,7 +180,7 @@ cJSON *need_intent(const agent_run_task_meta_t *meta,
     if (meta && meta->success_criteria && meta->success_criteria[0])
         cJSON_AddStringToObject(out, AIRY_RS_K_SUCCESS_CRITERIA, meta->success_criteria);
 
-    /* gccp_missing 为权威键；missing 为 285H 参考输出的兼容别名。 */
+    /* gccp_missing 为权威键；missing 为参考实现的兼容别名。 */
     cJSON *a = cJSON_AddArrayToObject(out, AIRY_RS_K_GCCP_MISSING);
     cJSON *b = cJSON_AddArrayToObject(out, "missing");
     for (size_t i = 0; missing && i < missing_count; i++) {

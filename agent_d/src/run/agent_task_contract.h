@@ -160,7 +160,7 @@ bool gate_allows(const char *mode, bool gccp_confirmed);
  * @brief 组装 needs_intent 结果（confirmed=false 的唯一出口）。
  *
  * 返回对象含 status/mode/mode_reason/gccp_confirmed/gccp_missing 与
- * 别名 missing（兼容 285H 参考输出）；不执行任何工具。
+ * 别名 missing（兼容参考实现输出）；不执行任何工具。
  */
 cJSON *need_intent(const agent_run_task_meta_t *meta,
                                      agent_task_missing_slot_t *missing, size_t missing_count);

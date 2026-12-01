@@ -140,7 +140,7 @@ static void test_tool_name(void)
     CHECK(sub_is_tool(NULL) == 0, "NULL rejected");
 
     /* Provider 的 function.name 只接受 ^[a-zA-Z0-9_-]+$：越界字符会让整套
-     * tools 被 400 拒收，agent.run 直接失败（285H 实机复现点号被拒）。 */
+     * tools 被 400 拒收，agent.run 直接失败（实机复现点号被拒）。 */
     int pattern_ok = AGENT_SUB_TOOL[0] != '\0';
     for (const char *p = AGENT_SUB_TOOL; *p; ++p) {
         char c = *p;
