@@ -371,14 +371,21 @@ void gw_health_tick(gateway_service_t service)
 
     if (gateway_service_get_stats(service, &stats) == AIRY_SUCCESS) {
         SVC_LOG_INFO("Health Check [interval=%ds] "
-                     "| concurrent=%u | total_req=%llu "
+                     "| state=%d | concurrent=%u | total_req=%llu "
                      "| errors=%llu | avg_time=%.1fms",
-                     HEALTH_CHECK_INTERVAL, stats.current_concurrent,
+                     HEALTH_CHECK_INTERVAL,
+                     (int)gateway_service_get_state(service),
+                     stats.current_concurrent,
                      (unsigned long long)stats.request_count,
                      (unsigned long long)stats.error_count, stats.avg_time_ms);
     } else {
         SVC_LOG_WARN("Health check failed: unable to retrieve service stats");
     }
+    /* O-69：协议健康探测进入生产周期——所有已挂载传输均退化时
+     * healthcheck 报 EIO，此处显式告警；EALREADY 仅表示非 RUNNING
+     * （启动前/停止中），不构成退化。 */
+    if (gateway_service_healthcheck(service) == AIRY_EIO)
+        SVC_LOG_WARN("Health check: one or more protocol transports degraded");
 }
 
 void gw_teardown(gateway_service_t service, gw_proto_router_t *router,
