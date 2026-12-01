@@ -27,7 +27,10 @@
 
 #include "market_service_internal.h"
 
-static void collect_ids(const cJSON *node, char ids[][128], int cap, int *count)
+/* 同步收集索引里每个 agent 的 id 与真实 version；version 缺失时留空串，
+ * 由注册侧转成 NULL（未知），不得伪造 "latest"。 */
+static void collect_ids(const cJSON *node, char ids[][128], char versions[][64], int cap,
+                        int *count)
 {
     if (!node || *count >= cap)
         return;
@@ -37,12 +40,18 @@ static void collect_ids(const cJSON *node, char ids[][128], int cap, int *count)
         if (cJSON_IsString(id) && id->valuestring && id->valuestring[0] &&
             strlen(id->valuestring) < 128) {
             AIRY_STRNCPY_TERM(ids[*count], id->valuestring, 128);
+            const cJSON *ver = cJSON_GetObjectItemCaseSensitive(node, "version");
+            if (cJSON_IsString(ver) && ver->valuestring && ver->valuestring[0] &&
+                strlen(ver->valuestring) < 64)
+                AIRY_STRNCPY_TERM(versions[*count], ver->valuestring, 64);
+            else
+                versions[*count][0] = '\0';
             (*count)++;
         }
     }
 
     for (const cJSON *child = node->child; child && *count < cap; child = child->next)
-        collect_ids(child, ids, cap, count);
+        collect_ids(child, ids, versions, cap, count);
 }
 
 /* 下载索引到 out：0 成功；负值为下载/fork 等错误（已入错误栈）。 */
@@ -114,24 +123,54 @@ static int sync_load_index(const char *path, cJSON **root)
     return 0;
 }
 
-/* 持锁增量注册：跳过已存在的 id，容量上限内新增 AVAILABLE 条目，返回新增数。 */
-static int sync_register(market_service_t *service, char ids[][128], int count)
+/* 持锁增量注册：已存在的 id 用索引中的真实 version 刷新，容量上限内新增
+ * AVAILABLE 条目；分配失败返回负错误码，由上层传播，不再静默跳过。 */
+static int sync_register(market_service_t *service, char ids[][128], char versions[][64], int count)
 {
     int synced = 0;
     airy_mtx_lock(&service->lock);
     for (int k = 0; k < count; k++) {
-        int exists = 0;
-        for (size_t i = 0; i < service->agent_count && !exists; i++)
-            exists = strcmp(service->agents[i]->agent_id, ids[k]) == 0;
-        if (exists || service->agent_count >= AIRY_CAP_MAX_AGENTS)
+        int idx = -1;
+        for (size_t i = 0; i < service->agent_count; i++) {
+            if (strcmp(service->agents[i]->agent_id, ids[k]) == 0) {
+                idx = (int)i;
+                break;
+            }
+        }
+
+        if (idx >= 0) {
+            if (versions[k][0] &&
+                (!service->agents[idx]->version ||
+                 strcmp(service->agents[idx]->version, versions[k]) != 0)) {
+                char *ver = AIRY_STRDUP(versions[k]);
+                if (!ver) {
+                    airy_mtx_unlock(&service->lock);
+                    AIRY_ERROR(AIRY_ERR_OUT_OF_MEMORY, "sync registry: duplicate version failed");
+                }
+                AIRY_FREE(service->agents[idx]->version);
+                service->agents[idx]->version = ver;
+            }
+            continue;
+        }
+        if (service->agent_count >= AIRY_CAP_MAX_AGENTS)
             continue;
 
         agent_info_t *agent = (agent_info_t *)AIRY_CALLOC(1, sizeof(agent_info_t));
-        if (!agent)
-            continue;
+        if (!agent) {
+            airy_mtx_unlock(&service->lock);
+            AIRY_ERROR(AIRY_ERR_OUT_OF_MEMORY, "sync registry: allocate agent failed");
+        }
         agent->agent_id = AIRY_STRDUP(ids[k]);
         agent->name = AIRY_STRDUP(ids[k]);
-        agent->version = AIRY_STRDUP("latest");
+        agent->version = versions[k][0] ? AIRY_STRDUP(versions[k]) : NULL;
+        if (!agent->agent_id || !agent->name || (versions[k][0] && !agent->version)) {
+            AIRY_FREE(agent->agent_id);
+            AIRY_FREE(agent->name);
+            AIRY_FREE(agent->version);
+            AIRY_FREE(agent);
+            airy_mtx_unlock(&service->lock);
+            AIRY_ERROR(AIRY_ERR_OUT_OF_MEMORY, "sync registry: duplicate agent fields failed");
+        }
         agent->status = AGENT_STATUS_AVAILABLE;
         service->agents[service->agent_count++] = agent;
         synced++;
@@ -190,11 +229,17 @@ int market_service_sync_registry(market_service_t *service)
         rc = sync_load_index(index_path, &root);
     if (rc == 0) {
         char ids[256][128];
+        char versions[256][64];
         int n = 0;
-        collect_ids(root, ids, 256, &n);
+        collect_ids(root, ids, versions, 256, &n);
         cJSON_Delete(root);
-        SVC_LOG_INFO("Sync registry: synced %d new agents from %s",
-                     sync_register(service, ids, n), url);
+        /* 注册失败必须向上传播；只有真正完成才记录 synced 成功日志。 */
+        int registered = sync_register(service, ids, versions, n);
+        if (registered < 0) {
+            rc = registered;
+        } else {
+            SVC_LOG_INFO("Sync registry: synced %d new agents from %s", registered, url);
+        }
     }
 
 out:

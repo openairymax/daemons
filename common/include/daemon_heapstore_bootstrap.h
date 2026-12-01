@@ -40,6 +40,31 @@ extern "C" {
 airy_err_t daemon_heapstore_init(const char *daemon_name);
 
 /**
+ * @brief Inject the daemon-layer persistence ops into corekern.
+ *
+ * Called before airy_init() so that core_init() can invoke the real
+ * persist->init/shutdown implementation instead of the empty default table.
+ * Idempotent.
+ */
+void daemon_persist_ops_install(void);
+
+/**
+ * @brief 初始化守护进程可观测性（指标/追踪/健康检查）（O-29）。
+ *
+ * daemon_boot.c 引导序列调用，使全部共享引导的守护进程接入
+ * observability；幂等，重复调用安全。失败仅告警不阻断（降级）。
+ */
+void daemon_observability_init(void);
+
+/**
+ * @brief 周期/请求路径的可观测性打点与导出（O-29）。
+ *
+ * 产生一个 trace span、执行一次 Prometheus 指标导出并留痕 span 计数。
+ * 未初始化时静默跳过；由周期任务（如 sched_d 统计打点）调用。
+ */
+void daemon_observability_tick(void);
+
+/**
  * @brief Clean up the heapstore runtime data store.
  * Idempotent: repeated calls are safe.
  */

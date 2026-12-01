@@ -141,7 +141,7 @@ static int mkt_meta_write(mkt_inst_t *c)
                        "{\n  \"agent_id\": \"%s\",\n  \"name\": \"%s\",\n"
                        "  \"version\": \"%s\",\n  \"author\": \"%s\",\n"
                        "  \"status\": \"installed\",\n  \"installed_at\": %lld\n}\n",
-                       c->id ? c->id : "", c->name ? c->name : "", c->ver,
+                       c->id ? c->id : "", c->name ? c->name : "", c->ver ? c->ver : "",
                        c->author ? c->author : "", (long long)time(NULL));
     if (len < 0 || len >= (int)sizeof(json) ||
         airy_io_write_file(path, json, (size_t)len) != 0)
@@ -279,12 +279,12 @@ int market_service_install_agent(market_service_t *service, const install_reques
         return AIRY_ERR_OUT_OF_MEMORY;
     }
 
-    /* O-21：显式 "latest" 与缺省同义，必须解析成市场登记的真实版本，
-     * 不能把占位符当成版本号落盘。 */
-    if (request->version && strcmp(request->version, "latest") == 0)
-        c.ver = c.version ? c.version : "0.0.1";
+    /* O-21：显式 "latest" 与缺省同义，必须解析成市场登记的真实版本；
+     * 登记版本也缺失时保持 NULL（未知），不得伪造成 "latest"/"0.0.1"。 */
+    if (request->version && strcmp(request->version, "latest") != 0)
+        c.ver = request->version;
     else
-        c.ver = request->version ? request->version : (c.version ? c.version : "0.0.1");
+        c.ver = c.version;
     if (mkt_dir_prep(&c) != 0)
         return mkt_inst_fail(&c, -4, "Failed to create install directory");
     if (mkt_meta_write(&c) != 0)
@@ -301,7 +301,7 @@ int market_service_install_agent(market_service_t *service, const install_reques
     c.res->success = true;
     c.res->message = AIRY_STRDUP(pkg == 1 ? "Agent registered (metadata only; no package source)"
                                           : "Agent installed successfully");
-    c.res->installed_version = AIRY_STRDUP(c.ver);
+    c.res->installed_version = c.ver ? AIRY_STRDUP(c.ver) : NULL;
     c.res->install_path = AIRY_STRDUP(c.dir);
     c.res->error_code = 0;
 

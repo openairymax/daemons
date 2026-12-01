@@ -927,8 +927,16 @@ static void run_review(run_ctx_t *c)
         agent_record_event(key, "review", evt);
         cJSON_Delete(evt);
     }
-    if (arc != 0 || rv.verdict == AIRY_REVIEW_SKIP)
+    /* O-10：复核不可达不得静默跳过并当成功；若此前无其它终态，显式降级为
+     * UNVERIFIED，让结果/trace/run_end 如实反映“未能复核”。 */
+    if (arc != 0 || rv.verdict == AIRY_REVIEW_SKIP) {
+        if (c->rc == 0) {
+            c->rc = AGENT_RUN_RC_UNVERIFIED;
+            if (!c->reason)
+                c->reason = AIRY_STRDUP(arc != 0 ? "review unavailable" : "review skipped");
+        }
         return;
+    }
     if (rv.verdict != AIRY_REVIEW_REJECT)
         return;
     AIRY_FREE(c->reason);
@@ -1035,15 +1043,25 @@ static void run_fill_meta(run_ctx_t *c, cJSON *result)
      * 对象，而不是只能拿到固定文案。 */
     if (c->cancelled && c->cancel_by[0])
         cJSON_AddStringToObject(result, AIRY_RS_K_CANCELLED_BY, c->cancel_by);
+    /* O-96：顶层 tokens 对象与 usage 同源（input/output/total）；usage 缺失时
+     * 归零并标记 estimated，避免客户端下钻或把缺失当精确值。 */
+    cJSON *tokens = cJSON_CreateObject();
     cJSON *usage = run_usage_obj(c);
-    if (usage) {
-        cJSON_AddItemToObject(result, AIRY_RS_K_USAGE, usage);
-        /* O-96：顶层 tokens 由 usage.total 汇总（与 usage 同源，含估算），
-         * 旧客户端读 result.tokens 无需再下钻 usage，保持向后兼容。 */
-        const cJSON *tok = cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_TOTAL);
-        if (cJSON_IsNumber(tok))
-            cJSON_AddNumberToObject(result, "tokens", tok->valuedouble);
+    if (tokens) {
+        const cJSON *pin = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_PROMPT) : NULL;
+        const cJSON *pout = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_COMP) : NULL;
+        const cJSON *tot = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_TOTAL) : NULL;
+        const cJSON *src = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_SRC) : NULL;
+        bool estimated = !usage || !cJSON_IsString(src) || !src->valuestring ||
+                         strcmp(src->valuestring, AIRY_RS_USAGE_PROVIDER) != 0;
+        cJSON_AddNumberToObject(tokens, "input", cJSON_IsNumber(pin) ? pin->valuedouble : 0);
+        cJSON_AddNumberToObject(tokens, "output", cJSON_IsNumber(pout) ? pout->valuedouble : 0);
+        cJSON_AddNumberToObject(tokens, "total", cJSON_IsNumber(tot) ? tot->valuedouble : 0);
+        cJSON_AddBoolToObject(tokens, "estimated", estimated);
+        cJSON_AddItemToObject(result, "tokens", tokens);
     }
+    if (usage)
+        cJSON_AddItemToObject(result, AIRY_RS_K_USAGE, usage);
     cJSON_AddNumberToObject(result, AIRY_RS_K_ROUNDS_USED, c->rounds_used);
     cJSON_AddNumberToObject(result, AIRY_RS_K_ROUNDS_LIMIT, c->rounds_limit);
     cJSON_AddStringToObject(result, AIRY_RS_K_STOP_REASON, run_stop_of(c));

@@ -22,7 +22,9 @@
 #include "svc_logger.h"
 
 #include <cjson/cJSON.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define ROADMAP_PERSIST_SUBDIR "agentrt/roadmap"
 #define ROADMAP_L2_FILE "l2_semantic_cache.json"
@@ -39,7 +41,11 @@ int roadmap_rpc_init(void)
     AIRY_STRNCPY_TERM(cfg.current_step, "entry", sizeof(cfg.current_step));
     cfg.ttl_days = 7;
     cfg.theta_rs = 550; /* permille；与 CLI/roadmap_sched 默认一致 */
-    cfg.enable_multi_plan = false;
+    /* O-102: 未显式指定时读取 AIRY_MULTI_PLAN（1/true/on）作为默认值 */
+    const char *multi_plan_env = getenv("AIRY_MULTI_PLAN");
+    cfg.enable_multi_plan = (multi_plan_env && (!strcasecmp(multi_plan_env, "1") ||
+                                                !strcasecmp(multi_plan_env, "true") ||
+                                                !strcasecmp(multi_plan_env, "on")));
 
     /* L2 语义缓存独立持久化（与 CLI 共用同一数据路径，跨进程共享缓存） */
     static char persist_path[512];

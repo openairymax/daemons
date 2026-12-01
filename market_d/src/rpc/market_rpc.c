@@ -157,9 +157,11 @@ static void handle_install_agent(cJSON *params, int id, airy_sock_t client_fd)
         cJSON *resp = cJSON_CreateObject();
         cJSON_AddStringToObject(resp, "status", result->success ? "installed" : "failed");
         cJSON_AddStringToObject(resp, "agent_id", aid);
-        cJSON_AddStringToObject(resp, "installed_version",
-                                result->installed_version ? result->installed_version
-                                                          : (version ? version : ""));
+        /* 版本未知时不伪造空串/占位符，字段缺省表示未知。 */
+        if (result->installed_version)
+            cJSON_AddStringToObject(resp, "installed_version", result->installed_version);
+        else if (version)
+            cJSON_AddStringToObject(resp, "installed_version", version);
         if (result->message) {
             cJSON_AddStringToObject(resp, "message", result->message);
         }
@@ -306,7 +308,10 @@ static void handle_check_update(cJSON *params, int id, airy_sock_t client_fd)
         return;
     }
     if (ret != AIRY_SUCCESS) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Update check failed", id);
+        /* 版本缺失/格式非法必须显式告知，不能与“id 不存在”混淆。 */
+        const char *msg = ret == AIRY_ERR_INVALID_PARAM ? "Invalid or missing version" :
+                                                          "Update check failed";
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, msg, id);
         SVC_LOG_ERROR("Failed to check update: %s (error=%d)", target, ret);
         return;
     }
@@ -417,9 +422,10 @@ static void publish_reply_ok(airy_sock_t client_fd, int id, bool is_agent, const
     cJSON_AddStringToObject(resp, "status", "published");
     cJSON_AddStringToObject(resp, "type", is_agent ? "agent" : "skill");
     cJSON_AddStringToObject(resp, "id", id_str);
-    cJSON_AddStringToObject(resp, "published_version",
-                            result->installed_version ? result->installed_version
-                                                      : (version ? version : ""));
+    if (result->installed_version)
+        cJSON_AddStringToObject(resp, "published_version", result->installed_version);
+    else if (version)
+        cJSON_AddStringToObject(resp, "published_version", version);
     if (result->message)
         cJSON_AddStringToObject(resp, "message", result->message);
     if (result->install_path)

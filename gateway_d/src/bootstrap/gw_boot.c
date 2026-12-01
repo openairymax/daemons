@@ -181,6 +181,9 @@ int gw_plat_boot(void)
 {
     /* WS-8 stage 4 (8.4.1): corekern first boot link; idempotent,
      * failure degrades to platform fallbacks (non-fatal, badge=0). */
+    /* O-28: airy_init 前注入真实 persist_ops，使 core_init 能调用
+     * heapstore 持久化初始化实现。 */
+    daemon_persist_ops_install();
     int core_ret = airy_init();
     if (core_ret == AIRY_SUCCESS) {
         SVC_LOG_INFO("corekern core initialized (gateway_d runs on corekern)");

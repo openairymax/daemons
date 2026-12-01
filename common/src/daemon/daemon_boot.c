@@ -23,6 +23,7 @@
 
 #include "airy_rt.h"
 #include "daemon_crash.h"
+#include "daemon_heapstore_bootstrap.h"
 #include "daemon_main.h"
 #include "daemon_platform_ext.h"
 #include "compat.h"
@@ -249,12 +250,20 @@ static void daemon_setup_logging(const daemon_boot_t *boot)
 
 static void daemon_init_core(const daemon_boot_t *boot)
 {
+    /* O-28: 在 airy_init 之前注入真实 persist_ops，core_init 才能调用
+     * heapstore 初始化/关闭实现，而非保持空表。 */
+    daemon_persist_ops_install();
+
     int core_ret = airy_init();
     if (core_ret == AIRY_SUCCESS)
         SVC_LOG_INFO("corekern core initialized (%s, version %s, build %s, runs on corekern)",
                      boot->daemon, DAEMON_VERSION, airy_build_id());
     else
         SVC_LOG_WARN("corekern init failed (%d), degraded (badge=0)", core_ret);
+
+    /* O-29: 内核就绪后接入 observability（指标/追踪/健康检查），使全部
+     * 共享引导的守护进程可观测；幂等，失败降级不阻断。 */
+    daemon_observability_init();
 }
 
 static int daemon_sec_guard(const daemon_boot_t *boot)

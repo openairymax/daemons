@@ -216,6 +216,9 @@ static int capture_spawn(builtin_child_fn child_fn, void *child_ctx, int outfd[2
         child_fn(child_ctx);
         _exit(127);
     }
+    /* O-110：父进程同步登记进程组，消除 fork 后子进程尚未执行 setpgid 时
+     * 立即取消导致按组终止失败（ESRCH）的竞态；失败不致命。 */
+    (void)setpgid(*pid, *pid);
     close(outfd[1]);
     close(infd[0]);
     return 0;

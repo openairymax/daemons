@@ -16,6 +16,7 @@
 #include "airy_memory.h"
 #include "error.h"
 #include "agent_vocab.h"
+#include "taskflow.h" /* O-7：环检测算法体塌缩至 taskflow_dag_topo_sort */
 
 #include <string.h>
 #include <cjson/cJSON.h>
@@ -101,8 +102,9 @@ static void sched_dag_validate_deps(sched_dag_t *dag, int *err)
     }
 }
 
-/* Kahn topological sort: nodes whose dependencies are all processed get
- * marked; if not every node is processed a dependency cycle exists. */
+/* Kahn 环检测：算法体已塌缩至 taskflow_dag_topo_sort()（O-7，全仓唯一
+ * Kahn 实现，与 taskflow 顶点拓扑序共用）；此处仅做字符串 id → 节点下标
+ * 平铺数组的适配。 */
 /* 按 id 取节点下标；不存在返回 SIZE_MAX。 */
 static size_t dag_node_index(const sched_dag_t *dag, const char *id)
 {
@@ -113,55 +115,52 @@ static size_t dag_node_index(const sched_dag_t *dag, const char *id)
     return SIZE_MAX;
 }
 
-/* 入度统计：依赖项在图中存在才计数（悬空依赖按已满足处理）。 */
-static void dag_indegree(const sched_dag_t *dag, size_t *indeg)
-{
-    for (size_t i = 0; i < dag->node_count; i++) {
-        for (size_t k = 0; k < dag->nodes[i]->dep_count; k++) {
-            size_t j = dag_node_index(dag, dag->nodes[i]->depends[k]);
-            if (j != SIZE_MAX)
-                indeg[i]++;
-        }
-    }
-}
-
-/* 就绪判定：所有存在的依赖均已被拓扑消解。 */
-static int dag_node_ready(const sched_dag_t *dag, const size_t *indeg, size_t i)
-{
-    for (size_t k = 0; k < dag->nodes[i]->dep_count; k++) {
-        size_t j = dag_node_index(dag, dag->nodes[i]->depends[k]);
-        if (j != SIZE_MAX && indeg[j] != SIZE_MAX)
-            return 0;
-    }
-    return 1;
-}
-
 static void sched_dag_detect_cycle(sched_dag_t *dag, int *err)
 {
-    size_t *indeg = (size_t *)AIRY_CALLOC(dag->node_count, sizeof(size_t));
-    if (!indeg) {
+    size_t n = dag->node_count;
+    if (n == 0)
+        return;
+
+    /* 依赖平铺 + 偏移表：悬空依赖（图中不存在）记 SIZE_MAX，
+     * 由算法体按外部前置条件处理（等价旧实现"悬空依赖按已满足"）。 */
+    size_t *offsets = (size_t *)AIRY_MALLOC((n + 1) * sizeof(size_t));
+    size_t total = 0;
+    if (!offsets) {
         *err = AIRY_ERR_OUT_OF_MEMORY;
         return;
     }
-
-    dag_indegree(dag, indeg);
-
-    size_t processed = 0;
-    int progressed = 1;
-    while (progressed) {
-        progressed = 0;
-        for (size_t i = 0; i < dag->node_count; i++) {
-            if (indeg[i] == SIZE_MAX)
-                continue;
-            if (dag_node_ready(dag, indeg, i)) {
-                indeg[i] = SIZE_MAX;
-                processed++;
-                progressed = 1;
-            }
-        }
+    for (size_t i = 0; i < n; i++) {
+        offsets[i] = total;
+        total += dag->nodes[i]->dep_count;
     }
-    AIRY_FREE(indeg);
-    if (processed != dag->node_count)
+    offsets[n] = total;
+
+    size_t *dep_flat = (size_t *)AIRY_MALLOC((total ? total : 1) * sizeof(size_t));
+    size_t *order = (size_t *)AIRY_MALLOC((n ? n : 1) * sizeof(size_t));
+    if (!dep_flat || !order) {
+        AIRY_FREE(offsets);
+        AIRY_FREE(dep_flat);
+        AIRY_FREE(order);
+        *err = AIRY_ERR_OUT_OF_MEMORY;
+        return;
+    }
+    size_t w = 0;
+    for (size_t i = 0; i < n; i++) {
+        for (size_t k = 0; k < dag->nodes[i]->dep_count; k++)
+            dep_flat[w++] = dag_node_index(dag, dag->nodes[i]->depends[k]);
+    }
+
+    taskflow_dag_topo_t topo = {n, dep_flat, offsets};
+    size_t resolved = 0;
+    int rc = taskflow_dag_topo_sort(&topo, order, &resolved);
+    AIRY_FREE(dep_flat);
+    AIRY_FREE(offsets);
+    AIRY_FREE(order);
+    if (rc == AIRY_ERR_OUT_OF_MEMORY) {
+        *err = AIRY_ERR_OUT_OF_MEMORY;
+        return;
+    }
+    if (resolved != n)
         *err = AIRY_ERR_CYCLE_DETECTED;
 }
 

@@ -29,6 +29,9 @@
 #endif
 
 #include "stdio_gateway.h"
+#ifdef AIRY_HAS_PROTOCOLS
+#include "protocol_registry.h"
+#endif
 #ifdef GATEWAY_HAS_HTTP2
 #include "http2_gateway.h"
 #endif
@@ -577,5 +580,20 @@ airy_err_t gateway_service_healthcheck(gateway_service_t service)
 {
     if (!service)
         return AIRY_EINVAL;
-    return (service->state == GW_STATE_RUNNING) ? AIRY_SUCCESS : AIRY_EALREADY;
+    if (service->state != GW_STATE_RUNNING)
+        return AIRY_EALREADY;
+#ifdef AIRY_HAS_PROTOCOLS
+    {
+        /* O-50：协议健康检查真实调用 adapter->is_connected；有降级条目即上报 EIO。 */
+        protocol_registry_t *registry = proto_registry_get();
+        size_t degraded = 0;
+
+        if (registry &&
+            proto_registry_health_check(registry, NULL, &degraded) == 0 && degraded > 0) {
+            AIRY_LOG_WARN("gateway healthcheck: %zu protocol(s) degraded", degraded);
+            return AIRY_EIO;
+        }
+    }
+#endif
+    return AIRY_SUCCESS;
 }

@@ -83,8 +83,8 @@ model 注册、`global.default_model`，以及 `pricing` 定价规则
 | 环境变量 | 说明 |
 |----------|------|
 | `AIRY_LLM_D_DEBUG=1` | 输出 DEBUG 级日志 |
-| `AIRY_LLM_D_DIAG` | 打印 `complete` 请求发送诊断 |
-| `AIRY_LLM_SOCK` | 网关侧覆盖 llm_d 端点 |
+| `AIRY_RPC_DIAG` | 打印 RPC `complete` 请求发送诊断 |
+| `AIRY_HOME` | 运行目录；llm_d 固定监听 `$AIRY_HOME/run/llm.sock`，无独立端点覆盖变量 |
 
 ## 用法
 

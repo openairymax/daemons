@@ -15,6 +15,7 @@
 #include "svc_sched_d.h"
 
 #include "airy_memory.h"
+#include "daemon_heapstore_bootstrap.h"
 #include "roadmap/roadmap_rpc.h"
 #include "sched_daemon_internal.h"
 #include "svc_logger.h"
@@ -44,6 +45,9 @@ static void sched_stats_tick(airy_event_loop_t *loop, uint64_t timer_id, void *u
 {
     (void)loop;
     (void)timer_id;
+    /* O-29：周期路径接入可观测性——真实产生 trace span 与 Prometheus
+     * 指标导出（未初始化时该函数内部静默跳过）。 */
+    daemon_observability_tick();
     void *stats = NULL;
     if (sched_service_get_stats((sched_service_t *)user_data, &stats) == AIRY_SUCCESS && stats) {
         SVC_LOG_INFO("sched: periodic stats %s", (const char *)stats);

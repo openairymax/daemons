@@ -255,9 +255,12 @@ static plugin_permission_result_t perm_check_one(const char *perm, const char *p
         return PLUGIN_PERM_DENIED;
 
     bool allowed = false;
-    int check_ret = safety_guard_check_permission(
+    /* O-35：g_perm_allowed 已完成策略授权，向守卫声明显式授权位；
+     * 未授权的权限在上方已被拒绝，不会走到这里。 */
+    int check_ret = safety_guard_check_permission_ex(
         g_permission.guard_ctx, guard_type,
-        g_permission.config.agent_id ? g_permission.config.agent_id : "tool_d", &allowed);
+        g_permission.config.agent_id ? g_permission.config.agent_id : "tool_d",
+        SAFETY_EVENT_FLAG_AUTHORIZED, &allowed);
     if (check_ret != 0 || !allowed) {
         AIRY_LOG_WARN("PluginPermission: permission '%s' denied "
                       "for plugin '%s'",
