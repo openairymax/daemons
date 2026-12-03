@@ -306,9 +306,38 @@ static const char *yaml_role_value(const char *buf)
     return NULL;
 }
 
-/* agent_file 定位（D-11）：绝对路径原样使用；含 '/' 的相对路径以 AIRY_HOME
- * 为基准（守护进程 cwd 与客户端不同，按 cwd 解析会跨进程静默失效）；裸
- * agent id 解析为 $AIRY_HOME/agents/<id>.json。返回 0 表示路径可用。 */
+/* agent_file 必须落在受控根内：输入是远端可控字符串，绝对路径原样
+ * fopen 等于把守护的读权限借给调用方（/etc/shadow 等）。根取
+ * AIRY_AGENT_FILE_ROOT，缺省 AIRY_HOME；先 realpath/_fullpath 消解 ".."
+ * 与符号链接，再按前缀判定，根后必须紧跟分隔符或结束（防
+ * /home/airyevil 冒充 /home/airy）。 */
+static int agent_file_within_root(const char *path)
+{
+    const char *root_env = getenv("AIRY_AGENT_FILE_ROOT");
+    if (!root_env || !root_env[0])
+        root_env = getenv("AIRY_HOME");
+    if (!root_env || !root_env[0] || !path || !path[0])
+        return 0;
+    char root[AIRY_PATH_MAX];
+    char real[AIRY_PATH_MAX];
+#ifdef _WIN32
+    if (!_fullpath(root, root_env, sizeof(root)) ||
+        !_fullpath(real, path, sizeof(real)))
+        return 0;
+#else
+    if (!realpath(root_env, root) || !realpath(path, real))
+        return 0;
+#endif
+    size_t rl = strlen(root);
+    if (rl == 0 || strncmp(real, root, rl) != 0)
+        return 0;
+    return real[rl] == '\0' || real[rl] == '/' || real[rl] == '\\';
+}
+
+/* agent_file 定位（D-11）：绝对路径按原样使用；含 '/' 的相对路径以
+ * AIRY_HOME 为基准（守护进程 cwd 与客户端不同，按 cwd 解析会跨进程
+ * 静默失效）；裸 agent id 解析为 $AIRY_HOME/agents/<id>.json。
+ * 返回 0 可用，-2 越出受控根，-1 其他不可解析。 */
 static int agent_file_resolve(const char *in, char *out, size_t cap)
 {
     const char *home = getenv("AIRY_HOME");
@@ -316,7 +345,11 @@ static int agent_file_resolve(const char *in, char *out, size_t cap)
 
     if (!in || !in[0] || !out || cap == 0)
         return -1;
-    if (in[0] == '/')
+    if (in[0] == '/'
+#ifdef _WIN32
+        || (in[0] && in[1] == ':')
+#endif
+    )
         n = snprintf(out, cap, "%s", in);
     else if (!home || !home[0])
         return -1;
@@ -324,14 +357,18 @@ static int agent_file_resolve(const char *in, char *out, size_t cap)
         n = snprintf(out, cap, "%s/%s", home, in);
     else
         n = snprintf(out, cap, "%s/agents/%s.json", home, in);
-    return (n > 0 && (size_t)n < cap) ? 0 : -1;
+    if (n <= 0 || (size_t)n >= cap)
+        return -1;
+    return agent_file_within_root(out) ? 0 : -2;
 }
 
 /* 读取 agent_file 全文；失败返回 NULL（real 回填解析后的绝对路径供诊断）。 */
 static char *spec_read_file(const char *path, char *real, size_t cap)
 {
-    if (agent_file_resolve(path, real, cap) != 0) {
-        SVC_LOG_ERROR("agent.run: agent_file unresolvable (AIRY_HOME unset or path too long): %s",
+    int rc = agent_file_resolve(path, real, cap);
+    if (rc != 0) {
+        SVC_LOG_ERROR("agent.run: agent_file %s: %s",
+                      rc == -2 ? "outside the allowed root" : "unresolvable",
                       path ? path : "(null)");
         return NULL;
     }

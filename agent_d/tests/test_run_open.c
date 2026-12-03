@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 /* 引擎的 daemon 生命周期挂钩：产品侧由 main.c 定义，测试进程无服务实例
@@ -91,9 +92,69 @@ static void test_config_missing_payload(void)
     (void)rmdir(home);
 }
 
+/* 0.1.21 P0 安全：agent_file 是远端可控输入，只允许从受控根读取。
+ * realpath 必须先消解 ".." 与符号链接再判前缀，否则 /etc/shadow 之类
+ * 的任意文件读会被守护进程的权限直接借出。 */
+static void test_agent_file_root(void)
+{
+    char tmpl[] = "/tmp/airy-file-root-XXXXXX";
+    char *root = mkdtemp(tmpl);
+    CHECK(root != NULL, "file_root: temp root created");
+    if (!root)
+        return;
+
+    char agents[512];
+    char inside[512];
+    snprintf(agents, sizeof(agents), "%s/agents", root);
+    CHECK(mkdir(agents, 0700) == 0, "file_root: agents dir created");
+    snprintf(inside, sizeof(inside), "%s/ok.json", agents);
+    FILE *f = fopen(inside, "wb");
+    CHECK(f != NULL, "file_root: inside file created");
+    if (f) {
+        fputs("{}", f);
+        fclose(f);
+    }
+
+    /* 根外真实文件（mkstemp 保证路径存在，realpath 才可判定） */
+    char outside[] = "/tmp/airy-file-out-XXXXXX";
+    int fd = mkstemp(outside);
+    CHECK(fd >= 0, "file_root: outside file created");
+    if (fd >= 0)
+        close(fd);
+
+    setenv("AIRY_HOME", root, 1);
+    unsetenv("AIRY_AGENT_FILE_ROOT");
+
+    char out[AIRY_PATH_MAX];
+    CHECK(agent_file_resolve("ok", out, sizeof(out)) == 0,
+          "file_root: bare id inside root allowed");
+    CHECK(agent_file_resolve(inside, out, sizeof(out)) == 0,
+          "file_root: absolute inside root allowed");
+    CHECK(agent_file_resolve(outside, out, sizeof(out)) == -2,
+          "file_root: absolute outside rejected");
+
+    char rel[520];
+    snprintf(rel, sizeof(rel), "../%s", strrchr(outside, '/') + 1);
+    CHECK(agent_file_resolve(rel, out, sizeof(out)) == -2,
+          "file_root: dotdot escape rejected");
+
+    char link_path[512];
+    snprintf(link_path, sizeof(link_path), "%s/link.json", agents);
+    CHECK(symlink(outside, link_path) == 0, "file_root: escape symlink created");
+    CHECK(agent_file_resolve(link_path, out, sizeof(out)) == -2,
+          "file_root: symlink escape rejected");
+
+    unlink(link_path);
+    unlink(inside);
+    unlink(outside);
+    rmdir(agents);
+    rmdir(root);
+}
+
 int main(void)
 {
     test_config_missing_payload();
+    test_agent_file_root();
     if (g_fail) {
         printf("%d check(s) failed\n", g_fail);
         return 1;

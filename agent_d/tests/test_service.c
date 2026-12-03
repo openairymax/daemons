@@ -437,6 +437,49 @@ static void test_bin_path_admissible(void)
     printf("    PASSED\n");
 }
 
+/* 0.1.21 P2：role 是逻辑角色名，不得携带路径语义（防拼出 agent_dir
+ * 之外的路径再借 binary_path 校验执行任意可执行文件）。 */
+static void test_spec_role_admissible(void)
+{
+    printf("  test_spec_role_admissible...\n");
+
+    setenv("AIRY_RUST_AGENT_DIR", "/opt/agents", 1);
+    char path[256];
+
+    agent_spec_rust_bin("{\"role\":\"worker-01\"}", path, sizeof(path));
+    assert(strcmp(path, "/opt/agents/worker-01_agent") == 0);
+
+    /* 路径穿越/分隔符：回落 unknown，不能拼出 dir 之外 */
+    agent_spec_rust_bin("{\"role\":\"../evil\"}", path, sizeof(path));
+    assert(strcmp(path, "/opt/agents/unknown_agent") == 0);
+    agent_spec_rust_bin("{\"role\":\"a/b\"}", path, sizeof(path));
+    assert(strcmp(path, "/opt/agents/unknown_agent") == 0);
+
+    /* 63 字符合法，64 字符拒绝 */
+    char role[65];
+    char spec[128];
+    char want[256];
+    memset(role, 'a', 63);
+    role[63] = '\0';
+    snprintf(spec, sizeof(spec), "{\"role\":\"%s\"}", role);
+    agent_spec_rust_bin(spec, path, sizeof(path));
+    snprintf(want, sizeof(want), "/opt/agents/%s_agent", role);
+    assert(strcmp(path, want) == 0);
+
+    memset(role, 'a', 64);
+    role[64] = '\0';
+    snprintf(spec, sizeof(spec), "{\"role\":\"%s\"}", role);
+    agent_spec_rust_bin(spec, path, sizeof(path));
+    assert(strcmp(path, "/opt/agents/unknown_agent") == 0);
+
+    /* binary_path 优先，且不因 role 非法被牵连 */
+    agent_spec_rust_bin("{\"binary_path\":\"/bin/sh\",\"role\":\"../evil\"}", path, sizeof(path));
+    assert(strcmp(path, "/bin/sh") == 0);
+
+    unsetenv("AIRY_RUST_AGENT_DIR");
+    printf("    PASSED\n");
+}
+
 /* ========== main ========== */
 int main(void)
 {
@@ -448,6 +491,7 @@ int main(void)
     printf("=== Agent Service Unit Tests ===\n");
     test_create_destroy();
     test_bin_path_admissible();
+    test_spec_role_admissible();
     test_spawn_and_list();
     test_terminate();
     test_invoke();

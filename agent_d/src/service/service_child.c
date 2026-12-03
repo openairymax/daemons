@@ -106,6 +106,26 @@ void agent_spec_language(const char *spec, char *buf, size_t size)
     cJSON_Delete(root);
 }
 
+/* role 是逻辑角色名，不应携带任何路径语义：含分隔符或点段即可拼出
+ * agent_dir 之外的路径，再借 admissible 校验指向任意系统可执行文件
+ * （0.1.21 P2 安全面）。只接受 [A-Za-z0-9_-]{1,63}；非法回落 unknown，
+ * 随后路径不存在即回退 python，失败方向安全。 */
+static bool agent_role_admissible(const char *role)
+{
+    if (!role || role[0] == '\0')
+        return false;
+    size_t n = 0;
+    for (const char *p = role; *p; ++p) {
+        if (++n >= 64)
+            return false;
+        char c = *p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return false;
+    }
+    return true;
+}
+
 /* Resolve the Rust agent binary path.
  * Priority: spec.binary_path > ${AIRY_RUST_AGENT_DIR}/<role>_agent.
  * Result written to out_path (cap bytes), always null-terminated. */
@@ -130,6 +150,11 @@ void agent_spec_rust_bin(const char *spec, char *out_path, size_t cap)
     /* 2. ${AIRY_RUST_AGENT_DIR}/<role>_agent[.exe] */
     cJSON *role = cJSON_GetObjectItem(root, "role");
     const char *role_str = (role && cJSON_IsString(role)) ? role->valuestring : "unknown";
+    if (!agent_role_admissible(role_str)) {
+        SVC_LOG_WARN("spec role not admissible (path-like or too long), using unknown: role=%s",
+                     role_str);
+        role_str = "unknown";
+    }
     const char *agent_dir = getenv("AIRY_RUST_AGENT_DIR");
     if (agent_dir && agent_dir[0] != '\0') {
 #ifdef _WIN32
