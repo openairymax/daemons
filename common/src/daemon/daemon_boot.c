@@ -308,6 +308,49 @@ static int daemon_reg_methods(const daemon_boot_t *boot)
     return 0;
 }
 
+/* 告警链路此前有三处断点：规则零注册（am_add_rule 全仓零生产调用）、
+ * 指标零喂入（am_record_metric 全仓零生产调用）、通道零装配——引擎
+ * 装配后永远空转，规则永不触发。此处装配默认规则与 LOG 通道；指标
+ * 喂入在 monit_d 巡检 tick（全系统唯一周期评估点）。 */
+static void daemon_boot_alert_defaults(void)
+{
+    am_channel_t log_ch;
+    AIRY_MEMSET(&log_ch, 0, sizeof(log_ch));
+    log_ch.type = AM_CHANNEL_LOG;
+    AIRY_STRNCPY_TERM(log_ch.name, "default-log", sizeof(log_ch.name));
+    log_ch.min_level = AM_LEVEL_WARNING;
+    log_ch.enabled = true;
+    if (am_register_channel(&log_ch) != 0)
+        SVC_LOG_WARN("Alert default log channel register failed");
+
+    static const struct {
+        const char *name;
+        const char *metric;
+        am_comparison_t op;
+        double threshold;
+        am_level_t level;
+    } DEFAULT_RULES[] = {
+        {"mem.heap_ratio_warn", "mem.heap_ratio", AM_OP_GT, 0.80, AM_LEVEL_WARNING},
+        {"mem.heap_ratio_crit", "mem.heap_ratio", AM_OP_GT, 0.90, AM_LEVEL_CRITICAL},
+        {"oom.pressure_crit", "oom.pressure_level", AM_OP_GTE, 3.0, AM_LEVEL_CRITICAL},
+        {"oom.pressure_fatal", "oom.pressure_level", AM_OP_GTE, 4.0, AM_LEVEL_EMERGENCY},
+    };
+    for (size_t i = 0; i < sizeof(DEFAULT_RULES) / sizeof(DEFAULT_RULES[0]); i++) {
+        am_rule_t rule;
+        AIRY_MEMSET(&rule, 0, sizeof(rule));
+        AIRY_STRNCPY_TERM(rule.name, DEFAULT_RULES[i].name, sizeof(rule.name));
+        AIRY_STRNCPY_TERM(rule.metric_name, DEFAULT_RULES[i].metric, sizeof(rule.metric_name));
+        rule.type = AM_RULE_THRESHOLD;
+        rule.level = DEFAULT_RULES[i].level;
+        rule.comparison = DEFAULT_RULES[i].op;
+        rule.threshold = DEFAULT_RULES[i].threshold;
+        rule.cooldown_seconds = 300;
+        rule.enabled = true;
+        if (am_add_rule(&rule) != 0)
+            SVC_LOG_WARN("Alert default rule '%s' register failed", DEFAULT_RULES[i].name);
+    }
+}
+
 int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
 {
     const char *config_path = NULL;
@@ -327,8 +370,11 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
 
     /* 告警引擎是所有 daemon 共用的可观测组件，必须在对外服务前就绪；
      * am_init 幂等，失败不阻塞启动但必须记录。 */
-    if (am_init(NULL) != 0)
+    if (am_init(NULL) != 0) {
         SVC_LOG_WARN("Alert manager init failed");
+    } else {
+        daemon_boot_alert_defaults();
+    }
 
     /* 安全引导失败必须拒启：带着半初始化的安全层继续监听，会把
      * 「无凭据/无策略」的故障推迟到首个特权请求才暴露。 */

@@ -60,6 +60,7 @@ endif()
 # 内部头仅自用：src 区不对外传播（0.1.19 F4 收敛）
 target_include_directories(airy_monit_service PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${COREKERN_INCLUDE_DIR}
 )
 
 target_include_directories(airy_monit_service PUBLIC
@@ -84,6 +85,11 @@ target_include_directories(airy_monit_service PRIVATE
 
 # 链接库：svc_common 提供 daemon 公共层 + commons 传递依赖
 target_link_libraries(airy_monit_service PUBLIC svc_common)
+# 告警指标喂入（mem.heap_ratio / oom.pressure_level）取自 corekern 的
+# airy_mem_stats/airy_oom_get_pressure。只取头文件路径、不链接
+# airy_core：链接会连带注入 PUBLIC 宏 AIRY_USE_SCHEDULER_THREAD_IMPL，
+# 改变本库各 TU 的线程声明路径（observe_rpc/info_rpc 隐式声明回归）。
+set(COREKERN_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../atoms/corekern/include)
 
 if(AIRY_HAS_CJSON)
     if(cJSON_FOUND)
