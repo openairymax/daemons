@@ -18,6 +18,9 @@
 #include "platform.h"
 
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 /* invoke read-response timeout (seconds). Default 300s (5 min) covers real LLM
  * calls; overridable via AIRY_AGENT_INVOKE_TIMEOUT_S. */
@@ -161,6 +164,33 @@ void agent_child_log_path(const char *agent_id, char *out_path, size_t cap)
 #ifndef S_ISREG
 #define S_ISREG(mode) (((mode) & _S_IFMT) == _S_IFREG)
 #endif
+
+/* Rust 二进制路径合法性（0.1.21 P2，远端可控执行路径约束）：spec 的
+ * binary_path 取自外部 spec JSON，POSIX 侧此前直接 execvp、Windows 侧
+ * 直接 CreateProcess，均无任何校验——恶意或损坏的 spec 可让守护以自身
+ * 权限执行任意路径。约束为绝对路径 + 常规文件 + 可执行；Windows 无执
+ * 行位语义，退化为绝对路径 + 常规文件。不满足由传输层告警并回退
+ * python runner（与既有回退模式一致）。 */
+bool agent_bin_path_admissible(const char *path)
+{
+    if (!path || path[0] == '\0')
+        return false;
+#ifdef _WIN32
+    int drive = (path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z');
+    struct _stat st;
+    if (!((drive && path[1] == ':' && (path[2] == '\\' || path[2] == '/')) ||
+          (path[0] == '\\' && path[1] == '\\')))
+        return false;
+    return _stat(path, &st) == 0 && S_ISREG(st.st_mode);
+#else
+    struct stat st;
+    if (path[0] != '/')
+        return false;
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+        return false;
+    return access(path, X_OK) == 0;
+#endif
+}
 
 /* 是否 agent_*.log 常规文件；命中时回填完整路径与 mtime，返回 1。 */
 static int prune_match(const char *logdir, const char *name, char *full, size_t cap,

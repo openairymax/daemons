@@ -154,6 +154,13 @@ int agent_spawn_child(const char *spec, const char *agent_id, long *out_pid, int
                              agent_id);
                 goto fallback_python;
             }
+            if (!agent_bin_path_admissible(bin_path)) {
+
+                SVC_LOG_WARN("Rust agent binary path not admissible (need absolute regular "
+                             "executable), fallback to python3: binary=%s, agent_id=%s",
+                             bin_path, agent_id);
+                goto fallback_python;
+            }
             char *argv[] = {
                 bin_path,
                 (char *)"--spec",

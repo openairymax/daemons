@@ -427,13 +427,17 @@ int agent_spawn_child(const char *spec, const char *agent_id, long *out_pid, int
     if (strcmp(lang, "rust") == 0) {
         char rust_path[AIRY_PATH_MAX] = {0};
         agent_spec_rust_bin(spec, rust_path, sizeof(rust_path));
-        if (rust_path[0] != '\0') {
-            if (win_launch(spec, agent_id, rust_path, 0, 0, out_pid, out_stdin, out_stdout) == 0)
-                return 0;
+        if (rust_path[0] == '\0') {
+            SVC_LOG_WARN("Rust agent binary path empty, fallback to python: agent_id=%s", agent_id);
+        } else if (!agent_bin_path_admissible(rust_path)) {
+            SVC_LOG_WARN("Rust agent binary path not admissible (need absolute regular "
+                         "executable), fallback to python: binary=%s, agent_id=%s",
+                         rust_path, agent_id);
+        } else if (win_launch(spec, agent_id, rust_path, 0, 0, out_pid, out_stdin, out_stdout) == 0) {
+            return 0;
+        } else {
             SVC_LOG_WARN("Rust agent launch failed, fallback to python: binary=%s, agent_id=%s",
                          rust_path, agent_id);
-        } else {
-            SVC_LOG_WARN("Rust agent binary path empty, fallback to python: agent_id=%s", agent_id);
         }
     }
 

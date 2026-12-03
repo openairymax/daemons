@@ -16,6 +16,8 @@
 
 #include "agent_service_internal.h"
 
+#include <stdbool.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -24,6 +26,12 @@ extern "C" {
  * (service_child.c). */
 void agent_spec_language(const char *spec, char *buf, size_t size);
 void agent_spec_rust_bin(const char *spec, char *out_path, size_t cap);
+
+/* Rust 二进制路径合法性（service_child.c）：绝对路径 + 常规文件 +
+ * 可执行（Windows 无执行位，退化为绝对路径 + 常规文件）。spec 的
+ * binary_path 来自外部可控的 spec JSON，execvp/CreateProcess 前必须
+ * 校验，非法路径由传输层告警并回退 python runner（0.1.21 P2）。 */
+bool agent_bin_path_admissible(const char *path);
 void agent_child_log_path(const char *agent_id, char *out_path, size_t cap);
 void agent_logs_prune(void);
 

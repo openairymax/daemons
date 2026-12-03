@@ -7,6 +7,7 @@
  */
 
 #include "service/agent_service.h"
+#include "service/agent_child_internal.h" /* 0.1.21 P2: binary_path 白盒 */
 #include "service/service.h"
 
 #include "airy_memory.h"
@@ -421,6 +422,21 @@ static void test_invoke_session_capacity(void)
     printf("    PASSED\n");
 }
 
+/* 0.1.21 P2：远端可控 binary_path 的执行路径约束（绝对路径 + 常规文件 + 可执行） */
+static void test_bin_path_admissible(void)
+{
+    printf("  test_bin_path_admissible...\n");
+
+    assert(!agent_bin_path_admissible(NULL));
+    assert(!agent_bin_path_admissible(""));
+    assert(!agent_bin_path_admissible("relative_agent"));         /* 相对路径拒绝 */
+    assert(!agent_bin_path_admissible("/nonexistent/agent_bin")); /* 不存在拒绝 */
+    assert(!agent_bin_path_admissible("/tmp"));                   /* 目录拒绝 */
+    assert(agent_bin_path_admissible("/bin/sh"));                 /* 可执行放行 */
+
+    printf("    PASSED\n");
+}
+
 /* ========== main ========== */
 int main(void)
 {
@@ -431,6 +447,7 @@ int main(void)
 
     printf("=== Agent Service Unit Tests ===\n");
     test_create_destroy();
+    test_bin_path_admissible();
     test_spawn_and_list();
     test_terminate();
     test_invoke();
