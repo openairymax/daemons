@@ -217,8 +217,9 @@ static int rpc_send_raw(int fd, const void *buf, int len)
 
 /* Windows daemon IPC：daemon 统一走 TCP 回环（见 daemon_main.h
  * DAEMON_DECLARE_COMMON / parse_args）。socket_path 参数约定为
- * "host:port"（如 "127.0.0.1:8086"），与 gateway 的 AIRY_LLM_TCP_ADDR/PORT
- * 约定一致；CLI/gateway 在 Windows 下传入 TCP 端点。 */
+ * "host:port"（如 "127.0.0.1:8086"），由调用方（CLI 等）在 Windows
+ * 下传入 TCP 端点；守护端点契约见 gateway README（不读 AIRY_LLM_*，
+ * O-13 文档对齐）。 */
 
 /** @brief 解析 "host:port" 并 TCP connect，返回 SOCKET（int）或 -1。 */
 static int rpc_connect(const char *socket_path)
