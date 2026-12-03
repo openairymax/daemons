@@ -236,6 +236,38 @@ typedef struct {
     double cpu_usage;
 } agent_trace_point_t;
 
+/** @brief Loop-detection config.
+ *
+ *  resource_threshold 保留为配置项，但当前采样点不采集资源用量
+ *  （agent_trace_point_t.memory_usage/cpu_usage 恒为 0），RESOURCE_BASED
+ *  模式在启动轨迹时会显式告警并退化为不检测，不做伪判定。
+ *  原 enable_auto_recovery 无任何恢复实现可挂接，已删除避免“配了不生效”。
+ */
+typedef struct {
+    loop_detection_mode_t mode;
+    uint64_t max_execution_time_ms; /**< 0 = 不启用时间判据 */
+    size_t max_loop_iterations;
+    size_t pattern_window_size;
+    double resource_threshold;
+    bool enable_alerting;
+} loop_detection_config_t;
+
+/** @brief 模式重复率判定阈值默认值：窗口内重复点对占比超过它即判为循环。 */
+#define MONITOR_DEFAULT_LOOP_THRESHOLD 0.5
+
+/** @brief Default loop-detection config.
+ *
+ *  时间判据默认关闭（0）：30s 级别的时间阈值会把正常长任务误判为循环，
+ *  需要时间判据的调用方须显式设置 max_execution_time_ms。
+ */
+#define LOOP_DETECTION_CONFIG_DEFAULT \
+    {.mode = LOOP_DETECTION_HYBRID,   \
+     .max_execution_time_ms = 0,      \
+     .max_loop_iterations = 1000,     \
+     .pattern_window_size = 10,       \
+     .resource_threshold = 0.9,       \
+     .enable_alerting = true}
+
 /** @brief Agent execution trace. */
 typedef struct {
     char *agent_id; /**< Agent ID */
@@ -257,28 +289,10 @@ typedef struct {
     char **locations;
     uint64_t *location_times;
     size_t location_count;
+    /** 该轨迹生效的循环检测配置（start 时从入参复制或填默认，见
+     *  service_agent_trace.c）；update 路径据此逐点检测。 */
+    loop_detection_config_t loop_config;
 } agent_execution_trace_t;
-
-/** @brief Loop-detection config. */
-typedef struct {
-    loop_detection_mode_t mode;
-    uint64_t max_execution_time_ms;
-    size_t max_loop_iterations;
-    size_t pattern_window_size;
-    double resource_threshold;
-    bool enable_auto_recovery;
-    bool enable_alerting;
-} loop_detection_config_t;
-
-/** @brief Default loop-detection config. */
-#define LOOP_DETECTION_CONFIG_DEFAULT \
-    {.mode = LOOP_DETECTION_HYBRID,   \
-     .max_execution_time_ms = 30000,  \
-     .max_loop_iterations = 1000,     \
-     .pattern_window_size = 10,       \
-     .resource_threshold = 0.9,       \
-     .enable_auto_recovery = true,    \
-     .enable_alerting = true}
 
 /**
  * @brief Start monitoring an agent execution.

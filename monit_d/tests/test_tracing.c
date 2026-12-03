@@ -88,31 +88,86 @@ static void test_agent_loop_detection(void)
     int ret = monitor_service_create(NULL, &svc);
     assert(ret == 0);
 
+    /* 生产默认阈值 loop_threshold 必须落到 (0,1]，否则 ratio>0 判定失真 */
+    const monitor_config_t *cfg = monit_svc_config(svc);
+    assert(cfg != NULL);
+    assert(cfg->loop_threshold > 0.0 && cfg->loop_threshold <= 1.0);
+
     loop_detection_config_t loop_cfg;
     AIRY_MEMSET(&loop_cfg, 0, sizeof(loop_cfg));
     loop_cfg.mode = LOOP_DETECTION_PATTERN_BASED;
-    loop_cfg.max_loop_iterations = 3;
+    loop_cfg.max_loop_iterations = 0; /* 单独验证模式判据 */
     loop_cfg.pattern_window_size = 5;
 
     agent_execution_trace_t *trace = NULL;
     ret = monitor_service_start_agent_trace(svc, "agent_003", "task_003", &loop_cfg, &trace);
-    if (ret == 0 && trace != NULL) {
-        bool is_loop = false;
-        double confidence = 0.0;
+    assert(ret == 0 && trace != NULL);
 
-        for (int i = 0; i < 5; i++) {
-            monitor_service_update_agent_state(svc, trace, AGENT_STATE_EXECUTING, "same_location");
-        }
-
-        ret = monitor_service_check_loop(svc, trace, &is_loop, &confidence);
-        if (ret == 0) {
-            printf("    Loop detected: %s, confidence: %.2f\n", is_loop ? "yes" : "no", confidence);
-        }
-
-        monitor_service_end_agent_trace(svc, trace, AGENT_STATE_COMPLETED);
-    } else {
-        printf("    Loop detection skipped\n");
+    /* 采样点只记录观测态：EXECUTING_TOOL 会被写入点位 */
+    for (int i = 0; i < 5; i++) {
+        monitor_service_update_agent_state(svc, trace, AGENT_STATE_EXECUTING_TOOL,
+                                           "same_location");
     }
+    assert(trace->trace_point_count == 5);
+
+    bool is_loop = false;
+    double confidence = 0.0;
+    ret = monitor_service_check_loop(svc, trace, &is_loop, &confidence);
+    assert(ret == 0);
+    /* 5 个同址点在窗口内构成全重复点对，必须判为循环 */
+    assert(is_loop);
+    assert(confidence > 0.9);
+    assert(trace->is_suspected_loop);
+    assert(trace->loop_detected);
+    /* 计数只在首次判定时 +1（update 路径已触发一次） */
+    assert(trace->loop_detection_count == 1);
+    monitor_service_end_agent_trace(svc, trace, AGENT_STATE_COMPLETED);
+
+    /* 反例：位置全不同的正常轨迹不得判为循环 */
+    loop_detection_config_t normal_cfg;
+    AIRY_MEMSET(&normal_cfg, 0, sizeof(normal_cfg));
+    normal_cfg.mode = LOOP_DETECTION_PATTERN_BASED;
+    normal_cfg.max_loop_iterations = 0;
+    normal_cfg.pattern_window_size = 5;
+
+    agent_execution_trace_t *normal = NULL;
+    ret = monitor_service_start_agent_trace(svc, "agent_003b", "task_003b", &normal_cfg, &normal);
+    assert(ret == 0 && normal != NULL);
+    const char *locs[5] = {"loc_a", "loc_b", "loc_c", "loc_d", "loc_e"};
+    for (int i = 0; i < 5; i++) {
+        monitor_service_update_agent_state(svc, normal, AGENT_STATE_EXECUTING_TOOL, locs[i]);
+    }
+    is_loop = true;
+    confidence = 1.0;
+    ret = monitor_service_check_loop(svc, normal, &is_loop, &confidence);
+    assert(ret == 0);
+    assert(!is_loop);
+    assert(!normal->loop_detected);
+    monitor_service_end_agent_trace(svc, normal, AGENT_STATE_COMPLETED);
+
+    monitor_service_destroy(svc);
+
+    printf("    PASSED\n");
+}
+
+static void test_agent_loop_default_config(void)
+{
+    printf("  test_agent_loop_default_config...\n");
+
+    monitor_service_t *svc = NULL;
+    int ret = monitor_service_create(NULL, &svc);
+    assert(ret == 0);
+
+    /* loop_config=NULL 必须填默认配置，而不是留下全 0 结构 */
+    agent_execution_trace_t *trace = NULL;
+    ret = monitor_service_start_agent_trace(svc, "agent_005", "task_005", NULL, &trace);
+    assert(ret == 0 && trace != NULL);
+    assert(trace->loop_config.mode == LOOP_DETECTION_HYBRID);
+    assert(trace->loop_config.max_execution_time_ms == 0);
+    assert(trace->loop_config.pattern_window_size == 10);
+    assert(trace->loop_config.enable_alerting);
+    assert(trace->start_time != 0);
+    monitor_service_end_agent_trace(svc, trace, AGENT_STATE_COMPLETED);
 
     monitor_service_destroy(svc);
 
@@ -228,6 +283,7 @@ int main(void)
     test_agent_trace_create();
     test_agent_state_update();
     test_agent_loop_detection();
+    test_agent_loop_default_config();
     test_agent_trace_export();
     test_agent_active_agents();
     test_agent_state_enum();

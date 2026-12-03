@@ -120,6 +120,28 @@ int monitor_service_start_agent_trace(monitor_service_t *service,
                 t = NULL;
             } else {
                 t->trace_point_capacity = MONITOR_TRACE_POINT_CAPACITY;
+                t->start_time = airy_time_wall_ms();
+                /* loop_config 为 NULL 时填默认；时间判据默认关闭，避免把
+                 * 正常长任务误判成循环（见 monitor_service.h 宏注释）。 */
+                if (loop_config) {
+                    t->loop_config = *loop_config;
+                } else {
+                    loop_detection_config_t def = LOOP_DETECTION_CONFIG_DEFAULT;
+                    t->loop_config = def;
+                }
+                /* 0/越界窗口无法构成判定窗口，回落默认 10。 */
+                if (t->loop_config.pattern_window_size < 3) {
+                    t->loop_config.pattern_window_size = 10;
+                }
+                if (t->loop_config.mode > LOOP_DETECTION_HYBRID) {
+                    t->loop_config.mode = LOOP_DETECTION_HYBRID;
+                }
+                /* 采样点不采集资源用量：RESOURCE_BASED 显式声明不生效。 */
+                if (t->loop_config.mode == LOOP_DETECTION_RESOURCE_BASED) {
+                    SVC_LOG_WARN("trace[%s]: resource-based loop detection is inactive "
+                                 "(no resource samples collected)",
+                                 tid);
+                }
             }
         }
     }
@@ -156,6 +178,7 @@ int monitor_service_update_agent_state(monitor_service_t *service, agent_executi
         break;
     case AGENT_STATE_WAITING:
     case AGENT_STATE_THINKING:
+    case AGENT_STATE_EXECUTING:
     case AGENT_STATE_EXECUTING_TOOL:
         if (location && trace->trace_point_count < trace->trace_point_capacity) {
             size_t idx = trace->trace_point_count++;
@@ -167,6 +190,12 @@ int monitor_service_update_agent_state(monitor_service_t *service, agent_executi
             tp->loop_count = 0;
             tp->memory_usage = 0;
             tp->cpu_usage = 0.0;
+
+            /* 生产路径：每写入一个采样点即做一次循环检测，而不是只在
+             * 单测里显式调用 check_loop。检测失败不影响状态推进。 */
+            bool is_loop = false;
+            double confidence = 0.0;
+            (void)monitor_service_check_loop(service, trace, &is_loop, &confidence);
         }
         break;
     case AGENT_STATE_COMPLETED:
@@ -192,30 +221,87 @@ int monitor_service_check_loop(monitor_service_t *service, agent_execution_trace
     *is_loop = false;
     *confidence = 0.0;
 
-    if (trace->trace_point_count < 3) {
-        return AIRY_SUCCESS;
+    const loop_detection_config_t *cfg = &trace->loop_config;
+    bool pattern_hit = false;
+    bool time_hit = false;
+    bool iteration_hit = false;
+    double ratio = 0.0;
+
+    /* 时间判据：elapsed 超过阈值即视为卡死不前进；start_time 缺失时退回
+     * 最后更新时间，避免 0 起点把 elapsed 算成 epoch 至今。 */
+    uint64_t start = trace->start_time ? trace->start_time : trace->last_update_time;
+    uint64_t now = airy_time_wall_ms();
+    uint64_t elapsed = (start && now > start) ? now - start : 0;
+    if ((cfg->mode == LOOP_DETECTION_TIME_BASED || cfg->mode == LOOP_DETECTION_HYBRID) &&
+        cfg->max_execution_time_ms > 0 && elapsed > cfg->max_execution_time_ms) {
+        time_hit = true;
     }
 
-    size_t loop_count = 0;
-    size_t total_pairs = trace->trace_point_count - 1;
+    /* 迭代上限：与模式无关的硬保护，超过即判循环。 */
+    if (cfg->max_loop_iterations > 0 && trace->trace_point_count >= cfg->max_loop_iterations) {
+        iteration_hit = true;
+    }
 
-    for (size_t i = 0; i < total_pairs; i++) {
-        for (size_t j = i + 2; j < trace->trace_point_count && j < i + 5; j++) {
-            agent_trace_point_t *pi = &trace->trace_points[i];
-            agent_trace_point_t *pj = &trace->trace_points[j];
-            if (pi->location && pj->location && strcmp(pi->location, pj->location) == 0) {
-                loop_count++;
+    /* 模式重复判据：窗口内相同 location 的点对占比。窗口大小取配置，
+     * 原实现硬编码 i+5 且从 i+2 起跳，窗口/阈值都不生效。 */
+    if ((cfg->mode == LOOP_DETECTION_PATTERN_BASED || cfg->mode == LOOP_DETECTION_HYBRID) &&
+        trace->trace_points && trace->trace_point_count >= 3) {
+        size_t window = cfg->pattern_window_size >= 3 ? cfg->pattern_window_size : 10;
+        size_t loop_count = 0;
+        size_t total_pairs = 0;
+        for (size_t i = 0; i < trace->trace_point_count; i++) {
+            for (size_t j = i + 1;
+                 j < trace->trace_point_count && j <= i + window; j++) {
+                const agent_trace_point_t *pi = &trace->trace_points[i];
+                const agent_trace_point_t *pj = &trace->trace_points[j];
+                if (!pi->location || !pj->location) {
+                    continue;
+                }
+                total_pairs++;
+                if (strcmp(pi->location, pj->location) == 0) {
+                    loop_count++;
+                }
+            }
+        }
+        if (total_pairs > 0) {
+            ratio = (double)loop_count / (double)total_pairs;
+            if (ratio > (double)service->config.loop_threshold) {
+                pattern_hit = true;
             }
         }
     }
 
-    if (loop_count > 0) {
-        double ratio = (double)loop_count / (double)total_pairs;
-        if (ratio > (double)service->config.loop_threshold) {
-            *is_loop = true;
-            *confidence = ratio > 0.9 ? 0.95 : ratio;
-            trace->is_suspected_loop = true;
-            trace->loop_detection_count++;
+    if (!pattern_hit && !time_hit && !iteration_hit) {
+        return AIRY_SUCCESS;
+    }
+
+    double conf = 0.0;
+    if (pattern_hit) {
+        conf = ratio > 0.9 ? 0.95 : ratio;
+    }
+    if (time_hit && conf < 0.9) {
+        conf = 0.9;
+    }
+    if (iteration_hit && conf < 0.85) {
+        conf = 0.85;
+    }
+
+    *is_loop = true;
+    *confidence = conf;
+    trace->loop_detected = true;
+    trace->loop_confidence = conf;
+
+    /* 只在首次判定时计数并告警，避免每个采样点刷同一条日志。 */
+    if (!trace->is_suspected_loop) {
+        trace->is_suspected_loop = true;
+        trace->loop_detection_count++;
+        if (cfg->enable_alerting) {
+            SVC_LOG_WARN("loop detected: agent=%s task=%s points=%zu elapsed=%llums "
+                         "ratio=%.3f confidence=%.2f",
+                         trace->agent_id ? trace->agent_id : "unknown",
+                         trace->task_id ? trace->task_id : "unknown",
+                         trace->trace_point_count, (unsigned long long)elapsed, ratio,
+                         conf);
         }
     }
 

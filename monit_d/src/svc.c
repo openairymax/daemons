@@ -76,6 +76,12 @@ int svc_prepare(const char *config_path)
 
     SVC_LOG_INFO("Monitor service starting, manager=%s",
                  config_path ? config_path : "agentrt/manager/service/monit_d/monit.yaml");
+    /* 本户不解析配置文件：显式声明 config_path 被忽略，实际使用内建默认值，
+     * 避免运维修改文件后误以为已生效。 */
+    if (config_path && config_path[0]) {
+        SVC_LOG_WARN("config_path=%s is not parsed by monit_d; built-in defaults are used",
+                     config_path);
+    }
 
     monitor_config_t config = {.metrics_collection_interval_ms = 5000,
                                .health_check_interval_ms = 10000,

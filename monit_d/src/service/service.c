@@ -69,6 +69,13 @@ int monitor_service_create(const monitor_config_t *config, monitor_service_t **s
         svc->config.enable_alerting = true;
     }
 
+    /* loop_threshold 原先恒为 0（calloc 或调用方未填），check_loop 的
+     * ratio > 0 判定因此对任何重复都会成立。这里统一归一化到 (0,1]，
+     * 非法值（0/负数/NaN/>1）回落默认 0.5。 */
+    if (!(svc->config.loop_threshold > 0.0 && svc->config.loop_threshold <= 1.0)) {
+        svc->config.loop_threshold = MONITOR_DEFAULT_LOOP_THRESHOLD;
+    }
+
     airy_mtx_init(&svc->alert_lock);
     airy_mtx_init(&svc->log_lock);
     airy_mtx_init(&svc->trace_lock);
