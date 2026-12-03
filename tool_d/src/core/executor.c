@@ -641,34 +641,6 @@ int tool_exec_cancel(tool_executor_t *exec, const tool_metadata_t *meta,
                              approval_request_id, cancel_token, out_result);
 }
 
-int tool_executor_run_async(tool_executor_t *exec, const tool_metadata_t *meta,
-                            const char *params_json, const char *agent_id,
-                            tool_execute_callback_t callback, void *user_data,
-                            tool_result_t **out_result)
-{
-    if (!exec || !meta) {
-        SVC_LOG_ERROR("tool_executor_run_async: NULL parameter (exec/meta)");
-        return AIRY_ERR_INVALID_PARAM;
-    }
-
-    if (out_result) {
-        *out_result = NULL;
-    }
-
-    tool_result_t *result = NULL;
-    int ret = tool_executor_run(exec, meta, params_json, agent_id, &result);
-
-    if (callback && result) {
-        callback(result, user_data);
-    }
-
-    if (out_result) {
-        *out_result = result;
-    }
-
-    return ret;
-}
-
 uint64_t exec_int_budget_ms(const tool_executor_t *exec)
 {
     if (!exec) {

@@ -54,12 +54,6 @@ approval_gate_verdict_t tool_exec_gate_probe(tool_executor_t *exec, const tool_m
                                                  const char *params_json, const char *agent_id,
                                                  int allow_dangerous, uint64_t *out_timeout_ms);
 
-typedef void (*tool_execute_callback_t)(tool_result_t *result, void *user_data);
-int tool_executor_run_async(tool_executor_t *exec, const tool_metadata_t *meta,
-                            const char *params_json, const char *agent_id,
-                            tool_execute_callback_t callback, void *user_data,
-                            tool_result_t **out_result);
-
 #ifdef __cplusplus
 }
 #endif

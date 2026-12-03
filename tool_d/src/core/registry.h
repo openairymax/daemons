@@ -23,7 +23,6 @@ void tool_registry_destroy(tool_registry_t *reg);
 
 int tool_registry_add(tool_registry_t *reg, const tool_metadata_t *meta);
 tool_metadata_t *tool_registry_get(tool_registry_t *reg, const char *tool_id);
-char *tool_registry_list_json(tool_registry_t *reg);
 
 /* C-16 工具目录 SSoT：输出全部登记条目，逐条带 available / denied_reason。
  * include_denied=0 时只输出此刻可用者（与 list_json 同集，另带原因字段）；

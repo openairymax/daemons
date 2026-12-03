@@ -239,35 +239,6 @@ static void test_executor_run(void)
     printf("    PASSED\n");
 }
 
-static void test_executor_run_async(void)
-{
-    printf("  test_executor_run_async...\n");
-
-    tool_executor_t *exec = tool_executor_create(NULL);
-    assert(exec != NULL);
-
-    tool_metadata_t meta;
-    AIRY_MEMSET(&meta, 0, sizeof(meta));
-    meta.id = "test_echo_async";
-    meta.name = "echo_async";
-    meta.executable = "/bin/echo";
-    meta.timeout_sec = 5;
-
-    tool_result_t *result = NULL;
-    int ret = tool_executor_run_async(exec, &meta, "hello", NULL, NULL, NULL, &result);
-    if (ret == 0 && result != NULL) {
-        tool_result_free(result);
-    } else {
-        if (result)
-            tool_result_free(result);
-        printf("    Async execution skipped or failed (expected in test env, ret=%d)\n", ret);
-    }
-
-    tool_executor_destroy(exec);
-
-    printf("    PASSED\n");
-}
-
 static void test_executor_failure_class(void)
 {
     printf("  test_executor_failure_class...\n");
@@ -434,7 +405,6 @@ int main(void)
     test_executor_create_destroy();
     test_executor_config();
     test_executor_run();
-    test_executor_run_async();
     test_executor_failure_class();
 
     test_executor_read_concurrent();
