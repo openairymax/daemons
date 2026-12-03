@@ -497,14 +497,19 @@ void monit_svc_tick(monitor_service_t *service)
          * am_evaluate_all 全仓零调用，规则永不触发。评估失败不阻断
          * 巡检（下一周期重试），但需留痕。
          * 指标喂入（断链另一半）：进程内 heap 占比与 OOM 压力级，
-         * 此前 am_record_metric 全仓零生产调用，规则同样永不触发。 */
-        size_t mem_total = 0, mem_used = 0, mem_peak = 0;
-        airy_mem_stats(&mem_total, &mem_used, &mem_peak);
-        am_record_metric("mem.heap_ratio",
-                         mem_total > 0 ? (double)mem_used / (double)mem_total : 0.0);
-        am_record_metric("oom.pressure_level", (double)airy_oom_get_pressure());
-        if (am_evaluate_all() != 0) {
-            SVC_LOG_WARN("monit alert check: rule evaluation failed");
+         * 此前 am_record_metric 全仓零生产调用，规则同样永不触发。
+         * O-57 残留收口：enable_alerting 开关必须真实门控告警引擎
+         * 路径——关闭时不喂入指标、不评估规则（daemon_boot 预装的
+         * 默认规则呈休眠态），仅保留未决告警的盘点留痕。 */
+        if (cfg->enable_alerting) {
+            size_t mem_total = 0, mem_used = 0, mem_peak = 0;
+            airy_mem_stats(&mem_total, &mem_used, &mem_peak);
+            am_record_metric("mem.heap_ratio",
+                             mem_total > 0 ? (double)mem_used / (double)mem_total : 0.0);
+            am_record_metric("oom.pressure_level", (double)airy_oom_get_pressure());
+            if (am_evaluate_all() != 0) {
+                SVC_LOG_WARN("monit alert check: rule evaluation failed");
+            }
         }
         if (unresolved > 0) {
             SVC_LOG_WARN("monit alert check: %zu unresolved alerts", unresolved);
