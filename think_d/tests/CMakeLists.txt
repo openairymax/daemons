@@ -76,6 +76,10 @@ endfunction()
 if(TARGET airy_cognition_strategy)
     # 与 svc.c 同判据：测试 harness 扮演 daemon 挂载 GCCP 策略注表面
     think_add_test(test_think_gccp_twopass.c AIRY_HAS_COGNITION_STRATEGY=1)
+
+    # 0.1.21 O-48/O-49（P1）：think_d 生产装配路径的检查点使能 + 读回
+    # 恢复回归——TC/MC/plan 挂载判据与上同。
+    think_add_test(test_checkpoint.c AIRY_HAS_COGNITION_STRATEGY=1)
 endif()
 
 # 0.1.20 W4：演化观测面纯函数测试，不依赖策略库挂载。
