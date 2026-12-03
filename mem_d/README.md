@@ -157,7 +157,7 @@ Windows 源码构建默认不编译守护进程，需显式 `-DBUILD_DAEMON=ON`�
 | `mem_d_test_service` | 创建 / 销毁、读写删、容量上限与槽位复用、TF-IDF 排序、embedding 降级、持久化一致性、KB 往返与 UTF-8 安全分块 |
 | `mem_d_test_cache` | 缓存确定性、L0 精确命中、L1 阈值边界、TTL 过期、LRU 与字节容量淘汰、模型隔离、命中率统计 |
 | `mem_d_test_ledger` | 追加 / 窗口 / 预算、append-only 状态流转可回放、token 计数一致性、参数校验 |
-| `mem_d_test_compress` | 压缩确定性、保护规则、超长 tool_result 截断、精确去重、超轮数丢弃、L2 抽取与预算收敛、台账联动回放 |
+| `mem_d_test_compress` | 压缩确定性、保护规则、超长 tool_result 截断、精确去重、超轮数丢弃、L2 抽取与预算收敛、L3 注入式摘要器级联与 fail-closed 回滚（门禁/开关/摘要器缺失/失败/不省 token）、台账联动回放 |
 
 测试以临时 `AIRY_HOME` / `AIRY_RUNTIME_DIR` 隔离持久化文件。
 

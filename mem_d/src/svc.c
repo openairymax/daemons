@@ -94,6 +94,9 @@ static void cfg_keys(const cJSON *root, void *ud)
         cJSON *l2 = cJSON_GetObjectItem(ccfg, "l2_enabled");
         if (cJSON_IsBool(l2))
             g_config.compress_l2_enabled = cJSON_IsTrue(l2) ? 1 : 0;
+        cJSON *l3 = cJSON_GetObjectItem(ccfg, "l3_enabled");
+        if (cJSON_IsBool(l3))
+            g_config.compress_l3_enabled = cJSON_IsTrue(l3) ? 1 : 0;
         cJSON *gate = cJSON_GetObjectItem(ccfg, "gate");
         if (gate) {
             cJSON *gs = cJSON_GetObjectItem(gate, "grayscale");
@@ -120,9 +123,10 @@ static void cfg_keys(const cJSON *root, void *ud)
 static void load_daemon_config(const char *config_path)
 {
     g_config.max_records = MEM_DEFAULT_MAX_RECORDS;
-    /* B5：L2 压缩门禁默认 fail-closed（L2 关、灰度关、acr/ttft 不可用） */
+    /* B5：L2/L3 压缩门禁默认 fail-closed（L2/L3 关、灰度关、acr/ttft 不可用） */
     g_config.compress_l1_enabled = 1;
     g_config.compress_l2_enabled = 0;
+    g_config.compress_l3_enabled = 0;
     g_config.compress_gate_grayscale = 0;
     g_config.compress_gate_acr = -1.0;
     g_config.compress_gate_ttft_ms = -1.0;
@@ -140,6 +144,9 @@ static void load_daemon_config(const char *config_path)
     const char *env_l2 = getenv("AIRY_MEM_COMPRESS_L2");
     if (env_l2)
         g_config.compress_l2_enabled = strtoul(env_l2, NULL, 10) != 0 ? 1 : 0;
+    const char *env_l3 = getenv("AIRY_MEM_COMPRESS_L3_ENABLED");
+    if (env_l3)
+        g_config.compress_l3_enabled = strtoul(env_l3, NULL, 10) != 0 ? 1 : 0;
     const char *env_gs = getenv("AIRY_MEM_COMPRESS_GATE_GRAYSCALE");
     if (env_gs)
         g_config.compress_gate_grayscale = strtoul(env_gs, NULL, 10) != 0 ? 1 : 0;
@@ -174,10 +181,10 @@ int svc_prepare(const char *config_path)
     load_daemon_config(config_path);
 
     SVC_LOG_INFO("Memory service starting, manager=%s", config_path ? config_path : "default");
-    SVC_LOG_INFO("compress policy: l1=%d l2=%d gate{grayscale=%d acr=%.3f ttft=%.1fms}",
+    SVC_LOG_INFO("compress policy: l1=%d l2=%d l3=%d gate{grayscale=%d acr=%.3f ttft=%.1fms}",
                  g_config.compress_l1_enabled, g_config.compress_l2_enabled,
-                 g_config.compress_gate_grayscale, g_config.compress_gate_acr,
-                 g_config.compress_gate_ttft_ms);
+                 g_config.compress_l3_enabled, g_config.compress_gate_grayscale,
+                 g_config.compress_gate_acr, g_config.compress_gate_ttft_ms);
 
     g_service = mem_service_create(g_config.max_records);
     if (!g_service) {

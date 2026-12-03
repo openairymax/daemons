@@ -15,10 +15,15 @@
 #include "airy_memory.h"
 #include "error.h"
 #include "daemon_main.h"
+#include "daemon_rpc_client.h"
+#include "platform_paths.h"
 #include "engine/ledger.h"
 #include "engine/compress.h"
 
 #include <string.h>
+
+/* L3 摘要走 llm.complete 的同步等待上限（兜底层，不该拖垮压缩请求） */
+#define MEM_L3_SUMMARY_TIMEOUT_MS 15000
 
 /* ── internal helpers ────────────────────────────────────────────────── */
 
@@ -246,6 +251,72 @@ void handle_ledger_stats(int id, airy_sock_t client_fd)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
+/* ── L3 摘要器（compress_summarize_fn） ──────────────────────────────── */
+
+/* 14-prompt-compression.md 方案 C：调 llm.complete（本地快模型）对历史
+ * 窗口生成结构化摘要（保留任务目标/关键约束/已得出结论/未解决问题）。
+ * 失败一律返回 NULL → compress 层跳过 L3，兜底层不阻断压缩主路径。
+ * 返回值须为 AIRY 分配内存（compress 层以 AIRY_FREE 释放）。 */
+static char *mem_llm_summarize(const char *text, void *user_data)
+{
+    cJSON *params, *msgs, *msg;
+    char *body = NULL, *resp_json = NULL, *out = NULL;
+    cJSON *root = NULL, *choices, *choice, *content;
+    int rc;
+
+    (void)user_data;
+    if (!text || !text[0])
+        return NULL;
+
+    params = cJSON_CreateObject();
+    msgs = params ? cJSON_AddArrayToObject(params, "messages") : NULL;
+    if (!params || !msgs)
+        goto done;
+    msg = cJSON_CreateObject();
+    if (!msg)
+        goto done;
+    cJSON_AddItemToArray(msgs, msg);
+    cJSON_AddStringToObject(msg, "role", "system");
+    cJSON_AddStringToObject(msg, "content",
+                            "You are a context compression summarizer. Condense the "
+                            "conversation history into a structured summary that preserves: "
+                            "the task goal, key constraints, conclusions reached so far, and "
+                            "open questions. Output only the summary.");
+    msg = cJSON_CreateObject();
+    if (!msg)
+        goto done;
+    cJSON_AddItemToArray(msgs, msg);
+    cJSON_AddStringToObject(msg, "role", "user");
+    cJSON_AddStringToObject(msg, "content", text);
+    cJSON_AddNumberToObject(params, "max_tokens", 512.0);
+
+    body = cJSON_PrintUnformatted(params);
+    if (!body)
+        goto done;
+
+    /* llm_d 监听 $AIRY_HOME/run/llm.sock（跨守护 RPC 统一入口） */
+    rc = daemon_rpc_call(airy_runtime_dir_socket("llm.sock"), "complete", body, &resp_json,
+                         MEM_L3_SUMMARY_TIMEOUT_MS);
+    if (rc != AIRY_SUCCESS || !resp_json)
+        goto done;
+    root = cJSON_Parse(resp_json);
+    if (!root)
+        goto done;
+    choices = cJSON_GetObjectItem(root, "choices");
+    choice = cJSON_IsArray(choices) ? cJSON_GetArrayItem(choices, 0) : NULL;
+    content = choice ? cJSON_GetObjectItem(choice, "content") : NULL;
+    if (cJSON_IsString(content) && content->valuestring && content->valuestring[0])
+        out = AIRY_STRDUP(content->valuestring);
+
+done:
+    cJSON_Delete(root);
+    AIRY_FREE(resp_json);
+    if (body)
+        cJSON_free(body);
+    cJSON_Delete(params);
+    return out;
+}
+
 /* ── mem.compress ────────────────────────────────────────────────────── */
 
 /* 提示词压缩（14-prompt-compression.md §3：L1 默认开；L2 默认关，
@@ -287,7 +358,7 @@ void handle_compress(cJSON *params, int id, airy_sock_t client_fd)
     size_t saved = 0;
     compress_plan_item_t *actions = NULL;
     size_t action_count = 0;
-    /* B5：压缩策略从声明面注入（默认 fail-closed） */
+    /* B5：压缩策略从声明面注入（默认 fail-closed）；L3 另须摘要器就位 */
     compress_config_t cfg = {
         .max_tool_tokens = COMPRESS_DEFAULT_MAX_TOOL_TOKENS,
         .max_turns = COMPRESS_DEFAULT_MAX_TURNS,
@@ -299,6 +370,8 @@ void handle_compress(cJSON *params, int id, airy_sock_t client_fd)
             .acr = g_config.compress_gate_acr,
             .ttft_ms = g_config.compress_gate_ttft_ms,
         },
+        .l3_enabled = g_config.compress_l3_enabled,
+        .summarize_fn = mem_llm_summarize,
     };
     int ret = mem_compress_plan(g_ledger, session->valuestring, in, (size_t)n, &cfg, &ctx, &saved,
                                 &actions, &action_count);
@@ -310,8 +383,8 @@ void handle_compress(cJSON *params, int id, airy_sock_t client_fd)
     }
 
     /* 台账联动：按 action 映射状态（DROP→EVICTED / DEDUP→DEDUPED /
-     * TRUNCATE|EXTRACT→COMPRESSED）。仅当有实际状态迁移（marked>0）才追加
-     * 压缩块：防重复压缩已标记条目时 budget 不降反升（每次叠加新块）。 */
+     * TRUNCATE|EXTRACT|SUMMARIZE→COMPRESSED）。仅当有实际状态迁移（marked>0）
+     * 才追加压缩块：防重复压缩已标记条目时 budget 不降反升（每次叠加新块）。 */
     size_t marked = 0;
     if (action_count > 0) {
         for (size_t i = 0; i < action_count; i++) {

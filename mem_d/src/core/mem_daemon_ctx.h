@@ -40,6 +40,7 @@ typedef struct {
      * 策略值来自 config 的 "compress" 段 / 环境变量，改动不触发重编译。 */
     int compress_l1_enabled;
     int compress_l2_enabled;
+    int compress_l3_enabled;
     int compress_gate_grayscale;
     double compress_gate_acr;
     double compress_gate_ttft_ms;
