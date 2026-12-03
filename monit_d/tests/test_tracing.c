@@ -135,15 +135,32 @@ static void test_agent_trace_export(void)
     agent_execution_trace_t *trace = NULL;
     ret = monitor_service_start_agent_trace(svc, "agent_004", "task_004", &loop_cfg, &trace);
     if (ret == 0 && trace != NULL) {
-        monitor_service_update_agent_state(svc, trace, AGENT_STATE_EXECUTING, "step_1");
+        /* 采样点仅记录观测态（WAITING/THINKING/EXECUTING_TOOL），
+         * 导出明细断言依赖至少一个点位 */
+        monitor_service_update_agent_state(svc, trace, AGENT_STATE_EXECUTING_TOOL, "step_1");
 
         char *data = NULL;
         size_t size = 0;
+        /* O-55R 收口：导出必须含逐点明细（原实现只回显 agent_id 摘要） */
         ret = monitor_service_export_agent_trace(svc, trace, "json", &data, &size);
-        if (ret == 0 && data != NULL) {
-            printf("    Exported %zu bytes of trace data\n", size);
-            free(data);
-        }
+        assert(ret == 0);
+        assert(data != NULL);
+        assert(size == strlen(data));
+        assert(strstr(data, "\"trace_id\"") != NULL);
+        assert(strstr(data, "\"points\"") != NULL);
+        assert(strstr(data, "\"loc\"") != NULL);
+        printf("    Exported %zu bytes of json trace\n", size);
+        free(data);
+
+        ret = monitor_service_export_agent_trace(svc, trace, "text", &data, &size);
+        assert(ret == 0);
+        assert(data != NULL);
+        assert(size == strlen(data));
+        assert(strstr(data, "agent_004") != NULL);
+        assert(strstr(data, "point[0]:") != NULL);
+        assert(strstr(data, "state=") != NULL);
+        printf("    Exported %zu bytes of text trace\n", size);
+        free(data);
 
         monitor_service_end_agent_trace(svc, trace, AGENT_STATE_COMPLETED);
     } else {
