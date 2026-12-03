@@ -247,6 +247,12 @@ int daemon_security_load_rules_file(const char *path)
                              tool);
                 continue;
             }
+        } else {
+            /* O-83 残留显式化：未声明 actions 的规则默认授予全操作位
+             * （与便捷 API daemon_security_add_acl_rule 同语义）。匹配侧
+             * 有位校验，此处留痕供审计对账，避免"全动作"被静默引入。 */
+            SVC_LOG_WARN("daemon_security: rule %s/%s has no actions, defaulting to ALL operations",
+                         agent, tool);
         }
 
         if (acl_add_rule_ops(agent, tool, allowed, ops) == AIRY_OK)
