@@ -262,12 +262,18 @@ static char *mem_llm_summarize(const char *text, void *user_data)
     cJSON *params, *msgs, *msg;
     char *body = NULL, *resp_json = NULL, *out = NULL;
     cJSON *root = NULL, *choices, *choice, *content;
-    int rc;
+    int rc = AIRY_SUCCESS;
+    const char *stage = "input";
+    const char *session_id = (const char *)user_data;
 
-    (void)user_data;
-    if (!text || !text[0])
+    /* 失败路径此前一律静默 NULL，L3 降级无从观测；逐点告警并区分阶段。 */
+    if (!text || !text[0]) {
+        SVC_LOG_WARN("compress l3: empty summary input (session=%s)",
+                     session_id ? session_id : "unknown");
         return NULL;
+    }
 
+    stage = "build-params";
     params = cJSON_CreateObject();
     msgs = params ? cJSON_AddArrayToObject(params, "messages") : NULL;
     if (!params || !msgs)
@@ -290,25 +296,36 @@ static char *mem_llm_summarize(const char *text, void *user_data)
     cJSON_AddStringToObject(msg, "content", text);
     cJSON_AddNumberToObject(params, "max_tokens", 512.0);
 
+    stage = "serialize";
     body = cJSON_PrintUnformatted(params);
     if (!body)
         goto done;
 
     /* llm_d 监听 $AIRY_HOME/run/llm.sock（跨守护 RPC 统一入口） */
+    stage = "llm.complete";
     rc = daemon_rpc_call(airy_runtime_dir_socket("llm.sock"), "complete", body, &resp_json,
                          MEM_L3_SUMMARY_TIMEOUT_MS);
     if (rc != AIRY_SUCCESS || !resp_json)
         goto done;
+    stage = "parse-response";
     root = cJSON_Parse(resp_json);
     if (!root)
         goto done;
     choices = cJSON_GetObjectItem(root, "choices");
     choice = cJSON_IsArray(choices) ? cJSON_GetArrayItem(choices, 0) : NULL;
     content = choice ? cJSON_GetObjectItem(choice, "content") : NULL;
+    stage = "empty-summary";
     if (cJSON_IsString(content) && content->valuestring && content->valuestring[0])
         out = AIRY_STRDUP(content->valuestring);
 
 done:
+    if (out) {
+        SVC_LOG_INFO("compress l3: summary ok (session=%s len=%zu)",
+                     session_id ? session_id : "unknown", strlen(out));
+    } else {
+        SVC_LOG_WARN("compress l3: summarize failed at %s (session=%s rc=%d)",
+                     stage, session_id ? session_id : "unknown", rc);
+    }
     cJSON_Delete(root);
     AIRY_FREE(resp_json);
     if (body)
@@ -372,11 +389,15 @@ void handle_compress(cJSON *params, int id, airy_sock_t client_fd)
         },
         .l3_enabled = g_config.compress_l3_enabled,
         .summarize_fn = mem_llm_summarize,
+        /* 摘要失败日志需要会话号；此前 user_data 恒 NULL，L3 降级无法归因 */
+        .summarize_ud = session->valuestring,
     };
     int ret = mem_compress_plan(g_ledger, session->valuestring, in, (size_t)n, &cfg, &ctx, &saved,
                                 &actions, &action_count);
     AIRY_FREE(in);
     if (ret != AIRY_SUCCESS) {
+        SVC_LOG_WARN("compress failed: session=%s entries=%d rc=%d l3=%d",
+                     session->valuestring, n, ret, g_config.compress_l3_enabled ? 1 : 0);
         JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "compress 失败", id);
         mem_compress_plan_free(ctx, actions, action_count);
         return;
@@ -405,6 +426,12 @@ void handle_compress(cJSON *params, int id, airy_sock_t client_fd)
             mem_ledger_append(g_ledger, session->valuestring, &block, 1, NULL);
         }
     }
+
+    /* 压缩执行结果埋点：mem_d 没有独立 metrics 采集器，压缩链路的可观测
+     * 口径就是这条结构化日志（会话、条数、动作数、节省与标记量、L3 开关）。 */
+    SVC_LOG_INFO("compress ok: session=%s entries=%d actions=%zu saved=%zu marked=%zu l3=%d",
+                 session->valuestring, n, action_count, saved, marked,
+                 g_config.compress_l3_enabled ? 1 : 0);
 
     cJSON *result = cJSON_CreateObject();
     cJSON_AddStringToObject(result, "context", ctx ? ctx : "");
