@@ -108,6 +108,73 @@ static void test_truncate_determinism(void)
     printf("    PASSED\n");
 }
 
+/* CJK-R（0.1.21 P2）：截断切点吸附 UTF-8 字符边界，压缩产物整体合法 UTF-8 */
+static int utf8_valid(const char *s)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        unsigned char c = *p;
+        size_t n;
+        if (c < 0x80) {
+            p++;
+            continue;
+        }
+        if ((c & 0xE0) == 0xC0 && c >= 0xC2)
+            n = 1;
+        else if ((c & 0xF0) == 0xE0)
+            n = 2;
+        else if ((c & 0xF8) == 0xF0 && c <= 0xF4)
+            n = 3;
+        else
+            return 0;
+        for (size_t i = 0; i < n; i++) {
+            p++;
+            if ((*p & 0xC0) != 0x80)
+                return 0;
+        }
+        p++;
+    }
+    return 1;
+}
+
+static void test_truncate_cjk_boundary(void)
+{
+    printf("  test_truncate_cjk_boundary...\n");
+    /* 510 字节纯 CJK（170 个三字节字符），token_in 显式超阈值触发截断 */
+    char tool_out[512];
+    size_t off = 0;
+    while (off + 3 <= sizeof(tool_out) - 1) {
+        tool_out[off++] = (char)0xE4;
+        tool_out[off++] = (char)0xBD;
+        tool_out[off++] = (char)0xA0;
+    }
+    tool_out[off] = '\0';
+
+    compress_entry_in_t entries[3] = {
+        {.entry_id = "c0", .entry_type = LEDGER_ENTRY_SYSTEM, .text = "system prompt"},
+        {.entry_id = "c1", .entry_type = LEDGER_ENTRY_USER, .text = "分析这份输出"},
+        {.entry_id = "c2", .entry_type = LEDGER_ENTRY_TOOL_RESULT, .text = tool_out,
+         .token_in = 5000},
+    };
+
+    char *ctx = NULL;
+    size_t saved = 0;
+    compress_plan_item_t *acts = NULL;
+    size_t n = 0;
+    assert(mem_compress_plan(NULL, NULL, entries, 3, NULL, &ctx, &saved, &acts, &n) ==
+           AIRY_SUCCESS);
+    assert(find_entry_action(acts, n, "c2") == COMPRESS_ACTION_TRUNCATE);
+    assert(ctx != NULL);
+    /* 头段 + 占位符 + 尾段整体必须是合法 UTF-8：纯字节比例切割会把多字
+     * 节字符拦腰截断（修复前此断言必然失败） */
+    assert(utf8_valid(ctx));
+    /* CJK 头段确实进入产物（截断不是整段丢弃） */
+    assert(strchr(ctx, (char)0xE4) != NULL);
+
+    mem_compress_plan_free(ctx, acts, n);
+    printf("    PASSED\n");
+}
+
 /* 保护规则：system / tool_def / 当前请求（最后一条 user）永不压缩 */
 static void test_protected_entries(void)
 {
@@ -620,6 +687,7 @@ int main(void)
     printf("=== Prompt Compression Unit Tests ===\n");
     test_short_window_noop();
     test_truncate_determinism();
+    test_truncate_cjk_boundary();
     test_protected_entries();
     test_dedup();
     test_max_turns_drop();

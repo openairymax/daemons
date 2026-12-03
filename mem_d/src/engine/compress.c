@@ -492,10 +492,37 @@ static int l1_drop_turn(cmp_ctx_t *x, size_t i)
     return 1;
 }
 
-/* L1-2：tool_result 超长截断（头部 + 尾部，中间占位）。 */
+/* UTF-8 字符边界吸附（CJK-R，0.1.21 P2）：截断头/尾按纯字节比例切割，
+ * 切点落在多字节字符中间会产出非法 UTF-8，而替换文本还要送入上游模型
+ * 上下文。头段终点向前回退、尾段起点向后前进，至多 3 步（UTF-8 序列
+ * 最长 4 字节）；pos 边界保护使非法输入下不会越界。 */
+static size_t utf8_snap_back(const char *s, size_t pos)
+{
+    int step = 0;
+
+    while (pos > 0 && step < 3 && ((unsigned char)s[pos] & 0xC0) == 0x80) {
+        pos--;
+        step++;
+    }
+    return pos;
+}
+
+static size_t utf8_snap_fwd(const char *s, size_t len, size_t pos)
+{
+    int step = 0;
+
+    while (pos < len && step < 3 && ((unsigned char)s[pos] & 0xC0) == 0x80) {
+        pos++;
+        step++;
+    }
+    return pos;
+}
+
+/* L1-2：tool_result 超长截断（头部 + 尾部，中间占位），切点吸附 UTF-8
+ * 字符边界（CJK-R）。 */
 static int l1_truncate(cmp_ctx_t *x, size_t i)
 {
-    size_t len, head, tail, nlen;
+    size_t len, head, tail, tail_from, nlen;
     char *buf;
     int m;
 
@@ -505,8 +532,9 @@ static int l1_truncate(cmp_ctx_t *x, size_t i)
     len = strlen(x->ents[i].text);
     if (len <= 32)
         return 0;
-    head = len * 2 / 5;
-    tail = len * 2 / 5;
+    head = utf8_snap_back(x->ents[i].text, len * 2 / 5);
+    tail_from = utf8_snap_fwd(x->ents[i].text, len, len - len * 2 / 5);
+    tail = len - tail_from;
     if (head + tail >= len)
         return 0;
     nlen = head + tail + 48;
@@ -520,7 +548,7 @@ static int l1_truncate(cmp_ctx_t *x, size_t i)
         AIRY_FREE(buf);
         return 0;
     }
-    AIRY_MEMCPY(buf + head + (size_t)m, x->ents[i].text + (len - tail), tail);
+    AIRY_MEMCPY(buf + head + (size_t)m, x->ents[i].text + tail_from, tail);
     buf[head + (size_t)m + tail] = '\0';
     x->repl[i] = buf;
     x->act[i] = COMPRESS_ACTION_TRUNCATE;
