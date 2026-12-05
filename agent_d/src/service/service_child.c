@@ -194,8 +194,15 @@ void agent_child_log_path(const char *agent_id, char *out_path, size_t cap)
  * binary_path 取自外部 spec JSON，POSIX 侧此前直接 execvp、Windows 侧
  * 直接 CreateProcess，均无任何校验——恶意或损坏的 spec 可让守护以自身
  * 权限执行任意路径。约束为绝对路径 + 常规文件 + 可执行；Windows 无执
- * 行位语义，退化为绝对路径 + 常规文件。不满足由传输层告警并回退
- * python runner（与既有回退模式一致）。 */
+ * 行位语义，退化为绝对路径 + 常规文件。
+ *
+ * 0.1.21 §45.19 A1：POSIX 侧再加受控根——绝对路径 + X_OK 只排除了
+ * 「不可执行」，/bin/sh、/tmp 下任何可执行文件都放行，远端 spec 仍可让
+ * 守护执行任意程序。要求 realpath 后落在 AIRY_RUST_AGENT_DIR（与
+ * <role>_agent 回退解析同一受控根）之内，根后必须紧跟分隔符或结束（防
+ * /opt/agents_evil 冒充 /opt/agents）；realpath 同时消解 ".." 与指向根外
+ * 的符号链接。根未配置时 fail-closed：没有本地策略就不放行远端路径。
+ * 不满足由传输层告警并回退 python runner（与既有回退模式一致）。 */
 bool agent_bin_path_admissible(const char *path)
 {
     if (!path || path[0] == '\0')
@@ -213,7 +220,20 @@ bool agent_bin_path_admissible(const char *path)
         return false;
     if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
         return false;
-    return access(path, X_OK) == 0;
+    if (access(path, X_OK) != 0)
+        return false;
+
+    const char *root_env = getenv("AIRY_RUST_AGENT_DIR");
+    if (!root_env || !root_env[0])
+        return false;
+    char root[AIRY_PATH_MAX];
+    char real[AIRY_PATH_MAX];
+    if (!realpath(root_env, root) || !realpath(path, real))
+        return false;
+    size_t rl = strlen(root);
+    if (rl == 0 || strncmp(real, root, rl) != 0)
+        return false;
+    return real[rl] == '\0' || real[rl] == '/';
 #endif
 }
 

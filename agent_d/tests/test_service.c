@@ -18,7 +18,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h> /* fork/pipe/dup2 */
+#include <sys/stat.h> /* chmod/mkdir（§45.19 A1 binary_path 受控根测试） */
+#include <unistd.h>   /* fork/pipe/dup2 */
 
 static void test_create_destroy(void)
 {
@@ -422,18 +423,65 @@ static void test_invoke_session_capacity(void)
     printf("    PASSED\n");
 }
 
-/* 0.1.21 P2：远端可控 binary_path 的执行路径约束（绝对路径 + 常规文件 + 可执行） */
+/* 0.1.21 P2 + §45.19 A1：远端可控 binary_path 的执行路径约束——绝对路径 +
+ * 常规文件 + 可执行，且 POSIX 下必须落在 AIRY_RUST_AGENT_DIR 内（realpath
+ * 消解 ".." 与符号链接，根后紧跟分隔符边界）；根未配置 fail-closed。 */
 static void test_bin_path_admissible(void)
 {
     printf("  test_bin_path_admissible...\n");
 
+    unsetenv("AIRY_RUST_AGENT_DIR");
     assert(!agent_bin_path_admissible(NULL));
     assert(!agent_bin_path_admissible(""));
     assert(!agent_bin_path_admissible("relative_agent"));         /* 相对路径拒绝 */
     assert(!agent_bin_path_admissible("/nonexistent/agent_bin")); /* 不存在拒绝 */
     assert(!agent_bin_path_admissible("/tmp"));                   /* 目录拒绝 */
-    assert(agent_bin_path_admissible("/bin/sh"));                 /* 可执行放行 */
+    assert(!agent_bin_path_admissible("/bin/sh"));                /* 根未配置：fail-closed */
 
+    /* 受控根内：mkdtemp 目录 + 可执行常规文件放行；根外可执行文件拒绝 */
+    char root[256];
+    snprintf(root, sizeof(root), "/tmp/airy_bin_root_XXXXXX");
+    assert(mkdtemp(root) != NULL);
+    char inside[512];
+    snprintf(inside, sizeof(inside), "%s/ok_agent", root);
+    FILE *f = fopen(inside, "w");
+    assert(f != NULL);
+    assert(fputs("#!/bin/sh\n", f) >= 0);
+    fclose(f);
+    assert(chmod(inside, 0755) == 0);
+
+    setenv("AIRY_RUST_AGENT_DIR", root, 1);
+    assert(agent_bin_path_admissible(inside));
+    assert(!agent_bin_path_admissible("/bin/sh"));
+
+    /* 词法在根内、realpath 落到根外（符号链接）：拒绝 */
+    char link[512];
+    snprintf(link, sizeof(link), "%s/sh_link", root);
+    assert(symlink("/bin/sh", link) == 0);
+    assert(!agent_bin_path_admissible(link));
+
+    /* 词法带 ".." 但 realpath 仍在根内：放行（按消解后的真实路径判定） */
+    const char *base = strrchr(root, '/');
+    assert(base != NULL);
+    char dotted[600];
+    snprintf(dotted, sizeof(dotted), "%s/../%s/ok_agent", root, base + 1);
+    assert(agent_bin_path_admissible(dotted));
+
+    /* 分隔符边界：<root>_evil/ok_agent 不得冒充根 */
+    char evil_dir[512];
+    snprintf(evil_dir, sizeof(evil_dir), "%s_evil", root);
+    assert(mkdir(evil_dir, 0755) == 0);
+    char evil_bin[600];
+    snprintf(evil_bin, sizeof(evil_bin), "%s/ok_agent", evil_dir);
+    assert(rename(inside, evil_bin) == 0);
+    assert(!agent_bin_path_admissible(evil_bin));
+    assert(rename(evil_bin, inside) == 0);
+
+    unsetenv("AIRY_RUST_AGENT_DIR");
+    remove(inside);
+    remove(link);
+    rmdir(evil_dir);
+    rmdir(root);
     printf("    PASSED\n");
 }
 

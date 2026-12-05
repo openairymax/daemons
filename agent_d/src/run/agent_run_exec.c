@@ -308,8 +308,11 @@ static const char *yaml_role_value(const char *buf)
 
 /* agent_file 必须落在受控根内：输入是远端可控字符串，绝对路径原样
  * fopen 等于把守护的读权限借给调用方（/etc/shadow 等）。根取
- * AIRY_AGENT_FILE_ROOT，缺省 AIRY_HOME；先 realpath/_fullpath 消解 ".."
- * 与符号链接，再按前缀判定，根后必须紧跟分隔符或结束（防
+ * AIRY_AGENT_FILE_ROOT，缺省 AIRY_HOME；POSIX 先 realpath 消解 ".." 与
+ * 符号链接；Windows 的 _fullpath 只做词法规范化（补全相对段、折叠
+ * ".."），不解析符号链接/junction——根内指向根外的链接在 Windows 侧
+ * 不在本约束覆盖范围（需要本地写权限才能放置，超出远端威胁模型）。
+ * 随后按前缀判定，根后必须紧跟分隔符或结束（防
  * /home/airyevil 冒充 /home/airy）。 */
 static int agent_file_within_root(const char *path)
 {

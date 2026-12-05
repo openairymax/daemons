@@ -157,7 +157,8 @@ int agent_spawn_child(const char *spec, const char *agent_id, long *out_pid, int
             if (!agent_bin_path_admissible(bin_path)) {
 
                 SVC_LOG_WARN("Rust agent binary path not admissible (need absolute regular "
-                             "executable), fallback to python3: binary=%s, agent_id=%s",
+                             "executable inside AIRY_RUST_AGENT_DIR), fallback to python3: "
+                             "binary=%s, agent_id=%s",
                              bin_path, agent_id);
                 goto fallback_python;
             }
