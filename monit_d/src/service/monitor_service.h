@@ -282,6 +282,10 @@ typedef struct {
     agent_trace_point_t *trace_points;
     size_t trace_point_count;
     size_t trace_point_capacity;
+    /** update 路径累计的状态推进次数。迭代上限判据必须用它而不是
+     *  trace_point_count：后者在容量（MONITOR_TRACE_POINT_CAPACITY）处
+     *  封顶，默认 max_loop_iterations=1000 永远达不到。 */
+    uint64_t iteration_count;
     size_t loop_detection_count;
     bool is_suspected_loop;
     bool loop_detected;

@@ -174,6 +174,59 @@ static void test_agent_loop_default_config(void)
     printf("    PASSED\n");
 }
 
+static void test_agent_loop_iteration_limit(void)
+{
+    printf("  test_agent_loop_iteration_limit...\n");
+
+    monitor_service_t *svc = NULL;
+    int ret = monitor_service_create(NULL, &svc);
+    assert(ret == 0);
+
+    /* 先取采样点容量（常量是 service_agent_trace.c 私有），再以「容量+10」
+     * 为迭代上限重启一条轨迹。 */
+    loop_detection_config_t probe_cfg;
+    AIRY_MEMSET(&probe_cfg, 0, sizeof(probe_cfg));
+    agent_execution_trace_t *probe = NULL;
+    ret = monitor_service_start_agent_trace(svc, "agent_006p", "task_006p", &probe_cfg, &probe);
+    assert(ret == 0 && probe != NULL);
+    size_t capacity = probe->trace_point_capacity;
+    monitor_service_end_agent_trace(svc, probe, AGENT_STATE_COMPLETED);
+    assert(capacity > 0);
+
+    /* 模式判据不命中（位置全不同、无时间阈值），只靠迭代上限：上限设在
+     * 采样点容量之上。原实现用封顶的 trace_point_count 对比上限，永远
+     * 触发不了；且检测嵌在「点位未满」分支内，缓冲满后即停摆。 */
+    loop_detection_config_t loop_cfg;
+    AIRY_MEMSET(&loop_cfg, 0, sizeof(loop_cfg));
+    loop_cfg.mode = LOOP_DETECTION_PATTERN_BASED;
+    loop_cfg.max_loop_iterations = capacity + 10;
+    loop_cfg.pattern_window_size = 5;
+
+    agent_execution_trace_t *trace = NULL;
+    ret = monitor_service_start_agent_trace(svc, "agent_006", "task_006", &loop_cfg, &trace);
+    assert(ret == 0 && trace != NULL);
+
+    for (size_t i = 0; i < loop_cfg.max_loop_iterations - 1; i++) {
+        char loc[32];
+        snprintf(loc, sizeof(loc), "step_%zu", i);
+        monitor_service_update_agent_state(svc, trace, AGENT_STATE_EXECUTING_TOOL, loc);
+        assert(!trace->loop_detected);
+    }
+    assert(trace->trace_point_count == capacity);
+    assert(trace->iteration_count == loop_cfg.max_loop_iterations - 1);
+
+    /* 第 max_loop_iterations 次推进：检测必须在点位缓冲满之后仍然运行，
+     * 且按 iteration_count 判定。 */
+    monitor_service_update_agent_state(svc, trace, AGENT_STATE_EXECUTING_TOOL, "step_final");
+    assert(trace->loop_detected);
+    assert(trace->iteration_count == loop_cfg.max_loop_iterations);
+
+    monitor_service_end_agent_trace(svc, trace, AGENT_STATE_COMPLETED);
+    monitor_service_destroy(svc);
+
+    printf("    PASSED\n");
+}
+
 static void test_agent_trace_export(void)
 {
     printf("  test_agent_trace_export...\n");
@@ -283,6 +336,7 @@ int main(void)
     test_agent_trace_create();
     test_agent_state_update();
     test_agent_loop_detection();
+    test_agent_loop_iteration_limit();
     test_agent_loop_default_config();
     test_agent_trace_export();
     test_agent_active_agents();

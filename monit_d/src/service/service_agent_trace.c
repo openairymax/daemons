@@ -190,9 +190,16 @@ int monitor_service_update_agent_state(monitor_service_t *service, agent_executi
             tp->loop_count = 0;
             tp->memory_usage = 0;
             tp->cpu_usage = 0.0;
+        }
 
-            /* 生产路径：每写入一个采样点即做一次循环检测，而不是只在
-             * 单测里显式调用 check_loop。检测失败不影响状态推进。 */
+        /* 迭代计数与采样点容量无关：点位缓冲满后仍累计。 */
+        trace->iteration_count++;
+
+        /* 生产路径：每次状态推进都做一次循环检测，而不是只在单测里
+         * 显式调用 check_loop。此前嵌在「有 location 且点位未满」分支
+         * 内：location 为 NULL 或点位缓冲满后检测即停摆。检测失败不
+         * 影响状态推进。 */
+        {
             bool is_loop = false;
             double confidence = 0.0;
             (void)monitor_service_check_loop(service, trace, &is_loop, &confidence);
@@ -237,8 +244,10 @@ int monitor_service_check_loop(monitor_service_t *service, agent_execution_trace
         time_hit = true;
     }
 
-    /* 迭代上限：与模式无关的硬保护，超过即判循环。 */
-    if (cfg->max_loop_iterations > 0 && trace->trace_point_count >= cfg->max_loop_iterations) {
+    /* 迭代上限：与模式无关的硬保护，超过即判循环。用 iteration_count
+     * 而非 trace_point_count——后者在容量处封顶，默认 1000 次上限永远
+     * 触发不了。 */
+    if (cfg->max_loop_iterations > 0 && trace->iteration_count >= cfg->max_loop_iterations) {
         iteration_hit = true;
     }
 
