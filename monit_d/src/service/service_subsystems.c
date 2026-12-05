@@ -507,8 +507,12 @@ void monit_svc_tick(monitor_service_t *service)
             am_record_metric("mem.heap_ratio",
                              mem_total > 0 ? (double)mem_used / (double)mem_total : 0.0);
             am_record_metric("oom.pressure_level", (double)airy_oom_get_pressure());
-            if (am_evaluate_all() != 0) {
-                SVC_LOG_WARN("monit alert check: rule evaluation failed");
+            /* 返回值是本轮触发的规则数（>= 0），不是错误码：此前 `!= 0` 即
+             * 记「rule evaluation failed」，任何告警触发都附带一条假的
+             * 失败告警。 */
+            int triggered = am_evaluate_all();
+            if (triggered > 0) {
+                SVC_LOG_INFO("monit alert check: %d rule(s) triggered", triggered);
             }
         }
         if (unresolved > 0) {
