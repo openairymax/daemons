@@ -82,6 +82,9 @@ static const struct {
 } k_key_caps[] = {
     {"llm.complete", GW_CAP_KIND_FWD, NULL},
     {"llm.list_models", GW_CAP_KIND_LLM_LIST, NULL},
+    /* slots_get 是带 params 的普通转发；此前被标成 llm_list，网关恒转发
+     * list_models（返回别的 method 的数据）。锁定为 FWD。 */
+    {"llm.slots_get", GW_CAP_KIND_FWD, NULL},
     {"agent.run", GW_CAP_KIND_AGENT_RUN, NULL},
     {"agent.cancel", GW_CAP_KIND_AGENT_RUN, NULL},
     {"tool.pending", GW_CAP_KIND_TOOL_APPROVE, NULL},
