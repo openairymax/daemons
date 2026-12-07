@@ -600,7 +600,7 @@ static void test_e2e_oversize_edit(tool_service_t *svc)
     cJSON_AddStringToObject(p, "new", "y");
     tool_result_t *res = run_tool(svc, "fs_edit", "tool_d", p, &ret);
     cJSON_Delete(p);
-    TEST(ret == 0 && res && res->err_code == AIRY_ERR_INVALID_PARAM,
+    TEST(ret == AIRY_ERR_INVALID_PARAM && res && res->err_code == AIRY_ERR_INVALID_PARAM,
          "fs_edit 拒绝超过 1MB 的文件");
     if (res)
         tool_result_free(res);
