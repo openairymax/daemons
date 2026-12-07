@@ -33,11 +33,14 @@ static int echo_plain(const char *tool_name, const char *arguments_json, char **
     return *result_json ? AIRY_SUCCESS : AIRY_ERR_OUT_OF_MEMORY;
 }
 
-static char *call(const gw_proto_request_handler_t handler, void *data, const char *body)
+static char *call(const gw_proto_request_handler_t handler, void *data, const char *body,
+                  int *out_rc)
 {
     char *resp = NULL;
     int rc = handler("tools/call", "/mcp", body, &resp, data);
-    assert(rc == 0);
+    if (out_rc)
+        *out_rc = rc;
+    /* 错误路径（工具未找到）同样必须产出可解析信封，rc 非零但 resp 非空。 */
     assert(resp != NULL);
     return resp;
 }
@@ -57,9 +60,12 @@ int main(void)
     assert(handler != NULL && data != NULL);
 
     /* 1. 纯文本结果必须被转义成合法 JSON 字符串。 */
+    int rc1 = -1;
     char *resp = call(handler, data,
                       "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
-                      "\"params\":{\"name\":\"echo\",\"arguments\":{}}}");
+                      "\"params\":{\"name\":\"echo\",\"arguments\":{}}}",
+                      &rc1);
+    assert(rc1 == AIRY_SUCCESS);
     cJSON *root = cJSON_Parse(resp);
     assert(root != NULL);
     cJSON *result = cJSON_GetObjectItem(root, "result");
@@ -72,9 +78,12 @@ int main(void)
     AIRY_FREE(resp);
 
     /* 2. 未注册工具名的错误信封同样不得被引号撕裂。 */
+    int rc2 = 0;
     resp = call(handler, data,
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\","
-                "\"params\":{\"name\":\"a\\\"b\",\"arguments\":{}}}");
+                "\"params\":{\"name\":\"a\\\"b\",\"arguments\":{}}}",
+                &rc2);
+    assert(rc2 != AIRY_SUCCESS);
     root = cJSON_Parse(resp);
     assert(root != NULL);
     cJSON *err = cJSON_GetObjectItem(root, "error");
