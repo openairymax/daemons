@@ -24,21 +24,24 @@
  *        requires explicit authorization)
  *
  * External protocol requests use the unified identity "external" (see
- * gateway_business_handler.c):
- *   - fs_read/fs_write/fs_list basic tools allowed by default (do not block
- *     legitimate requests)
- *   - shell_run allowed by default (same as basic tools): gateway exposes
- *     shell_run as a tool schema to the LLM (GW_TOOLS_JSON); if denied by
- *     default, the LLM is ACL-blocked on first call, breaking the whole tool
- *     chain. To disable, set AIRY_GATEWAY_ACL_ALLOW_SHELL=false to deny
- *     explicitly (only "false"/"0" count as off; other values allow).
+ * gateway_business_handler.c). 只读/低风险能力默认放行，写文件与执行命令
+ * 默认拒绝：external 身份未经认证，默认授予 fs_write/shell_run 等于把
+ * 任意远端请求提升为宿主写入与命令执行。需要时由部署方显式打开：
+ *   - AIRY_GATEWAY_ACL_ALLOW_WRITE=true|1
+ *   - AIRY_GATEWAY_ACL_ALLOW_SHELL=true|1
  *
  * Must run after daemon_security initialization (daemon_dome_init_pep).
  */
+
+static bool gw_acl_env_enabled(const char *name)
+{
+    const char *v = getenv(name);
+    return v && (strcmp(v, "true") == 0 || strcmp(v, "1") == 0);
+}
+
 void gw_acl_register_defaults(void)
 {
     daemon_security_add_acl_rule("external", "fs_read", true);
-    daemon_security_add_acl_rule("external", "fs_write", true);
     daemon_security_add_acl_rule("external", "fs_list", true);
 
     daemon_security_add_acl_rule("external", "web_fetch", true);
@@ -51,14 +54,13 @@ void gw_acl_register_defaults(void)
     daemon_security_add_acl_rule("external", "fs_edit", true);
     daemon_security_add_acl_rule("external", "web_search", true);
 
-    /* shell_run allowed by default: same as fs_*; fixes "the LLM is
-     * ACL-rejected as soon as it calls shell_run". Only explicitly setting
-     * AIRY_GATEWAY_ACL_ALLOW_SHELL=false/0 denies it. */
-    const char *shell = getenv("AIRY_GATEWAY_ACL_ALLOW_SHELL");
-    bool shell_allowed = !(shell && (strcmp(shell, "false") == 0 || strcmp(shell, "0") == 0));
+    /* 写文件/执行命令默认拒绝（fail-closed），仅在部署方显式开启时放行。 */
+    bool write_allowed = gw_acl_env_enabled("AIRY_GATEWAY_ACL_ALLOW_WRITE");
+    bool shell_allowed = gw_acl_env_enabled("AIRY_GATEWAY_ACL_ALLOW_SHELL");
+    daemon_security_add_acl_rule("external", "fs_write", write_allowed);
     daemon_security_add_acl_rule("external", "shell_run", shell_allowed);
 
     SVC_LOG_INFO("Phase 3: Gateway ACL defaults registered "
-                 "(external: fs_read/fs_write/fs_list ALLOW, shell_run=%s)",
-                 shell_allowed ? "ALLOW" : "DENY");
+                 "(external: fs_read/fs_list ALLOW, fs_write=%s, shell_run=%s)",
+                 write_allowed ? "ALLOW" : "DENY", shell_allowed ? "ALLOW" : "DENY");
 }
