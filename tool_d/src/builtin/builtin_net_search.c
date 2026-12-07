@@ -168,7 +168,7 @@ static int web_search_extract(const char *html, const char *res_pattern, const c
                 snip_take(sp, &sm[1], snippet, sizeof(snippet));
         }
 
-        size_t need = title_len + url_len + strlen(snippet) + 16;
+        size_t need = title_len + url_len + strlen(snippet) + 24;
         if (*buf_len + need >= buf_cap) {
             builtin_append_trunc_mark(buf, buf_cap, *buf_len, "\n[search truncated]");
             AIRY_FREE(url);
@@ -177,8 +177,15 @@ static int web_search_extract(const char *html, const char *res_pattern, const c
         }
         int w = snprintf(buf + *buf_len, buf_cap - *buf_len, "[%d] %s\n    %s\n    %s\n",
                          *count + 1, title, url, snippet);
-        if (w > 0)
-            *buf_len += (size_t)w;
+        if (w < 0 || (size_t)w >= buf_cap - *buf_len) {
+            /* 截断：钳位后停止，避免 *buf_len 越过 buf_cap 使后续
+             * buf_cap - *buf_len 下溢。 */
+            *buf_len = buf_cap - 1;
+            AIRY_FREE(url);
+            AIRY_FREE(title);
+            break;
+        }
+        *buf_len += (size_t)w;
         (*count)++;
         AIRY_FREE(url);
         AIRY_FREE(title);
@@ -389,17 +396,21 @@ int net_search_json(const char *json, int max, char *buf, size_t cap, size_t *le
             snip = pick_str(it, "text", "summary", NULL);
         if (!url || !title)
             continue;
-        size_t need = strlen(title) + strlen(url) + (snip ? strlen(snip) : 0) + 16;
+        size_t need = strlen(title) + strlen(url) + (snip ? strlen(snip) : 0) + 24;
         if (*len + need >= cap) {
             builtin_append_trunc_mark(buf, cap, *len, "\n[search truncated]");
             break;
         }
         int w = snprintf(buf + *len, cap - *len, "[%d] %s\n    %s\n    %s\n", count + 1, title,
                          url, snip ? snip : "");
-        if (w > 0) {
-            *len += (size_t)w;
-            count++;
+        if (w < 0)
+            break;
+        if ((size_t)w >= cap - *len) {
+            *len = cap - 1;
+            break;
         }
+        *len += (size_t)w;
+        count++;
     }
     cJSON_Delete(root);
     return count;

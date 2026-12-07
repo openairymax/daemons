@@ -6,6 +6,7 @@
 #include "gateway_jsonpick.h"
 #include "airy_memory.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include "error.h"
@@ -144,6 +145,25 @@ static gw_mcp_resource_entry_t *find_resource(gw_mcp_server_t *server, const cha
     AIRY_ERROR_NULL(AIRY_ERR_OVERFLOW, "limit exceeded");
 }
 
+/* 追加格式化并返回新偏移；snprintf 截断返回"应有长度"，直接累加会让
+ * size - off 下溢成巨大值。统一钳位到 size - 1。 */
+static size_t gw_json_append(char *buf, size_t size, size_t off, const char *fmt, ...)
+{
+    if (!buf || size == 0)
+        return 0;
+    if (off >= size)
+        return size - 1;
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf + off, size - off, fmt, ap);
+    va_end(ap);
+    if (n < 0)
+        return off;
+    if ((size_t)n >= size - off)
+        return size - 1;
+    return off + (size_t)n;
+}
+
 static char *build_tools_list_json(gw_mcp_server_t *server)
 {
 
@@ -154,21 +174,22 @@ static char *build_tools_list_json(gw_mcp_server_t *server)
     }
 
     size_t pos = 0;
-    pos += snprintf(buf + pos, buf_size - pos, "{\"tools\":[");
+    pos = gw_json_append(buf, buf_size, pos, "{\"tools\":[");
     for (size_t i = 0; i < server->tool_count; i++) {
         if (i > 0)
-            pos += snprintf(buf + pos, buf_size - pos, ",");
+            pos = gw_json_append(buf, buf_size, pos, ",");
         gw_mcp_tool_entry_t *t = &server->tools[i];
         /* MCP tools/list spec: every tool must carry an inputSchema (the JSON
          * object registered at registration time, embedded as-is; invalid or
          * overlong JSON is truncated), fixing the problem of clients being
          * unable to obtain parameter definitions and thus unable to call tools
          * correctly */
-        pos += snprintf(buf + pos, buf_size - pos,
-                        "{\"name\":\"%s\",\"description\":\"%s\",\"inputSchema\":%.*s}", t->name,
-                        t->description, (int)sizeof(t->input_schema) - 1, t->input_schema);
+        pos = gw_json_append(buf, buf_size, pos,
+                             "{\"name\":\"%s\",\"description\":\"%s\",\"inputSchema\":%.*s}",
+                             t->name, t->description, (int)sizeof(t->input_schema) - 1,
+                             t->input_schema);
     }
-    pos += snprintf(buf + pos, buf_size - pos, "]}");
+    pos = gw_json_append(buf, buf_size, pos, "]}");
     return buf;
 }
 
@@ -181,17 +202,17 @@ static char *build_resources_list_json(gw_mcp_server_t *server)
     }
 
     size_t pos = 0;
-    pos += snprintf(buf + pos, buf_size - pos, "{\"resources\":[");
+    pos = gw_json_append(buf, buf_size, pos, "{\"resources\":[");
     for (size_t i = 0; i < server->resource_count; i++) {
         if (i > 0)
-            pos += snprintf(buf + pos, buf_size - pos, ",");
+            pos = gw_json_append(buf, buf_size, pos, ",");
         gw_mcp_resource_entry_t *r = &server->resources[i];
-        pos +=
-            snprintf(buf + pos, buf_size - pos,
-                     "{\"uri\":\"%s\",\"name\":\"%s\",\"description\":\"%s\",\"mimeType\":\"%s\"}",
-                     r->uri, r->name, r->description, r->mime_type);
+        pos = gw_json_append(
+            buf, buf_size, pos,
+            "{\"uri\":\"%s\",\"name\":\"%s\",\"description\":\"%s\",\"mimeType\":\"%s\"}", r->uri,
+            r->name, r->description, r->mime_type);
     }
-    pos += snprintf(buf + pos, buf_size - pos, "]}");
+    pos = gw_json_append(buf, buf_size, pos, "]}");
     return buf;
 }
 

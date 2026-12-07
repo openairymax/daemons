@@ -17,6 +17,7 @@
 #include "mem.h"
 #include "monitor_service_internal.h"
 #include "oom_handler.h"
+#include "safe_string_utils.h"
 #include "svc_logger.h"
 
 #include <stdio.h>
@@ -325,19 +326,20 @@ int monitor_service_generate_report(monitor_service_t *service, char **report)
     }
 
     size_t pos = 0;
-    pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos,
-                    "=== AgentRT Monitor Report ===\n"
-                    "Generated at: %llu\n\n",
-                    (unsigned long long)airy_time_wall_ms());
+    pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos,
+                          "=== AgentRT Monitor Report ===\n"
+                          "Generated at: %llu\n\n",
+                          (unsigned long long)airy_time_wall_ms());
 
     airy_mtx_lock(&service->metric_lock);
-    pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "--- Metrics (%zu recorded) ---\n",
-                    service->metric_cache_count);
+    pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos, "--- Metrics (%zu recorded) ---\n",
+                          service->metric_cache_count);
     for (size_t i = 0; i < service->metric_cache_count && pos < MAX_REPORT_SIZE - 256; i++) {
         metric_info_t *m = service->metric_cache[i];
         if (m && m->name) {
-            pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "  %s: %.4f (type=%d, ts=%llu)\n",
-                            m->name, m->value, m->type, (unsigned long long)m->timestamp);
+            pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos,
+                                  "  %s: %.4f (type=%d, ts=%llu)\n", m->name, m->value, m->type,
+                                  (unsigned long long)m->timestamp);
         }
     }
     airy_mtx_unlock(&service->metric_lock);
@@ -348,33 +350,35 @@ int monitor_service_generate_report(monitor_service_t *service, char **report)
         if (!service->alerts[i].is_resolved)
             unresolved++;
     }
-    pos +=
-        snprintf(buf + pos, MAX_REPORT_SIZE - pos, "\n--- Alerts (%zu total, %zu unresolved) ---\n",
-                 service->alert_count, unresolved);
+    pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos,
+                          "\n--- Alerts (%zu total, %zu unresolved) ---\n",
+                          service->alert_count, unresolved);
     const char *level_str[] = {"INFO", "WARNING", "ERROR", "CRITICAL"};
     for (size_t i = 0; i < service->alert_count && pos < MAX_REPORT_SIZE - 256; i++) {
         alert_entry_t *a = &service->alerts[i];
-        pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "  [%s] %s: %s%s\n",
-                        level_str[a->level < ALERT_LEVEL_COUNT ? a->level : 0],
-                        a->alert_id ? a->alert_id : "N/A", a->message ? a->message : "N/A",
-                        a->is_resolved ? " (resolved)" : "");
+        pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos, "  [%s] %s: %s%s\n",
+                              level_str[a->level < ALERT_LEVEL_COUNT ? a->level : 0],
+                              a->alert_id ? a->alert_id : "N/A",
+                              a->message ? a->message : "N/A",
+                              a->is_resolved ? " (resolved)" : "");
     }
     airy_mtx_unlock(&service->alert_lock);
 
     airy_mtx_lock(&service->trace_lock);
-    pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "\n--- Traces (%zu recorded) ---\n",
-                    service->trace_count);
+    pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos, "\n--- Traces (%zu recorded) ---\n",
+                          service->trace_count);
     for (size_t i = 0; i < service->trace_count && pos < MAX_REPORT_SIZE - 256; i++) {
         trace_entry_t *t = &service->traces[i];
-        pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "  %s: %s (status=%d, duration=%llums)\n",
-                        t->trace_id ? t->trace_id : "N/A",
-                        t->operation_name ? t->operation_name : "N/A", t->status,
-                        (unsigned long long)(t->end_time - t->start_time));
+        pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos,
+                              "  %s: %s (status=%d, duration=%llums)\n",
+                              t->trace_id ? t->trace_id : "N/A",
+                              t->operation_name ? t->operation_name : "N/A", t->status,
+                              (unsigned long long)(t->end_time - t->start_time));
     }
     airy_mtx_unlock(&service->trace_lock);
 
-    pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "\n--- Logs (%zu entries) ---\n",
-                    service->log_count);
+    pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos, "\n--- Logs (%zu entries) ---\n",
+                          service->log_count);
 
     *report = buf;
     return AIRY_SUCCESS;

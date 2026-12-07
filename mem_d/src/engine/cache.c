@@ -626,6 +626,7 @@ static int cache_put_impl(mem_cache_t *cache, const char *text, const char *resp
 {
     const char *ns = (cache_ns && cache_ns[0]) ? cache_ns : "";
     char exact_key[SHA256_HEX + 1];
+    char cache_id[CACHE_ID_HEX + 1];
     cache_entry_t *e;
     uint64_t h;
 
@@ -655,7 +656,8 @@ static int cache_put_impl(mem_cache_t *cache, const char *text, const char *resp
         return AIRY_ERR_OUT_OF_MEMORY;
     }
     AIRY_STRNCPY_TERM(e->exact_key, exact_key, SHA256_HEX + 1);
-    cache_id_gen(cache, e->cache_id);
+    cache_id_gen(cache, cache_id);
+    AIRY_STRNCPY_TERM(e->cache_id, cache_id, sizeof(e->cache_id));
     e->created_at = airy_time_ns();
     e->last_access = e->created_at;
     e->access_count = 0;
@@ -668,10 +670,12 @@ static int cache_put_impl(mem_cache_t *cache, const char *text, const char *resp
     cache->count++;
     cache->bytes += e->bytes;
 
+    /* cache_evict 可能把刚插入的 e（access_count=0、最旧）淘汰并释放，
+     * 因此出参使用插入前保存的栈上副本，不能再解引用 e。 */
     cache_evict(cache);
 
     if (out_cache_id)
-        *out_cache_id = AIRY_STRDUP(e->cache_id);
+        *out_cache_id = AIRY_STRDUP(cache_id);
     if (out_exact_key)
         *out_exact_key = AIRY_STRDUP(exact_key);
     return AIRY_SUCCESS;

@@ -17,7 +17,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <unistd.h>
+
+/* fexecve 需要显式 environ。 */
+extern char **environ;
 
 /* Read one line ('\n'-terminated) from fd with timeout, short-polling a cancel
  * token (improvement 1). On success buf holds a '\n'-less null-terminated
@@ -168,9 +172,19 @@ int agent_spawn_child(const char *spec, const char *agent_id, long *out_pid, int
                 (char *)spec,
                 NULL,
             };
-            execvp(bin_path, argv);
+            /* A2：admissible 校验与 exec 之间存在 TOCTOU（路径可被替换/
+             * 换链）。改为 open 后 fstat 复核，再用 fexecve 执行同一个
+             * inode——校验的文件与实际执行的字节流一致，路径不再是信任
+             * 边界。 */
+            int exec_fd = open(bin_path, O_RDONLY | O_CLOEXEC);
+            if (exec_fd >= 0) {
+                struct stat st;
+                if (fstat(exec_fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111) != 0)
+                    fexecve(exec_fd, argv, environ);
+                close(exec_fd);
+            }
 
-            SVC_LOG_WARN("execvp Rust agent failed, fallback to python3: binary=%s, agent_id=%s",
+            SVC_LOG_WARN("exec of Rust agent failed, fallback to python3: binary=%s, agent_id=%s",
                          bin_path, agent_id);
         }
 
@@ -193,11 +207,27 @@ int agent_spawn_child(const char *spec, const char *agent_id, long *out_pid, int
              * （0.1.13 实机回归实锤）。Python runner 为纯 Python 自包含，
              * 无需 runtime lib；系统库走默认加载路径即可。 */
             unsetenv("LD_LIBRARY_PATH");
-            char *argv[] = {
-                (char *)"python3", (char *)"-m", (char *)"airymax_agents.runner",
-                (char *)"--spec",  (char *)spec, NULL,
+            /* 解释器不经 PATH 搜索：守护继承的 PATH 可被调用方污染，
+             * execvp("python3") 会执行任意同名程序。只在系统目录中按固定
+             * 顺序查找。 */
+            static const char *const py_candidates[] = {
+                "/usr/bin/python3",
+                "/usr/local/bin/python3",
+                "/bin/python3",
             };
-            execvp("python3", argv);
+            char *argv[] = {
+                NULL, (char *)"-m", (char *)"airymax_agents.runner", (char *)"--spec", (char *)spec,
+                NULL,
+            };
+            for (size_t i = 0; i < sizeof(py_candidates) / sizeof(py_candidates[0]); i++) {
+                if (access(py_candidates[i], X_OK) != 0)
+                    continue;
+                argv[0] = (char *)py_candidates[i];
+                execv(py_candidates[i], argv);
+            }
+            SVC_LOG_WARN("no trusted python3 interpreter found in /usr/bin, /usr/local/bin, "
+                         "/bin: agent_id=%s",
+                         agent_id);
         }
 
         _exit(127);

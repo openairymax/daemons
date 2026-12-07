@@ -82,7 +82,12 @@ static int ntf_deliver(notify_client_t *client, const char *json_msg, size_t msg
         char sse_msg[8448];
         int sse_len = snprintf(sse_msg, sizeof(sse_msg), "event: %s\ndata: %s\n\n",
                                event_type ? event_type : "message", json_msg);
-        airy_sock_send(client->fd, sse_msg, (size_t)sse_len);
+        if (sse_len < 0)
+            return 0;
+        /* snprintf 返回值是"本应写入"长度，可能 >= 缓冲区；直接按它发送会
+         * 越界读，截断时按实际容量发送。 */
+        size_t send_len = (size_t)sse_len < sizeof(sse_msg) ? (size_t)sse_len : sizeof(sse_msg) - 1;
+        airy_sock_send(client->fd, sse_msg, send_len);
     } else {
         return 0;
     }
