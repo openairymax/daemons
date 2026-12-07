@@ -30,6 +30,7 @@
 
 #ifndef _WIN32
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #endif
 
@@ -247,6 +248,27 @@ static void test_dispatch_responses_valid_json(void)
 
 #ifndef _WIN32
 
+/* macOS 的 AF_UNIX 套接字默认收发缓冲只有 8 KiB，而 P0-2 的用例要一次投递
+ * 9 KiB 以上的转义载荷；写端在缓冲填满后要么阻塞、要么只写半包。测试侧统一
+ * 放大两端缓冲，并给读端设超时，使「无数据」在两个平台都以 EAGAIN 返回，
+ * 不依赖 MSG_DONTWAIT 在各内核上的支持差异。 */
+#define TEST_SOCK_BUF (1 << 20)
+#define TEST_RECV_TIMEOUT_US 200000
+
+static void prep_pair(int sp[2])
+{
+    int buf = TEST_SOCK_BUF;
+    struct timeval tv;
+
+    tv.tv_sec = 0;
+    tv.tv_usec = TEST_RECV_TIMEOUT_US;
+    setsockopt(sp[0], SOL_SOCKET, SO_SNDBUF, &buf, sizeof(buf));
+    setsockopt(sp[0], SOL_SOCKET, SO_RCVBUF, &buf, sizeof(buf));
+    setsockopt(sp[1], SOL_SOCKET, SO_SNDBUF, &buf, sizeof(buf));
+    setsockopt(sp[1], SOL_SOCKET, SO_RCVBUF, &buf, sizeof(buf));
+    setsockopt(sp[1], SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+}
+
 static void test_broadcast_to_subscribed_client(void)
 {
     printf("  test_broadcast_to_subscribed_client...\n");
@@ -254,6 +276,7 @@ static void test_broadcast_to_subscribed_client(void)
 
     int sp[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
+    prep_pair(sp);
 
     assert(notify_d_subscribe(&g_svc, "alerts", "agent-1") == AIRY_SUCCESS);
 
@@ -282,13 +305,13 @@ static void test_broadcast_to_subscribed_client(void)
 
     ev.topic = "other";
     assert(notify_d_broadcast_event(&g_svc, &ev) == 0);
-    got = recv(sp[1], buf, sizeof(buf), MSG_DONTWAIT);
-    assert(got < 0); /* EAGAIN */
+    got = recv(sp[1], buf, sizeof(buf), 0);
+    assert(got < 0); /* 无数据：读超时即 EAGAIN */
 
     assert(notify_d_unsubscribe(&g_svc, "alerts", "agent-1") == AIRY_SUCCESS);
     ev.topic = "alerts";
     assert(notify_d_broadcast_event(&g_svc, &ev) == 0);
-    got = recv(sp[1], buf, sizeof(buf), MSG_DONTWAIT);
+    got = recv(sp[1], buf, sizeof(buf), 0);
     assert(got < 0);
 
     close(sp[0]);
@@ -329,7 +352,7 @@ static size_t drain_fd(int fd, char *buf, size_t cap)
 {
     size_t total = 0;
     while (total + 1 < cap) {
-        ssize_t got = recv(fd, buf + total, cap - 1 - total, MSG_DONTWAIT);
+        ssize_t got = recv(fd, buf + total, cap - 1 - total, 0);
         if (got <= 0)
             break;
         total += (size_t)got;
@@ -345,6 +368,7 @@ static void test_broadcast_long_escaped_payload(void)
 
     int sp[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
+    prep_pair(sp);
     assert(notify_d_subscribe(&g_svc, "alerts", "agent-1") == AIRY_SUCCESS);
     attach_one_client(sp[0], NOTIFY_CLIENT_SOCKET);
 
@@ -384,6 +408,7 @@ static void test_broadcast_long_ws_payload(void)
 
     int sp[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
+    prep_pair(sp);
     assert(notify_d_subscribe(&g_svc, "alerts", "agent-1") == AIRY_SUCCESS);
     attach_one_client(sp[0], NOTIFY_CLIENT_WEBSOCKET);
 
@@ -424,6 +449,7 @@ static void test_broadcast_long_sse_payload(void)
 
     int sp[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
+    prep_pair(sp);
     assert(notify_d_subscribe(&g_svc, "alerts", "agent-1") == AIRY_SUCCESS);
     attach_one_client(sp[0], NOTIFY_CLIENT_SSE);
 
