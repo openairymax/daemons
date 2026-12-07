@@ -203,10 +203,17 @@ int fs_edit_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *re
     if (rc != AIRY_OK)
         return rc;
 
+    int truncated = 0;
     char *content = NULL;
-    rc = fs_read_whole(resolved, res, &content, NULL);
+    rc = fs_read_whole(resolved, res, &content, &truncated);
     if (rc != AIRY_OK)
         return rc;
+    /* 截断内容不得参与回写：否则整文件被静默截断到 1MB 后覆盖原文件。 */
+    if (truncated) {
+        AIRY_FREE(content);
+        return btool_fail(res, AIRY_ERR_INVALID_PARAM,
+                          "File too large to edit safely (over 1MB): %s", resolved);
+    }
 
     size_t olen = strlen(old->valuestring);
     size_t nlen = strlen(new->valuestring);
