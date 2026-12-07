@@ -333,9 +333,12 @@ static int rpc_tools_call(gw_mcp_server_t *server, const char *rid, const char *
         int exec_rc = tool->exec_fn(tool_name, tool_args, &tool_result, tool->user_data);
         if (exec_rc != 0 || !tool_result) {
             AIRY_LOG_ERROR("tool execution failed: tool_name=%s, rc=%d", tool_name, exec_rc);
-            resp = mcp_envelope(rid, "result",
-                                mcp_text_obj("Tool execution failed", 1));
-            rc = AIRY_ERR_EXEC_FAIL;
+            /* MCP 语义：工具级失败（含 ACL 拒绝）是业务结果，必须走 result
+             * 信封并置 isError=true。此处返回非零会让上层丢弃该信封、改发
+             * -32603 Protocol handler failed，客户端拿不到业务错误语义
+             * （0.1.21 P0-6 实测：fs_edit 被 PEP 拒绝后返回 -32603/-502）。 */
+            resp = mcp_envelope(rid, "result", mcp_text_obj("Tool execution failed", 1));
+            rc = resp ? 0 : AIRY_ERR_EXEC_FAIL;
         } else {
             resp = mcp_envelope(rid, "result", mcp_tool_result(tool_result, 0));
         }
