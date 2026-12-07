@@ -27,6 +27,7 @@ set(TEST_SOURCES
     test_gateway_pep_cache.c
     bench_gateway_pep.c
     test_svcdispatch_e2e.c
+    test_gw_acl_defaults.c
 )
 
 foreach(TEST_SRC ${TEST_SOURCES})
@@ -36,6 +37,10 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # 再编译 svc.c 会与之重复定义。
     set(TEST_OWN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../src/svc.c)
     if(${TEST_NAME} STREQUAL "test_svcdispatch_e2e")
+        set(TEST_OWN_SOURCES "")
+    endif()
+    # ACL 默认策略用例直编策略域，不装配 svc.c（避免拉起完整守护面）。
+    if(${TEST_NAME} STREQUAL "test_gw_acl_defaults")
         set(TEST_OWN_SOURCES "")
     endif()
 
@@ -65,6 +70,13 @@ foreach(TEST_SRC ${TEST_SOURCES})
         target_include_directories(${TEST_NAME} PRIVATE
             ${PROTOCOL_ROUTER_DIR}
             ${CJSON_INCLUDE_DIRS}
+        )
+    endif()
+
+    # P0-6：ACL 默认策略用例直编 gw_acl.c（被测面即策略登记本身）。
+    if(${TEST_NAME} STREQUAL "test_gw_acl_defaults")
+        target_sources(${TEST_NAME} PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../src/bootstrap/gw_acl.c
         )
     endif()
 
@@ -198,6 +210,12 @@ foreach(TEST_SRC ${TEST_SOURCES})
 
     target_compile_options(${TEST_NAME} PRIVATE -Wall -Wextra -g -Wno-unused-function)
 
-    add_test(NAME gateway_d_${TEST_NAME} COMMAND ${TEST_NAME}
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    # P0-6 用例的 ctest 名称与 §45.23 施工卡一致，不走统一前缀。
+    if(${TEST_NAME} STREQUAL "test_gw_acl_defaults")
+        add_test(NAME gw_acl_test_defaults COMMAND ${TEST_NAME}
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    else()
+        add_test(NAME gateway_d_${TEST_NAME} COMMAND ${TEST_NAME}
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    endif()
 endforeach()
