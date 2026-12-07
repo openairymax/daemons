@@ -83,4 +83,26 @@ foreach(TEST_SRC ${SCHED_TEST_SOURCES})
     add_test(NAME sched_d_${TEST_NAME} COMMAND test_sched_${TEST_NAME})
 endforeach()
 
+# 白盒回退用例：测试文件直接包含 sched_dag_engine.c 以调用静态 node_backoff，
+# 因此实现源列表需剔除该文件，避免符号重复。
+set(SCHED_IMPL_NO_ENGINE ${SCHED_IMPL_SOURCES})
+list(REMOVE_ITEM SCHED_IMPL_NO_ENGINE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/dag/sched_dag_engine.c)
+
+add_executable(test_sched_backoff test_backoff.c ${SCHED_IMPL_NO_ENGINE})
+target_include_directories(test_sched_backoff PRIVATE ${SCHED_COMMON_INCLUDES})
+target_link_libraries(test_sched_backoff PRIVATE
+    svc_common
+    airy_common
+    airy_coreloopthree
+    Threads::Threads
+    airy_platform_libs
+)
+target_compile_options(test_sched_backoff PRIVATE
+    -Wall
+    -Wextra
+    -Wno-unused-function
+)
+add_test(NAME sched_d_test_backoff COMMAND test_sched_backoff)
+
 enable_testing()
