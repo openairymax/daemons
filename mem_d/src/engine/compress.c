@@ -513,8 +513,26 @@ static int l1_truncate(cmp_ctx_t *x, size_t i)
     len = strlen(x->ents[i].text);
     if (len <= 32)
         return 0;
-    head = utf8_snap_back(x->ents[i].text, len * 2 / 5);
-    tail_from = utf8_snap_fwd(x->ents[i].text, len, len - len * 2 / 5);
+
+    /* 截断目标按 token 预算换算成字节预算（用该条自身的 bytes/token 比例），
+     * 并预留 48 字节给中间占位符。此前固定保留 80% 字节，会在“80% 字节仍
+     * 超出 max_tool_tokens”时虚报节省量，使 L2/L3 误判已回到预算而跳过。
+     * 若比例失真（调用方显式 token 数远大于文本可承载量），预算会小到无法
+     * 容纳占位符；此时保留 32 字节正文 + 48 字节占位符的最小截断形态，
+     * 仍会真实缩短文本，不放弃截断。 */
+    uint64_t budget_bytes =
+        ((uint64_t)len * (uint64_t)x->cfg.max_tool_tokens) / (uint64_t)x->tokens[i];
+    if (budget_bytes >= len)
+        return 0;
+    if (budget_bytes < 80)
+        budget_bytes = 80; /* 32 字节正文 + 48 字节占位符 */
+    if (budget_bytes >= len)
+        return 0;
+    budget_bytes -= 48; /* 中间占位符预留 */
+
+    head = utf8_snap_back(x->ents[i].text, (size_t)(budget_bytes / 2));
+    tail_from = utf8_snap_fwd(x->ents[i].text, len,
+                              len - (size_t)(budget_bytes - budget_bytes / 2));
     tail = len - tail_from;
     if (head + tail >= len)
         return 0;
@@ -533,7 +551,13 @@ static int l1_truncate(cmp_ctx_t *x, size_t i)
     buf[head + (size_t)m + tail] = '\0';
     x->repl[i] = buf;
     x->act[i] = COMPRESS_ACTION_TRUNCATE;
-    x->saved += x->tokens[i] - x->cfg.max_tool_tokens;
+
+    /* 按新文本实际字节数折算 token（向上取整，宁少报不多报）。 */
+    size_t new_len = head + (size_t)m + tail;
+    uint64_t new_tokens =
+        ((uint64_t)x->tokens[i] * (uint64_t)new_len + (uint64_t)len - 1) / (uint64_t)len;
+    if ((uint64_t)x->tokens[i] > new_tokens)
+        x->saved += (size_t)((uint64_t)x->tokens[i] - new_tokens);
     return 1;
 }
 
