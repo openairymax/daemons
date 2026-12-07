@@ -96,7 +96,7 @@ static void test_receive_truncated_frame(void **state)
         _exit((n1 == (ssize_t)sizeof(net_len) && n2 == (ssize_t)sizeof(part)) ? 0 : 1);
     }
 
-    char *buf = NULL;
+    void *buf = NULL;
     size_t len = 0;
     int rc = channel_service_receive(svc, "trunc", &buf, &len);
     assert_int_equal(rc, AIRY_ERR_IO);
