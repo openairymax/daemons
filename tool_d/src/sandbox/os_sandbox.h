@@ -48,7 +48,12 @@ typedef struct {
  *   AIRY_TOOL_SANDBOX_WORKSPACE=<absolute path> (default getcwd)
  *   AIRY_TOOL_SANDBOX_NET=0|1                   (overrides net_access)
  *   AIRY_TOOL_SANDBOX_REQUIRE_LANDLOCK=0|1      (fail closed when Landlock
- *       is unavailable instead of degrading to rlimit+seccomp only) */
+ *       is unavailable instead of degrading to rlimit+seccomp only)
+ *   AIRY_TOOL_SANDBOX_MEM_MB=<0..1048576>       (RLIMIT_AS, 0 = unlimited)
+ *   AIRY_TOOL_SANDBOX_NOFILE=<count>            (RLIMIT_NOFILE, 0 = unlimited)
+ *   AIRY_TOOL_SANDBOX_NPROC=<count>             (RLIMIT_NPROC, 0 = unlimited)
+ *   AIRY_TOOL_SANDBOX_CPU_SEC=<seconds>         (RLIMIT_CPU, 0 = unlimited)
+ * Invalid or out-of-range values are logged and treated as 0 (unlimited). */
 void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg);
 
 /* Call after fork, before exec: apply rlimit + seccomp + Landlock.

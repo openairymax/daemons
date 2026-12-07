@@ -36,6 +36,24 @@
 #include <limits.h>
 #include <sys/resource.h>
 
+/* 解析正整数环境变量：未设置、非数字、非正或超过上限时返回 0，
+ * 保持「0 = 不限制」的默认语义，避免把非法配置当成放行或误设。 */
+static uint64_t env_pos(const char *name, uint64_t max)
+{
+    const char *s = getenv(name);
+    if (!s || !s[0]) {
+        return 0;
+    }
+    errno = 0;
+    char *end = NULL;
+    unsigned long long v = strtoull(s, &end, 10);
+    if (errno != 0 || end == s || *end != '\0' || v == 0 || v > max) {
+        SVC_LOG_WARN("os_sandbox: ignoring invalid %s='%s'", name, s);
+        return 0;
+    }
+    return (uint64_t)v;
+}
+
 void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg)
 {
     AIRY_MEMSET(cfg, 0, sizeof(*cfg));
@@ -75,6 +93,12 @@ void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg)
     if (rq) {
         cfg->require_landlock = (strcmp(rq, "0") != 0 && strcmp(rq, "false") != 0) ? 1 : 0;
     }
+
+    /* 资源上限：0 表示不限制。MB 上限取 1 TiB，避免左移溢出。 */
+    cfg->mem_limit_mb = env_pos("AIRY_TOOL_SANDBOX_MEM_MB", 1ULL << 20);
+    cfg->nofile_limit = (uint32_t)env_pos("AIRY_TOOL_SANDBOX_NOFILE", UINT32_MAX);
+    cfg->nproc_limit = (uint32_t)env_pos("AIRY_TOOL_SANDBOX_NPROC", UINT32_MAX);
+    cfg->cpu_limit_sec = (uint32_t)env_pos("AIRY_TOOL_SANDBOX_CPU_SEC", UINT32_MAX);
 }
 
 static int os_sandbox_apply_rlimits(const os_sandbox_cfg_t *cfg)
@@ -86,7 +110,11 @@ static int os_sandbox_apply_rlimits(const os_sandbox_cfg_t *cfg)
     (void)setrlimit(RLIMIT_CORE, &rl);
 
     if (cfg->mem_limit_mb > 0) {
-        rl.rlim_cur = cfg->mem_limit_mb * 1024ULL * 1024ULL;
+        uint64_t mb = cfg->mem_limit_mb;
+        if (mb > (UINT64_MAX >> 20)) {
+            mb = UINT64_MAX >> 20;
+        }
+        rl.rlim_cur = (rlim_t)(mb << 20);
         rl.rlim_max = rl.rlim_cur;
         if (setrlimit(RLIMIT_AS, &rl) != 0) {
             return -1;
