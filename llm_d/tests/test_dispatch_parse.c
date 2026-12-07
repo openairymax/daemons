@@ -20,6 +20,7 @@
  */
 
 #include "llm_d_internal.h"
+#include "airy_memory.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,7 +86,16 @@ static cJSON *make_params(const char *sys, const char *user)
     return params;
 }
 
-/* 解析驱动：成功返回 ctx（调用方 destroy），失败回收后返回 NULL。 */
+/* parse_params 把 model 深拷贝进 cfg（cfg 持有所有权）；ctx 销毁不会释放
+ * 它。统一在此回收，避免 LSan 把每个用例的 model 判成泄漏。 */
+static void ctx_done(request_context_t *ctx, llm_request_config_t *cfg)
+{
+    AIRY_FREE((void *)cfg->model);
+    cfg->model = NULL;
+    request_context_destroy((request_context_t *)ctx);
+}
+
+/* 解析驱动：成功返回 ctx（调用方 ctx_done），失败回收后返回 NULL。 */
 static request_context_t *run_parse(cJSON *params, llm_request_config_t *cfg, int *rc)
 {
     request_context_t *ctx = request_context_create();
@@ -93,7 +103,7 @@ static request_context_t *run_parse(cJSON *params, llm_request_config_t *cfg, in
     memset(cfg, 0, sizeof(*cfg));
     *rc = ctx ? parse_params(params, ctx, cfg, 0) : -1;
     if (*rc != 0) {
-        request_context_destroy(ctx);
+        ctx_done(ctx, cfg);
         return NULL;
     }
     return ctx;
@@ -125,7 +135,7 @@ static void test_stable_tail_default(void)
             check_true("stable.tail_time", ctx->messages[2].content &&
                            strstr(ctx->messages[2].content, "当前时间：") != NULL);
         }
-        request_context_destroy(ctx);
+        ctx_done(ctx, &cfg);
     }
     cJSON_Delete(params);
 }
@@ -140,18 +150,21 @@ static void test_prefix_stable_across_rounds(void)
     env_stable_reset();
     cJSON *p1 = make_params("be helpful", "round one");
     cJSON *p2 = make_params("be helpful", "round two");
+    llm_request_config_t cfg1, cfg2;
     check_true("prefix.params", p1 && p2);
     if (p1 && p2) {
-        request_context_t *c1 = run_parse(p1, &cfg, &rc);
-        request_context_t *c2 = run_parse(p2, &cfg, &rc);
+        request_context_t *c1 = run_parse(p1, &cfg1, &rc);
+        request_context_t *c2 = run_parse(p2, &cfg2, &rc);
         check_true("prefix.rounds", c1 && c2);
         if (c1 && c2)
             check_true("prefix.first_identical",
                        c1->messages[0].content && c2->messages[0].content &&
                            strcmp(c1->messages[0].content,
                                   c2->messages[0].content) == 0);
-        request_context_destroy(c1);
-        request_context_destroy(c2);
+        if (c1)
+            ctx_done(c1, &cfg1);
+        if (c2)
+            ctx_done(c2, &cfg2);
     }
     cJSON_Delete(p1);
     cJSON_Delete(p2);
@@ -173,7 +186,7 @@ static void test_has_time_short_circuit(void)
         check_int("short.stable_count", (long)ctx->message_count, 2);
         if (ctx->message_count == 2)
             check_str("short.stable_first", ctx->messages[0].content, stamped);
-        request_context_destroy(ctx);
+        ctx_done(ctx, &cfg);
     }
     cJSON_Delete(params);
 
@@ -185,7 +198,7 @@ static void test_has_time_short_circuit(void)
         check_int("short.fallback_count", (long)ctx->message_count, 2);
         if (ctx->message_count == 2)
             check_str("short.fallback_first", ctx->messages[0].content, stamped);
-        request_context_destroy(ctx);
+        ctx_done(ctx, &cfg);
     }
     cJSON_Delete(params);
     env_stable_reset();
@@ -211,7 +224,7 @@ static void test_fallback_slot0(void)
             check_str("fb.orig_first", ctx->messages[1].content, "be helpful");
             check_str("fb.orig_second", ctx->messages[2].content, "hello");
         }
-        request_context_destroy(ctx);
+        ctx_done(ctx, &cfg);
     }
     cJSON_Delete(params);
 
@@ -224,7 +237,7 @@ static void test_fallback_slot0(void)
         if (ctx->message_count == 3)
             check_true("fb0.slot0_time", ctx->messages[0].content &&
                            strstr(ctx->messages[0].content, "当前时间：") != NULL);
-        request_context_destroy(ctx);
+        ctx_done(ctx, &cfg);
     }
     cJSON_Delete(params);
     env_stable_reset();
@@ -244,7 +257,7 @@ static void test_slot_id_roundtrip(void)
     check_int("slot.rc", rc, 0);
     check_true("slot.set", cfg.slot_set);
     check_int("slot.value", cfg.slot_id, 2);
-    request_context_destroy(ctx);
+    ctx_done(ctx, &cfg);
     cJSON_Delete(params);
 
     params = make_params("be helpful", "hello");
@@ -253,14 +266,14 @@ static void test_slot_id_roundtrip(void)
     check_int("slot0.rc", rc, 0);
     check_true("slot0.set", cfg.slot_set);
     check_int("slot0.value", cfg.slot_id, 0);
-    request_context_destroy(ctx);
+    ctx_done(ctx, &cfg);
     cJSON_Delete(params);
 
     params = make_params("be helpful", "hello");
     ctx = run_parse(params, &cfg, &rc);
     check_int("noslot.rc", rc, 0);
     check_true("noslot.unset", !cfg.slot_set);
-    request_context_destroy(ctx);
+    ctx_done(ctx, &cfg);
     cJSON_Delete(params);
 }
 
@@ -284,7 +297,7 @@ static void test_thinking_roundtrip(void)
     check_true("think.set", cfg.thinking_set);
     check_true("think.off", !cfg.enable_thinking);
     check_int("think.nobudget", (long)cfg.thinking_budget, 0);
-    request_context_destroy(ctx);
+    ctx_done(ctx, &cfg);
     cJSON_Delete(params);
 
     params = make_params("be helpful", "hello");
@@ -296,14 +309,14 @@ static void test_thinking_roundtrip(void)
     check_true("thinkon.set", cfg.thinking_set);
     check_true("thinkon.on", cfg.enable_thinking);
     check_int("thinkon.budget", (long)cfg.thinking_budget, 128);
-    request_context_destroy(ctx);
+    ctx_done(ctx, &cfg);
     cJSON_Delete(params);
 
     params = make_params("be helpful", "hello");
     ctx = run_parse(params, &cfg, &rc);
     check_int("nothink.rc", rc, 0);
     check_true("nothink.unset", !cfg.thinking_set);
-    request_context_destroy(ctx);
+    ctx_done(ctx, &cfg);
     cJSON_Delete(params);
 
     env_stable_reset();
@@ -336,7 +349,7 @@ static void test_overflow_rejected(void)
         if (ctx) {
             check_true(mode ? "full.fallback_reason" : "full.stable_reason",
                        ctx->fail_reason[0] != '\0');
-            request_context_destroy(ctx);
+            ctx_done(ctx, &cfg);
         }
         cJSON_Delete(params);
     }
@@ -362,14 +375,14 @@ static void test_stream_flag_scope(void)
     ctx = run_parse(params, &cfg, &rc);
     check_int("flag.nonstream_rc", rc, 0);
     check_int("flag.nonstream_ignored", cfg.stream, 0);
-    request_context_destroy(ctx);
+    ctx_done(ctx, &cfg);
 
     memset(&cfg, 0, sizeof(cfg));
     ctx = request_context_create();
     rc = ctx ? parse_params(params, ctx, &cfg, PARSE_F_STREAM) : -1;
     check_int("flag.stream_rc", rc, 0);
     check_int("flag.stream_set", cfg.stream, 1);
-    request_context_destroy(ctx);
+    ctx_done(ctx, &cfg);
 
     cJSON_Delete(params);
     env_stable_reset();

@@ -231,3 +231,11 @@ foreach(TEST_SRC ${TEST_SOURCES})
             WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     endif()
 endforeach()
+
+# PEP 缓存用例引导安全穹顶（安装 seccomp）。LSan 需要 ptrace 挂起线程，
+# 被过滤器拦截后直接 fatal；该腿只关闭泄漏检测，PEP 裁定/审计路径仍全量
+# 执行，其余用例保持完整 ASan+LSan。
+if(ENABLE_SANITIZERS)
+    set_tests_properties(gateway_d_test_gateway_pep_cache PROPERTIES
+        ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+endif()
