@@ -15,6 +15,7 @@ set(MEM_TEST_SOURCES
     test_cache.c
     test_ledger.c
     test_compress.c
+    test_persist_len.c
 )
 
 set(MEM_COMMON_INCLUDES
