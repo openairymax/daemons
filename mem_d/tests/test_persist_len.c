@@ -37,6 +37,16 @@ static void seed_home(void)
 
 static void seed_corrupt_file(void)
 {
+    /* airy_paths_init 只解析路径、不建目录；服务尚未创建，需自行落盘父目录。 */
+    char path[512];
+    (void)mkdir(g_home, 0700);
+    snprintf(path, sizeof(path), "%s/data", g_home);
+    (void)mkdir(path, 0700);
+    snprintf(path, sizeof(path), "%s/data/agentrt", g_home);
+    (void)mkdir(path, 0700);
+    snprintf(path, sizeof(path), "%s/data/agentrt/memory", g_home);
+    (void)mkdir(path, 0700);
+
     FILE *f = fopen(g_jsonl, "wb");
     assert(f != NULL);
     /* len 声明 999999，实际内容 3 字节。 */
