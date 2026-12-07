@@ -299,6 +299,45 @@ static void test_broadcast_to_subscribed_client(void)
 
 /* 超过 8 KiB 且含引号、换行、反斜杠与控制字符的消息必须完整投递，
  * 并保持为可解析的 JSON；固定栈缓冲会静默截断这类载荷。 */
+#define LONG_TEXT_LEN 9004
+static char g_text[LONG_TEXT_LEN + 1];
+
+static void fill_long_text(void)
+{
+    __builtin_memset(g_text, 'x', 9000);
+    g_text[9000] = '"';
+    g_text[9001] = '\n';
+    g_text[9002] = '\\';
+    g_text[9003] = '\x01';
+    g_text[9004] = '\0';
+}
+
+static void attach_one_client(int fd, int type)
+{
+    notify_client_t *client = &g_svc.clients[0];
+    __builtin_memset(client, 0, sizeof(*client));
+    client->fd = fd;
+    client->type = type;
+    client->active = 1;
+    client->handshake_done = 1;
+    client->client_id = AIRY_STRDUP("agent-1");
+    client->topic = AIRY_STRDUP("none");
+    g_svc.client_count = 1;
+}
+
+static size_t drain_fd(int fd, char *buf, size_t cap)
+{
+    size_t total = 0;
+    while (total + 1 < cap) {
+        ssize_t got = recv(fd, buf + total, cap - 1 - total, MSG_DONTWAIT);
+        if (got <= 0)
+            break;
+        total += (size_t)got;
+    }
+    buf[total] = '\0';
+    return total;
+}
+
 static void test_broadcast_long_escaped_payload(void)
 {
     printf("  test_broadcast_long_escaped_payload...\n");
@@ -307,40 +346,18 @@ static void test_broadcast_long_escaped_payload(void)
     int sp[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
     assert(notify_d_subscribe(&g_svc, "alerts", "agent-1") == AIRY_SUCCESS);
+    attach_one_client(sp[0], NOTIFY_CLIENT_SOCKET);
 
-    notify_client_t *client = &g_svc.clients[0];
-    __builtin_memset(client, 0, sizeof(*client));
-    client->fd = sp[0];
-    client->type = NOTIFY_CLIENT_SOCKET;
-    client->active = 1;
-    client->client_id = AIRY_STRDUP("agent-1");
-    client->topic = AIRY_STRDUP("none");
-    g_svc.client_count = 1;
-
-    static char text[9100];
-    __builtin_memset(text, 'x', 9000);
-    text[9000] = '"';
-    text[9001] = '\n';
-    text[9002] = '\\';
-    text[9003] = '\x01';
-    text[9004] = '\0';
-
+    fill_long_text();
     notify_event_t ev = {0};
-    ev.message = text;
+    ev.message = g_text;
     ev.topic = "alerts";
     ev.event_type = "alert";
     ev.timestamp = 67890;
     assert(notify_d_broadcast_event(&g_svc, &ev) == 1);
 
     static char buf[16384];
-    size_t total = 0;
-    while (total < sizeof(buf) - 1) {
-        ssize_t got = recv(sp[1], buf + total, sizeof(buf) - 1 - total, MSG_DONTWAIT);
-        if (got <= 0)
-            break;
-        total += (size_t)got;
-    }
-    buf[total] = '\0';
+    size_t total = drain_fd(sp[1], buf, sizeof(buf));
 
     assert(total > 9000);
     assert(strstr(buf, "\\\"") != NULL);
@@ -351,7 +368,89 @@ static void test_broadcast_long_escaped_payload(void)
     assert(parsed != NULL);
     cJSON *msg = cJSON_GetObjectItem(parsed, "message");
     assert(cJSON_IsString(msg));
-    assert(strlen(msg->valuestring) == 9004);
+    assert(strlen(msg->valuestring) == LONG_TEXT_LEN);
+    cJSON_Delete(parsed);
+
+    close(sp[0]);
+    close(sp[1]);
+    notify_d_service_destroy(&g_svc);
+    printf("    PASSED\n");
+}
+
+static void test_broadcast_long_ws_payload(void)
+{
+    printf("  test_broadcast_long_ws_payload...\n");
+    notify_d_service_init(&g_svc);
+
+    int sp[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
+    assert(notify_d_subscribe(&g_svc, "alerts", "agent-1") == AIRY_SUCCESS);
+    attach_one_client(sp[0], NOTIFY_CLIENT_WEBSOCKET);
+
+    fill_long_text();
+    notify_event_t ev = {0};
+    ev.message = g_text;
+    ev.topic = "alerts";
+    ev.event_type = "alert";
+    ev.timestamp = 67890;
+    assert(notify_d_broadcast_event(&g_svc, &ev) == 1);
+
+    static char buf[16384];
+    size_t total = drain_fd(sp[1], buf, sizeof(buf));
+
+    assert(total > 9004);
+    assert((unsigned char)buf[0] == 0x81);
+    assert((unsigned char)buf[1] == 126);
+    size_t plen = ((size_t)(unsigned char)buf[2] << 8) | (unsigned char)buf[3];
+    assert(plen > 9000);
+    assert(total >= plen + 4);
+    cJSON *parsed = cJSON_Parse(buf + 4);
+    assert(parsed != NULL);
+    cJSON *msg = cJSON_GetObjectItem(parsed, "message");
+    assert(cJSON_IsString(msg));
+    assert(strlen(msg->valuestring) == LONG_TEXT_LEN);
+    cJSON_Delete(parsed);
+
+    close(sp[0]);
+    close(sp[1]);
+    notify_d_service_destroy(&g_svc);
+    printf("    PASSED\n");
+}
+
+static void test_broadcast_long_sse_payload(void)
+{
+    printf("  test_broadcast_long_sse_payload...\n");
+    notify_d_service_init(&g_svc);
+
+    int sp[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sp) == 0);
+    assert(notify_d_subscribe(&g_svc, "alerts", "agent-1") == AIRY_SUCCESS);
+    attach_one_client(sp[0], NOTIFY_CLIENT_SSE);
+
+    fill_long_text();
+    notify_event_t ev = {0};
+    ev.message = g_text;
+    ev.topic = "alerts";
+    ev.event_type = "alert";
+    ev.timestamp = 67890;
+    assert(notify_d_broadcast_event(&g_svc, &ev) == 1);
+
+    static char buf[16384];
+    size_t total = drain_fd(sp[1], buf, sizeof(buf));
+
+    assert(total > 9010);
+    assert(strncmp(buf, "event: alert\ndata: ", 19) == 0);
+    char *data = strstr(buf, "data: ");
+    assert(data != NULL);
+    data += 6;
+    char *end = strstr(data, "\n\n");
+    assert(end != NULL);
+    *end = '\0';
+    cJSON *parsed = cJSON_Parse(data);
+    assert(parsed != NULL);
+    cJSON *msg = cJSON_GetObjectItem(parsed, "message");
+    assert(cJSON_IsString(msg));
+    assert(strlen(msg->valuestring) == LONG_TEXT_LEN);
     cJSON_Delete(parsed);
 
     close(sp[0]);
@@ -371,6 +470,8 @@ int main(void)
 #ifndef _WIN32
     test_broadcast_to_subscribed_client();
     test_broadcast_long_escaped_payload();
+    test_broadcast_long_ws_payload();
+    test_broadcast_long_sse_payload();
 #endif
     printf("=== All tests PASSED ===\n");
     return 0;
