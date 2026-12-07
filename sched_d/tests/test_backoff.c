@@ -32,7 +32,7 @@ static sched_dag_node_t *make_node(uint32_t retry_count, uint32_t max_retries)
     return node;
 }
 
-static void expect_capped_backoff(uint32_t retry_count)
+static void expect_cap_backoff(uint32_t retry_count)
 {
     sched_dag_t dag;
     memset(&dag, 0, sizeof(dag));
@@ -59,9 +59,9 @@ static void expect_capped_backoff(uint32_t retry_count)
 
 int main(void)
 {
-    expect_capped_backoff(65);
-    expect_capped_backoff(1000);
-    expect_capped_backoff(0xFFFFFFFEu);
+    expect_cap_backoff(65);
+    expect_cap_backoff(1000);
+    expect_cap_backoff(0xFFFFFFFEu);
 
     /* 次数用尽后不再退避。 */
     sched_dag_t dag;
