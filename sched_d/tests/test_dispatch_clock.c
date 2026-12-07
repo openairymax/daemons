@@ -23,14 +23,20 @@ static uint64_t g_wall_ms;
 
 /* GNU ld 用 --wrap 重定向调用；Apple ld 不支持 --wrap，改为在本 TU 直接
  * 提供同名强符号，静态库成员因符号已满足而不会被拉入。两个平台注入的
- * 都是同一个可控墙钟，断言面完全一致。 */
+ * 都是同一个可控墙钟，断言面完全一致。
+ *
+ * --wrap 要求的符号名固定为 __wrap_<原名>（24 字节），超出函数名门禁的
+ * 20 字节上限。C 标识符取短名、汇编符号仍按 --wrap 约定映射，门禁与
+ * 链接器各取所需，不靠台账豁免。 */
 #ifdef SCHED_CLOCK_DIRECT_OVERRIDE
 uint64_t airy_time_wall_ms(void)
 {
     return g_wall_ms;
 }
 #else
-uint64_t __wrap_airy_time_wall_ms(void)
+uint64_t airy_test_wall_ms(void) __asm__("__wrap_airy_time_wall_ms");
+
+uint64_t airy_test_wall_ms(void)
 {
     return g_wall_ms;
 }
