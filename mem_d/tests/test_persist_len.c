@@ -17,6 +17,7 @@
 #include "platform_paths.h"
 
 #include <assert.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,6 +49,8 @@ static void seed_corrupt_file(void)
     (void)mkdir(path, 0700);
 
     FILE *f = fopen(g_jsonl, "wb");
+    if (!f)
+        fprintf(stderr, "fopen(%s): %s\n", g_jsonl, strerror(errno));
     assert(f != NULL);
     /* len 声明 999999，实际内容 3 字节。 */
     fprintf(f,
