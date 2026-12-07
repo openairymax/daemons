@@ -53,13 +53,14 @@ void gw_acl_register_defaults(void)
 
     /* 写文件/执行命令默认拒绝（fail-closed），仅在部署方显式开启时放行。 */
     bool write_allowed = gw_acl_env_enabled("AIRY_GATEWAY_ACL_ALLOW_WRITE");
+    bool edit_allowed = gw_acl_env_enabled("AIRY_GATEWAY_ACL_ALLOW_EDIT");
     bool shell_allowed = gw_acl_env_enabled("AIRY_GATEWAY_ACL_ALLOW_SHELL");
     daemon_security_add_acl_rule("external", "fs_write", write_allowed);
-    daemon_security_add_acl_rule("external", "fs_edit", write_allowed);
+    daemon_security_add_acl_rule("external", "fs_edit", edit_allowed);
     daemon_security_add_acl_rule("external", "shell_run", shell_allowed);
 
     SVC_LOG_INFO("Phase 3: Gateway ACL defaults registered "
                  "(external: fs_read/fs_list ALLOW, fs_write=%s, fs_edit=%s, shell_run=%s)",
-                 write_allowed ? "ALLOW" : "DENY", write_allowed ? "ALLOW" : "DENY",
+                 write_allowed ? "ALLOW" : "DENY", edit_allowed ? "ALLOW" : "DENY",
                  shell_allowed ? "ALLOW" : "DENY");
 }
