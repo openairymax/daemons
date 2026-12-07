@@ -18,6 +18,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <arpa/inet.h>
 
 #include "airy_memory.h"
 #include <time.h>
@@ -59,6 +61,54 @@ static void cleanup_test_dir(void)
         while (waitpid(pid, &wstatus, 0) < 0 && errno == EINTR) {
         }
     }
+}
+
+/* P1-3：帧头声明的长度大于实际载荷时，接收侧必须报 IO 错误，
+ * 不能把半截数据交给上层。子进程阻塞在 open(O_WRONLY) 直到接收侧
+ * 打开读端，然后写入「头 100 字节 + 10 字节」并关闭，制造截断帧。 */
+static void test_receive_truncated_frame(void **state)
+{
+    (void)state;
+    channel_config_t config = CHANNEL_CONFIG_DEFAULTS;
+    AIRY_STRNCPY_TERM(config.socket_dir, TEST_SOCKET_DIR, sizeof(config.socket_dir));
+    config.max_channels = 16;
+    channel_service_t *svc = channel_service_create(&config);
+    assert_non_null(svc);
+    assert_int_equal(channel_service_start(svc), 0);
+
+    char fifo[256];
+    snprintf(fifo, sizeof(fifo), "%s/trunc.fifo", TEST_SOCKET_DIR);
+    unlink(fifo);
+    assert_int_equal(mkfifo(fifo, 0600), 0);
+    assert_int_equal(channel_service_open(svc, "trunc", "Trunc", CHANNEL_TYPE_PIPE, fifo), 0);
+
+    pid_t pid = fork();
+    assert_true(pid >= 0);
+    if (pid == 0) {
+        int wfd = open(fifo, O_WRONLY);
+        if (wfd < 0)
+            _exit(1);
+        uint32_t net_len = htonl(100);
+        const char part[10] = {'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'};
+        ssize_t n1 = write(wfd, &net_len, sizeof(net_len));
+        ssize_t n2 = write(wfd, part, sizeof(part));
+        close(wfd);
+        _exit((n1 == (ssize_t)sizeof(net_len) && n2 == (ssize_t)sizeof(part)) ? 0 : 1);
+    }
+
+    char *buf = NULL;
+    size_t len = 0;
+    int rc = channel_service_receive(svc, "trunc", &buf, &len);
+    assert_int_equal(rc, AIRY_ERR_IO);
+    assert_null(buf);
+
+    int wstatus = 0;
+    while (waitpid(pid, &wstatus, 0) < 0 && errno == EINTR) {
+    }
+    assert_true(WIFEXITED(wstatus) && WEXITSTATUS(wstatus) == 0);
+
+    channel_service_destroy(svc);
+    unlink(fifo);
 }
 
 /* ========================================================================
@@ -537,6 +587,7 @@ int main(void)
 
         cmocka_unit_test(test_send_receive_socket_roundtrip),
         cmocka_unit_test(test_send_receive_shm_roundtrip),
+        cmocka_unit_test(test_receive_truncated_frame),
         cmocka_unit_test(test_latency_stress),
 
         cmocka_unit_test(test_callback_on_send),
