@@ -56,7 +56,9 @@ static int ipv4_blocked(const unsigned char b[4])
 static int ipv6_blocked(const unsigned char b[16])
 {
     static const unsigned char v4mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
-    static const unsigned char zero[12] = {0};
+    /* zero 同时用于 12 字节前缀比较与 16 字节全零比较，必须声明 16 字节：
+     * 12 字节数组做 memcmp(..., 16) 会越界读 4 字节（ASan G-T3 抓取）。 */
+    static const unsigned char zero[16] = {0};
     unsigned char v4[4];
 
     if (memcmp(b, zero, 12) == 0) { /* ::/96：未指定、::1 与 IPv4 兼容地址 */
