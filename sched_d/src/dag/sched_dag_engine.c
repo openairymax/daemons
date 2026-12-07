@@ -29,6 +29,11 @@
  * DAG task graph execution engine implementation (work-hall mechanism)
  * ============================================================================ */
 
+/* 退避上限：指数位移封顶 20（约 1000 秒基准），结果再夹到 5 分钟，
+ * 防止 retry_count 来自外部配置时 1ULL << n 位移越界或时间溢出。 */
+#define DAG_BACKOFF_SHIFT_MAX 20
+#define DAG_BACKOFF_MAX_MS 300000ULL
+
 /* Agent input for a node: the node goal when it carries real intent, else the
  * graph-level task input. A goal that equals the node id (e.g. "reactive_1_step1")
  * or is empty is only a plan label, not a task description. */
@@ -343,8 +348,12 @@ static int node_backoff(sched_dag_t *dag, sched_dag_node_t *node, int dret)
     if (deadline != 0 && now >= deadline)
         return 0;
     node->retry_count++;
-    backoff = (node->retry_delay_ms ? node->retry_delay_ms : 1000)
-              * (1ULL << (node->retry_count - 1));
+    uint32_t shift = node->retry_count - 1;
+    if (shift > DAG_BACKOFF_SHIFT_MAX)
+        shift = DAG_BACKOFF_SHIFT_MAX;
+    backoff = (node->retry_delay_ms ? node->retry_delay_ms : 1000) * (1ULL << shift);
+    if (backoff > DAG_BACKOFF_MAX_MS)
+        backoff = DAG_BACKOFF_MAX_MS;
     node->retry_at_ms = now + backoff;
     node_err_set(node, "transient failure, retrying with backoff");
     node->status = SCHED_DAG_NODE_PENDING;
