@@ -27,6 +27,12 @@
 extern "C" {
 #endif
 
+/* Append a one-shot truncation notice after the fact. Both the scanning
+ * tools (deadline bail-out) and the process runners (cap hit) end their
+ * output with the same mark; the declaration rides the family prelude so
+ * neither side pulls in the other's buffer contract. */
+void builtin_append_trunc_mark(char *buf, size_t cap, size_t len, const char *mark);
+
 static inline void btool_verrf(tool_result_t *res, const char *fmt, va_list ap)
 {
     char err[512];

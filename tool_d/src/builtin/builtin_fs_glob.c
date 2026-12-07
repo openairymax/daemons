@@ -12,7 +12,6 @@
 
 #include <errno.h>
 
-#include "builtin/builtin_buf_internal.h"
 #include "builtin/builtin_fs_internal.h"
 
 /* ============================================================================

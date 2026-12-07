@@ -13,7 +13,7 @@
 #ifndef AIRY_RT_TOOL_BUILTIN_BUF_INTERNAL_H
 #define AIRY_RT_TOOL_BUILTIN_BUF_INTERNAL_H
 
-#include "builtin/builtin_limits_internal.h"
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,10 +27,6 @@ extern "C" {
 int builtin_buf_push(char **buf, size_t *cap, size_t *len, const char *chunk, size_t n,
                      int *truncated);
 void builtin_buf_mark(char *buf, size_t cap, size_t *len, const char *mark);
-
-/* Append a one-shot truncation notice after the fact (used by the
- * scanning tools when they bail out on a deadline). */
-void builtin_append_trunc_mark(char *buf, size_t cap, size_t len, const char *mark);
 
 #ifdef __cplusplus
 }

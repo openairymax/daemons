@@ -29,8 +29,6 @@
 
 #include "airy_regex.h"
 
-#include "builtin/builtin_buf_internal.h"
-
 #define BUILTIN_WEBSEARCH_MAX 8
 
 static void builtin_url_encode(const char *in, char *out, size_t out_cap)
