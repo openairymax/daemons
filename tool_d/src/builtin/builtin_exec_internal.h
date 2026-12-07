@@ -39,7 +39,7 @@ typedef void (*builtin_child_fn)(void *ctx);
  * non-zero when fork/pipe/allocation failed. */
 int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char *stdin_data,
                          size_t stdin_len, uint32_t timeout_ms, char **out, int *exit_code,
-                         int *out_truncated);
+                         int *out_truncated, int *out_timed_out);
 #endif
 
 /* Built-in command/network tool implementations (builtin_shell.c /

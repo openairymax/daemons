@@ -343,12 +343,14 @@ static void capture_finish(int timed_out, int canceled, int exited, int wstatus,
 
 int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char *stdin_data,
                          size_t stdin_len, uint32_t timeout_ms, char **out, int *exit_code,
-                         int *out_truncated)
+                         int *out_truncated, int *out_timed_out)
 {
     *out = NULL;
     *exit_code = -1;
     if (out_truncated)
         *out_truncated = 0;
+    if (out_timed_out)
+        *out_timed_out = 0;
 
     int outfd[2];
     int infd[2];
@@ -376,7 +378,9 @@ int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char 
     int truncated = 0;
     int exited = capture_loop(pid, outfd[0], timeout_ms, &wstatus, &timed_out, &canceled, &buf,
                               &cap, &len, &truncated);
-    if (timed_out || canceled) {
+    if (timed_out || canceled || truncated) {
+        /* 输出触顶同样必须终结进程组：否则子进程继续运行并阻塞在
+         * 无人读取的管道上，成为失控的孤儿。 */
         capture_kill_group(pid);
         waitpid(pid, NULL, 0);
     }
@@ -387,6 +391,8 @@ int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char 
     capture_finish(timed_out, canceled, exited, wstatus, truncated, buf, cap, &len, exit_code);
     if (out_truncated)
         *out_truncated = truncated;
+    if (out_timed_out)
+        *out_timed_out = timed_out;
     *out = buf;
     return 0;
 }

@@ -72,7 +72,7 @@ static int builtin_git_run(char *const argv[], const char *stdin_data, size_t st
     git_ctx_t c = {argv};
     return builtin_proc_capture(git_spawn, &c, stdin_data, stdin_len,
                                 timeout_ms ? timeout_ms : BUILTIN_SHELL_TIMEOUT_MS, out, exit_code,
-                                out_truncated);
+                                out_truncated, NULL);
 }
 
 int git_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)

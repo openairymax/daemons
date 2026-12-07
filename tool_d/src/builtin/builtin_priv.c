@@ -301,7 +301,7 @@ static int priv_exec_escalated(const priv_plan_t *plan, uint32_t tmo, tool_resul
 
     char *out = NULL;
     int exit_code = -1;
-    int pr = builtin_proc_capture(priv_spawn_sudo, argv, NULL, 0, tmo, &out, &exit_code, NULL);
+    int pr = builtin_proc_capture(priv_spawn_sudo, argv, NULL, 0, tmo, &out, &exit_code, NULL, NULL);
     priv_audit(plan, exit_code, 1);
     if (pr != 0) {
         AIRY_FREE(out);
@@ -350,7 +350,7 @@ int priv_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
 
     char *out = NULL;
     int exit_code = -1;
-    int pr = builtin_proc_capture(priv_spawn, &plan, NULL, 0, tmo, &out, &exit_code, NULL);
+    int pr = builtin_proc_capture(priv_spawn, &plan, NULL, 0, tmo, &out, &exit_code, NULL, NULL);
     priv_audit(&plan, exit_code, 0);
     priv_plan_free(&plan);
     if (pr != 0) {

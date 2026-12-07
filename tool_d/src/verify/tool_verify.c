@@ -223,7 +223,7 @@ static void v_cmd(const cJSON *item, int budget, vres_t *r)
     char *out = NULL;
     int code = -1;
     int trunc = 0;
-    int rc = builtin_shell_run(jc->valuestring, NULL, &out, &code, (uint32_t)budget, &trunc,
+    int rc = builtin_shell_run(jc->valuestring, NULL, &out, &code, (uint32_t)budget, &trunc, NULL,
                                &sandbox, 1);
     if (rc != 0) {
         v_set(r->actual, sizeof(r->actual), "spawn failed");

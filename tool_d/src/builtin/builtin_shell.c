@@ -12,6 +12,9 @@
 #include <unistd.h>
 #endif
 
+#include <errno.h>
+#include <string.h>
+
 #include "builtin/builtin_buf_internal.h"
 #include "builtin/builtin_compat_internal.h"
 #include "builtin/builtin_envcheck_internal.h"
@@ -121,8 +124,8 @@ static void shell_spawn(void *ctx)
  * @return 0 on success, non-zero on failure (fork/pipe/OOM)
  */
 int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_code,
-                      uint32_t timeout_ms, int *out_truncated, const os_sandbox_cfg_t *sandbox,
-                      int strict)
+                      uint32_t timeout_ms, int *out_truncated, int *out_timed_out,
+                      const os_sandbox_cfg_t *sandbox, int strict)
 {
     /* 注入前缀用独立行，避免与用户命令的分号/换行语义纠缠：
      * - set -e：首个失败命令即终止，sh 不再继续执行后续命令并把最后一条
@@ -142,7 +145,7 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
     }
     shell_ctx_t c = {cmd_use, cwd, sandbox};
     int rc = builtin_proc_capture(shell_spawn, &c, NULL, 0, timeout_ms, out, exit_code,
-                                  out_truncated);
+                                  out_truncated, out_timed_out);
     AIRY_FREE(wrapped);
     return rc;
 }
@@ -253,8 +256,8 @@ static void sh_out(sh_win_t *w, int timed_out, int proc_exit, char **out, int *e
  * os_sandbox_cfg_t is ignored (mode is always OFF).
  */
 int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_code,
-                      uint32_t timeout_ms, int *out_truncated, const os_sandbox_cfg_t *sandbox,
-                      int strict)
+                      uint32_t timeout_ms, int *out_truncated, int *out_timed_out,
+                      const os_sandbox_cfg_t *sandbox, int strict)
 {
     (void)sandbox; /* Windows has no OS-level sandbox (mode is always OFF) */
     (void)strict;  /* cmd.exe has no set -e / pipefail equivalent; exit code is propagated
@@ -325,6 +328,8 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
     CloseHandle(w.pi.hProcess);
 
     sh_out(&w, timed_out, (int)proc_exit, out, exit_code, out_truncated);
+    if (out_timed_out)
+        *out_timed_out = timed_out;
     return 0;
 }
 #endif /* _WIN32 */
@@ -482,13 +487,17 @@ int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
     os_sandbox_cfg_from_env(&sandbox_cfg);
     char *out = NULL;
     int exit_code = -1;
+    int timed_out = 0;
     int rc = builtin_shell_run(cmd->valuestring, cwd, &out, &exit_code,
                                timeout_ms ? timeout_ms : BUILTIN_SHELL_TIMEOUT_MS, NULL,
-                               &sandbox_cfg, strict);
-    if (rc != 0)
-        return btool_fail(res, AIRY_ERR_EXEC_FAIL,
-                          "Failed to execute command (pipe/process creation failed)");
-    if (exit_code == -1) {
+                               &timed_out, &sandbox_cfg, strict);
+    if (rc != 0) {
+        /* 创建/管道/内存失败的 errno 必须如实转述，不能一律归为同一句话。 */
+        int err = errno;
+        return btool_fail(res, AIRY_ERR_EXEC_FAIL, "Failed to execute command: %s",
+                          err ? strerror(err) : "resource unavailable");
+    }
+    if (timed_out) {
         /* C-11：超时不是「命令非零退出」。保留已捕获的部分输出，以
          * AIRY_ETIMEDOUT 上报，作业句柄据此映射 timed_out。 */
         res->output = out ? out : AIRY_STRDUP("");
@@ -496,6 +505,12 @@ int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
         res->exit_code = -1;
         res->error = AIRY_STRDUP("Command timed out");
         return AIRY_OK;
+    }
+    if (exit_code == -1) {
+        /* 非超时的 -1 只可能来自 wait 失败或信号死亡，按执行失败上报，
+         * 与超时严格区分。 */
+        AIRY_FREE(out);
+        return btool_fail(res, AIRY_ERR_EXEC_FAIL, "Command terminated abnormally");
     }
     if (exit_code == BUILTIN_RC_CANCELED) {
         /* O-1：取消已真正终止子进程；取消语义统一由 btool_finish 收口。 */
