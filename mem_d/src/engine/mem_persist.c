@@ -349,11 +349,14 @@ static bool mem_record_decode(mem_service_t *svc, const cJSON *root)
     size_t idx = svc->record_count;
     mem_record_entry_t *rec = &svc->records[idx];
     cJSON *len_item = cJSON_GetObjectItem(root, "len");
+    size_t avail = strlen(data->valuestring);
     size_t data_len = (len_item && cJSON_IsNumber(len_item))
                           ? (size_t)len_item->valuedouble
-                          : strlen(data->valuestring);
-    if (data_len == 0)
-        data_len = strlen(data->valuestring);
+                          : avail;
+    /* 记录中的 len 不可信：超过实际字符串长度时按实际长度截取，
+     * 否则 memcpy 会越过 valuestring 读入堆外数据。 */
+    if (data_len == 0 || data_len > avail)
+        data_len = avail;
 
     rec->record_id = AIRY_STRDUP(rid->valuestring);
     rec->data = AIRY_MALLOC(data_len + 1);
