@@ -399,6 +399,29 @@ static void test_fs_confine(void)
     unsetenv("AIRY_TOOL_SANDBOX_WORKSPACE");
 }
 
+/* Landlock 缺失时的失败关闭矩阵：本机通常具备 Landlock，直接跑
+ * os_sandbox_apply 无法覆盖 ll_ok=0，故对纯判据做参数化验证。 */
+static void test_landlock_gate(void)
+{
+    printf("== test_landlock_gate ==\n");
+    os_sandbox_cfg_t cfg = {0};
+
+    cfg.mode = OS_SANDBOX_MODE_STRICT;
+    CHECK(osb_precheck(0, &cfg) == -1, "strict without Landlock fails closed");
+    CHECK(osb_precheck(1, &cfg) == 0, "strict with Landlock is allowed");
+
+    cfg.mode = OS_SANDBOX_MODE_WORKSPACE;
+    cfg.require_landlock = 1;
+    CHECK(osb_precheck(0, &cfg) == -1, "require_landlock without Landlock fails closed");
+    CHECK(osb_precheck(1, &cfg) == 0, "require_landlock with Landlock is allowed");
+    cfg.require_landlock = 0;
+    CHECK(osb_precheck(0, &cfg) == 0, "workspace degrades without Landlock");
+
+    cfg.mode = OS_SANDBOX_MODE_OFF;
+    cfg.require_landlock = 1;
+    CHECK(osb_precheck(0, &cfg) == 0, "off mode never refuses");
+}
+
 int main(void)
 {
     /* CI-2：PID 隔离，避免 ctest -j 并行互踩 */
@@ -407,6 +430,7 @@ int main(void)
     mkdir(k_ws, 0755);
 
     test_landlock_available();
+    test_landlock_gate();
     test_env_config();
     test_require_landlock_env();
     test_rlimit_env();

@@ -31,6 +31,17 @@
 #include <string.h>
 #include <unistd.h>
 
+/* 平台无关的失败关闭判据：STRICT 模式或显式要求 Landlock 时，缺少
+ * Landlock 必须拒绝执行，而不是降级为无沙箱。 */
+int osb_precheck(int ll_ok, const os_sandbox_cfg_t *cfg)
+{
+    if (!cfg || cfg->mode == OS_SANDBOX_MODE_OFF)
+        return 0;
+    if (!ll_ok && (cfg->mode == OS_SANDBOX_MODE_STRICT || cfg->require_landlock))
+        return -1;
+    return 0;
+}
+
 #ifdef __linux__
 
 #include <limits.h>
@@ -164,14 +175,9 @@ int os_sandbox_apply(const os_sandbox_cfg_t *cfg)
     }
 
     int ll_ok = airy_native_sandbox_landlock_available();
-    if (cfg->mode == OS_SANDBOX_MODE_STRICT && !ll_ok) {
-        SVC_LOG_ERROR("os_sandbox: strict mode requires Landlock, unavailable");
-        return -1;
-    }
-    if (!ll_ok && cfg->require_landlock) {
-        SVC_LOG_ERROR("os_sandbox: Landlock unavailable and "
-                      "AIRY_TOOL_SANDBOX_REQUIRE_LANDLOCK=1, refusing to "
-                      "run unsandboxed");
+    if (osb_precheck(ll_ok, cfg) != 0) {
+        SVC_LOG_ERROR("os_sandbox: mode=%d requires Landlock, unavailable",
+                      (int)cfg->mode);
         return -1;
     }
 
@@ -220,14 +226,17 @@ void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg)
 
 int os_sandbox_apply(const os_sandbox_cfg_t *cfg)
 {
-    if (cfg && cfg->require_landlock) {
-        SVC_LOG_ERROR("os_sandbox: non-Linux platform has no sandbox and "
-                      "AIRY_TOOL_SANDBOX_REQUIRE_LANDLOCK=1, refusing to run");
+    if (osb_precheck(0, cfg) != 0) {
+        SVC_LOG_ERROR("os_sandbox: mode=%d requires Landlock, unsupported on "
+                      "this platform, refusing to run",
+                      (int)cfg->mode);
         return -1;
     }
-    SVC_LOG_WARN("os_sandbox: non-Linux platform, sandbox unavailable "
-                 "(requested mode=%d); tool execution runs unsandboxed",
-                 cfg ? cfg->mode : -1);
+    if (cfg && cfg->mode != OS_SANDBOX_MODE_OFF) {
+        SVC_LOG_WARN("os_sandbox: non-Linux platform, sandbox unavailable "
+                     "(requested mode=%d); tool execution runs unsandboxed",
+                     (int)cfg->mode);
+    }
     return 0;
 }
 

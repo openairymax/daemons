@@ -66,6 +66,13 @@ void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg);
  * knob applies to the non-Linux / no-Landlock-support builds. */
 int os_sandbox_apply(const os_sandbox_cfg_t *cfg);
 
+/* Pure fail-closed gate: with ll_ok describing the Landlock probe, returns
+ * -1 when the requested policy cannot be honoured without Landlock (STRICT
+ * mode or require_landlock set), 0 otherwise. Kept separate from
+ * os_sandbox_apply() so the decision is testable on hosts where Landlock
+ * happens to be available. */
+int osb_precheck(int ll_ok, const os_sandbox_cfg_t *cfg);
+
 /* Resolve a tool-supplied path against the workspace sandbox and write the
  * canonical result into `resolved`. Unlike os_sandbox_apply() (which only
  * confines shell subprocesses via Landlock), this confines individual file
