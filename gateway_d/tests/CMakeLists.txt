@@ -28,6 +28,7 @@ set(TEST_SOURCES
     bench_gateway_pep.c
     test_svcdispatch_e2e.c
     test_gw_acl_defaults.c
+    test_mcp_escape.c
 )
 
 foreach(TEST_SRC ${TEST_SOURCES})
@@ -77,6 +78,17 @@ foreach(TEST_SRC ${TEST_SOURCES})
     if(${TEST_NAME} STREQUAL "test_gw_acl_defaults")
         target_sources(${TEST_NAME} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/bootstrap/gw_acl.c
+        )
+    endif()
+
+    # P1-12：MCP 结果转义用例直编协议实现（仅两个机制件）。
+    if(${TEST_NAME} STREQUAL "test_mcp_escape")
+        target_sources(${TEST_NAME} PRIVATE
+            ${PROTOCOL_ROUTER_DIR}/gateway_mcp_server.c
+            ${PROTOCOL_ROUTER_DIR}/gateway_jsonpick.c
+        )
+        target_include_directories(${TEST_NAME} PRIVATE
+            ${PROTOCOL_ROUTER_DIR}
         )
     endif()
 
