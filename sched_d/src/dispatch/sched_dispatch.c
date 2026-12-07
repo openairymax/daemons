@@ -73,7 +73,9 @@ static uint32_t disp_left(uint32_t budget_ms, uint64_t t0)
 {
     if (budget_ms == 0)
         return disp_default_ms();
-    uint64_t used = airy_time_wall_ms() - t0;
+    /* 预算计时必须单调：墙钟被 NTP/手动校时会跳变，导致剩余预算
+     * 变成极大值或负数（转 uint32 后超长等待）。 */
+    uint64_t used = airy_time_ms() - t0;
     return used >= budget_ms ? 0 : (uint32_t)(budget_ms - used);
 }
 
@@ -147,7 +149,7 @@ static int sched_dispatch_task(const char *role, const char *task_description,
     if (!role || !out_result)
         return AIRY_ERR_INVALID_PARAM;
 
-    const uint64_t t0 = airy_time_wall_ms();
+    const uint64_t t0 = airy_time_ms();
     char sock[AIRY_PATH_MAX];
     agent_socket(sock, sizeof(sock));
 
