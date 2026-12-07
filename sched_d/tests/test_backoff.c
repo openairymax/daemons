@@ -26,7 +26,9 @@ static sched_dag_node_t *make_node(uint32_t retry_count, uint32_t max_retries)
     node->id = (char *)"n1";
     node->goal = (char *)"goal";
     node->retry_count = retry_count;
-    node->max_retries = max_retries;
+    /* retry_count+10 在接近 UINT32_MAX 时会回绕成小于 retry_count 的值，
+     * 会使 node_backoff 的 "次数用尽" 早退误判，这里钳到上限。 */
+    node->max_retries = (max_retries < retry_count) ? 0xFFFFFFFFu : max_retries;
     node->retry_delay_ms = 1;
     node->status = SCHED_DAG_NODE_RUNNING;
     return node;
