@@ -45,22 +45,21 @@ void gw_acl_register_defaults(void)
     daemon_security_add_acl_rule("external", "fs_list", true);
 
     daemon_security_add_acl_rule("external", "web_fetch", true);
-    /* fs_glob/fs_grep read-only search, fs_edit controlled replacement,
-     * web_search read-only web search — same trust level as the fs_* basic
-     * tools, allowed by default (otherwise the LLM is ACL-blocked as soon as
-     * it calls them via MCP) */
+    /* fs_glob/fs_grep 与 web_search 为只读检索，与基础 fs_* 同信任级默认放行；
+     * fs_edit 会改写文件内容，按写能力处理，默认拒绝。 */
     daemon_security_add_acl_rule("external", "fs_glob", true);
     daemon_security_add_acl_rule("external", "fs_grep", true);
-    daemon_security_add_acl_rule("external", "fs_edit", true);
     daemon_security_add_acl_rule("external", "web_search", true);
 
     /* 写文件/执行命令默认拒绝（fail-closed），仅在部署方显式开启时放行。 */
     bool write_allowed = gw_acl_env_enabled("AIRY_GATEWAY_ACL_ALLOW_WRITE");
     bool shell_allowed = gw_acl_env_enabled("AIRY_GATEWAY_ACL_ALLOW_SHELL");
     daemon_security_add_acl_rule("external", "fs_write", write_allowed);
+    daemon_security_add_acl_rule("external", "fs_edit", write_allowed);
     daemon_security_add_acl_rule("external", "shell_run", shell_allowed);
 
     SVC_LOG_INFO("Phase 3: Gateway ACL defaults registered "
-                 "(external: fs_read/fs_list ALLOW, fs_write=%s, shell_run=%s)",
-                 write_allowed ? "ALLOW" : "DENY", shell_allowed ? "ALLOW" : "DENY");
+                 "(external: fs_read/fs_list ALLOW, fs_write=%s, fs_edit=%s, shell_run=%s)",
+                 write_allowed ? "ALLOW" : "DENY", write_allowed ? "ALLOW" : "DENY",
+                 shell_allowed ? "ALLOW" : "DENY");
 }

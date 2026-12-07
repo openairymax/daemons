@@ -173,13 +173,14 @@ SD / IPC bootstrap 与真实监听一致。
 | `AIRY_MCP_CLIENTS` | 外部 MCP 服务器 JSON 数组（stdio / http） |
 | `AIRY_GATEWAY_DISABLE_WS` | 非空即禁用 WebSocket 网关 |
 | `AIRY_GATEWAY_ACL_ALLOW_SHELL` | 设为 `true` / `1` 时 ACL 放行 `shell_run`（默认拒绝） |
-| `AIRY_GATEWAY_ACL_ALLOW_WRITE` | 设为 `true` / `1` 时 ACL 放行 `fs_write`（默认拒绝） |
+| `AIRY_GATEWAY_ACL_ALLOW_WRITE` | 设为 `true` / `1` 时 ACL 放行 `fs_write` / `fs_edit`（默认拒绝） |
 | `AIRY_GATEWAY_MEM_PUBLIC` | `false` / `0` 时拒绝外部 `mem.*` 访问（`-32001`） |
 
 - ACL（fail-closed）：外部协议请求统一使用身份 `external`，默认允许
-  只读能力 `fs_read` `fs_list` `web_fetch` `fs_glob` `fs_grep` `fs_edit` `web_search`；
-  `fs_write` / `shell_run` 默认拒绝，需分别经 `AIRY_GATEWAY_ACL_ALLOW_WRITE` /
-  `AIRY_GATEWAY_ACL_ALLOW_SHELL` 显式开启。
+  只读能力 `fs_read` `fs_list` `web_fetch` `fs_glob` `fs_grep` `web_search`；
+  `fs_write` / `fs_edit` / `shell_run` 默认拒绝，前两者经
+  `AIRY_GATEWAY_ACL_ALLOW_WRITE`、`shell_run` 经 `AIRY_GATEWAY_ACL_ALLOW_SHELL`
+  显式开启。
 
 ## 用法
 
