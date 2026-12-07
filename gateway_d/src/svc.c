@@ -112,10 +112,19 @@ static void gw_guard_bind(const char *transport, char *host)
 {
     if (gw_auth_key_configured())
         return; /* 有凭证：显式监听面原样生效 */
-    if (!host[0] || gw_auth_addr_is_loopback(host))
-        return; /* 已是回环（或未配置） */
-    AIRY_LOG_WARN("gateway auth: GATEWAY_API_KEY not set; %s bind host '%s' constrained "
-                  "to 127.0.0.1 (loopback-only)", transport, host);
+    if (gw_auth_addr_is_loopback(host))
+        return; /* 已是回环 */
+    if (!host[0]) {
+        /* 空 host 在多数监听实现中等价于通配（0.0.0.0/::），不能当作
+         * “未配置”放过，必须一并收敛。 */
+        AIRY_LOG_WARN("gateway auth: GATEWAY_API_KEY not set; %s empty bind host treated as "
+                      "wildcard, constrained to 127.0.0.1 (loopback-only)",
+                      transport);
+    } else {
+        AIRY_LOG_WARN("gateway auth: GATEWAY_API_KEY not set; %s bind host '%s' constrained "
+                      "to 127.0.0.1 (loopback-only)",
+                      transport, host);
+    }
     AIRY_STRNCPY_TERM(host, "127.0.0.1", GATEWAY_HOST_MAX);
 }
 
