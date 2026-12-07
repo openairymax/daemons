@@ -51,6 +51,7 @@ set(TOOL_SERVICE_SOURCES
     src/approval/safety_guard_bridge.c
     src/builtin/builtin.c
     src/builtin/builtin_shell.c
+    src/builtin/builtin_shell_win.c
     src/builtin/builtin_fs.c
     src/builtin/builtin_fs_dir.c
     src/builtin/builtin_fs_glob.c

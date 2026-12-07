@@ -29,6 +29,7 @@ set(TOOL_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/approval/safety_guard_bridge.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_shell.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_shell_win.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_fs.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_fs_dir.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_fs_glob.c
