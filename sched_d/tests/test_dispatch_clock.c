@@ -21,10 +21,20 @@
 
 static uint64_t g_wall_ms;
 
+/* GNU ld 用 --wrap 重定向调用；Apple ld 不支持 --wrap，改为在本 TU 直接
+ * 提供同名强符号，静态库成员因符号已满足而不会被拉入。两个平台注入的
+ * 都是同一个可控墙钟，断言面完全一致。 */
+#ifdef SCHED_CLOCK_DIRECT_OVERRIDE
+uint64_t airy_time_wall_ms(void)
+{
+    return g_wall_ms;
+}
+#else
 uint64_t __wrap_airy_time_wall_ms(void)
 {
     return g_wall_ms;
 }
+#endif
 
 static int expect_left(const char *name, uint32_t budget)
 {

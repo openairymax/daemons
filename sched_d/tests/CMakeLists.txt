@@ -118,7 +118,12 @@ target_link_libraries(test_sched_dispatch_clock PRIVATE
     Threads::Threads
     airy_platform_libs
 )
-target_link_options(test_sched_dispatch_clock PRIVATE -Wl,--wrap=airy_time_wall_ms)
+if(APPLE)
+    # Apple ld 没有 --wrap：改由测试 TU 直接提供同名强符号完成同样的注入。
+    target_compile_definitions(test_sched_dispatch_clock PRIVATE SCHED_CLOCK_DIRECT_OVERRIDE)
+else()
+    target_link_options(test_sched_dispatch_clock PRIVATE -Wl,--wrap=airy_time_wall_ms)
+endif()
 target_compile_options(test_sched_dispatch_clock PRIVATE
     -Wall
     -Wextra
