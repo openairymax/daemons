@@ -69,7 +69,7 @@ static uint32_t disp_default_ms(void)
  * transport default; a non-zero budget that is already used up returns 0 so
  * the caller can report AIRY_ERR_TIMEOUT instead of issuing a doomed RPC.
  * Spawn and invoke share this deadline. */
-static uint32_t disp_left(uint32_t budget_ms, uint64_t t0)
+uint32_t sched_disp_left(uint32_t budget_ms, uint64_t t0)
 {
     if (budget_ms == 0)
         return disp_default_ms();
@@ -169,7 +169,7 @@ static int sched_dispatch_task(const char *role, const char *task_description,
     char *agent_id = NULL;
     int rc = AIRY_ERR_OUT_OF_MEMORY;
     if (spawn_str) {
-        uint32_t wait = disp_left(budget_ms, t0);
+        uint32_t wait = sched_disp_left(budget_ms, t0);
         rc = wait > 0 ? disp_call_str(sock, "spawn", spawn_str, "agent_id", wait, &agent_id) :
                         AIRY_ERR_TIMEOUT;
     }
@@ -193,7 +193,7 @@ static int sched_dispatch_task(const char *role, const char *task_description,
     char *output = NULL;
     rc = AIRY_ERR_OUT_OF_MEMORY;
     if (invoke_str) {
-        uint32_t wait = disp_left(budget_ms, t0);
+        uint32_t wait = sched_disp_left(budget_ms, t0);
         rc = wait > 0 ? disp_call_str(sock, "invoke", invoke_str, "output", wait, &output) :
                         AIRY_ERR_TIMEOUT;
     }

@@ -105,4 +105,25 @@ target_compile_options(test_sched_backoff PRIVATE
 )
 add_test(NAME sched_d_test_backoff COMMAND test_sched_backoff)
 
+# P1-14 白盒：只编译 dispatch 单元，链接器 --wrap 注入墙钟跳变，
+# 验证派发预算只认单调时钟（修复前该用例在回拨/前跳下返回 0）。
+add_executable(test_sched_dispatch_clock
+    test_dispatch_clock.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/dispatch/sched_dispatch.c
+)
+target_include_directories(test_sched_dispatch_clock PRIVATE ${SCHED_COMMON_INCLUDES})
+target_link_libraries(test_sched_dispatch_clock PRIVATE
+    svc_common
+    airy_common
+    Threads::Threads
+    airy_platform_libs
+)
+target_link_options(test_sched_dispatch_clock PRIVATE -Wl,--wrap=airy_time_wall_ms)
+target_compile_options(test_sched_dispatch_clock PRIVATE
+    -Wall
+    -Wextra
+    -Wno-unused-function
+)
+add_test(NAME sched_d_test_dispatch_clock COMMAND test_sched_dispatch_clock)
+
 enable_testing()
