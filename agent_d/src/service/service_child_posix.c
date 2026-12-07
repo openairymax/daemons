@@ -179,8 +179,17 @@ int agent_spawn_child(const char *spec, const char *agent_id, long *out_pid, int
             int exec_fd = open(bin_path, O_RDONLY | O_CLOEXEC);
             if (exec_fd >= 0) {
                 struct stat st;
-                if (fstat(exec_fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111) != 0)
+                if (fstat(exec_fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 0111) != 0) {
+#if defined(__APPLE__)
+                    /* Darwin 无 fexecve；/dev/fd/N 由已打开的 fd 解析，
+                     * 执行对象仍是 fstat 复核过的同一 inode。 */
+                    char fd_path[64];
+                    snprintf(fd_path, sizeof(fd_path), "/dev/fd/%d", exec_fd);
+                    execve(fd_path, argv, environ);
+#else
                     fexecve(exec_fd, argv, environ);
+#endif
+                }
                 close(exec_fd);
             }
 
