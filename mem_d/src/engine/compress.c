@@ -15,6 +15,7 @@
 #include "compress.h"
 
 #include "airy_memory.h"
+#include "safe_utf8.h"
 #include "token.h"
 
 #include <stdio.h>
@@ -495,28 +496,8 @@ static int l1_drop_turn(cmp_ctx_t *x, size_t i)
 /* UTF-8 字符边界吸附（CJK-R，0.1.21 P2）：截断头/尾按纯字节比例切割，
  * 切点落在多字节字符中间会产出非法 UTF-8，而替换文本还要送入上游模型
  * 上下文。头段终点向前回退、尾段起点向后前进，至多 3 步（UTF-8 序列
- * 最长 4 字节）；pos 边界保护使非法输入下不会越界。 */
-static size_t utf8_snap_back(const char *s, size_t pos)
-{
-    int step = 0;
-
-    while (pos > 0 && step < 3 && ((unsigned char)s[pos] & 0xC0) == 0x80) {
-        pos--;
-        step++;
-    }
-    return pos;
-}
-
-static size_t utf8_snap_fwd(const char *s, size_t len, size_t pos)
-{
-    int step = 0;
-
-    while (pos < len && step < 3 && ((unsigned char)s[pos] & 0xC0) == 0x80) {
-        pos++;
-        step++;
-    }
-    return pos;
-}
+ * 最长 4 字节）；pos 边界保护使非法输入下不会越界。
+ * 边界吸附实现统一委托 commons safe_utf8.h（SSoT），本文件不再私藏副本。 */
 
 /* L1-2：tool_result 超长截断（头部 + 尾部，中间占位），切点吸附 UTF-8
  * 字符边界（CJK-R）。 */
