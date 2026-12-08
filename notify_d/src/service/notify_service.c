@@ -49,9 +49,11 @@ static int notify_d_send_ws_frame(notify_client_t *client, const char *payload, 
 
     if (airy_sock_send(client->fd, (const char *)frame, header_len) <= 0) {
         AIRY_ERROR(AIRY_ERR_UNKNOWN, "failed to send WS frame header");
+        return -1;
     }
     if (airy_sock_send(client->fd, payload, payload_len) <= 0) {
         AIRY_ERROR(AIRY_ERR_UNKNOWN, "failed to send WS frame payload");
+        return -1;
     }
 
     return 0;
@@ -122,9 +124,11 @@ static int ntf_deliver(notify_client_t *client, const char *json_msg, size_t msg
                        const char *event_type)
 {
     if (client->type == NOTIFY_CLIENT_WEBSOCKET && client->handshake_done) {
-        notify_d_send_ws_frame(client, json_msg, msg_len);
+        if (notify_d_send_ws_frame(client, json_msg, msg_len) != 0)
+            return 0;
     } else if (client->type == NOTIFY_CLIENT_SOCKET) {
-        airy_sock_send(client->fd, json_msg, msg_len);
+        if (airy_sock_send(client->fd, json_msg, msg_len) <= 0)
+            return 0;
     } else if (client->type == NOTIFY_CLIENT_SSE) {
         const char *ev = event_type ? event_type : "message";
         size_t need = strlen(ev) + msg_len + 24;
@@ -132,8 +136,14 @@ static int ntf_deliver(notify_client_t *client, const char *json_msg, size_t msg
         if (!sse)
             return 0;
         int n = snprintf(sse, need, "event: %s\ndata: %s\n\n", ev, json_msg);
-        if (n > 0 && (size_t)n < need)
-            airy_sock_send(client->fd, sse, (size_t)n);
+        if (n <= 0 || (size_t)n >= need) {
+            AIRY_FREE(sse);
+            return 0;
+        }
+        if (airy_sock_send(client->fd, sse, (size_t)n) <= 0) {
+            AIRY_FREE(sse);
+            return 0;
+        }
         AIRY_FREE(sse);
     } else {
         return 0;
