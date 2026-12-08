@@ -164,6 +164,7 @@ typedef struct {
     uint64_t completion_tokens; /* 'U' 帧 completion 分量，未报为 0 */
     double cost;       /* 'U' 帧费用 */
     int error_code;    /* 'E' 帧错误码；0 表示无错误帧 */
+    int error_class;   /* 'E' 帧 err.class（ErrorModel）；缺键时按码推导 */
     char error_msg[AGENT_STREAM_ERR_LEN];
 } agent_stream_result_t;
 
@@ -192,6 +193,7 @@ typedef struct {
     uint64_t completion_tokens;
     double cost;
     int error_code;
+    int error_class;
     char error_msg[AGENT_STREAM_ERR_LEN];
 } agent_stream_t;
 

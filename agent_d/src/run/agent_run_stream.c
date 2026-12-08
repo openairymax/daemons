@@ -21,6 +21,7 @@
 
 #include "airy_llm_stream.h"
 #include "airy_memory.h"
+#include "err_class.h"
 #include "svc_logger.h"
 
 #include <cjson/cJSON.h>
@@ -143,6 +144,16 @@ static void run_take_error(agent_stream_t *st)
     cJSON *code = err ? cJSON_GetObjectItem(err, "code") : NULL;
     cJSON *msg = err ? cJSON_GetObjectItem(err, "message") : NULL;
     st->error_code = cJSON_IsNumber(code) ? code->valueint : -32602;
+    st->error_class = (int)airy_err_class_of(st->error_code);
+    /* 'err' 是 ErrorModel 的跨进程契约：产生层给出 class 与原始码。存在即
+     * 以它为准（IO/空正文这类未进 err_class 显式表的码靠产生层定性），
+     * 缺键才用上面的数值回退，绝不臆造传输类。 */
+    airy_err_class_t cls;
+    airy_err_t orig;
+    if (root && airy_err_json_get(root, &cls, &orig, NULL, 0, NULL) == 0) {
+        st->error_class = (int)cls;
+        st->error_code = (int)orig;
+    }
     AIRY_STRNCPY_TERM(st->error_msg,
                       (cJSON_IsString(msg) && msg->valuestring) ? msg->valuestring
                                                                 : "LLM stream error",
@@ -364,5 +375,6 @@ void agent_stream_take(agent_stream_t *st, agent_stream_result_t *out)
     out->completion_tokens = st->completion_tokens;
     out->cost = st->cost;
     out->error_code = st->error_code;
+    out->error_class = st->error_class;
     AIRY_STRNCPY_TERM(out->error_msg, st->error_msg, sizeof(out->error_msg));
 }

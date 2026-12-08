@@ -20,7 +20,9 @@
 #include "airy_prov/prov_breaker.h"
 #include "airy_prov/provider_http.h"
 #include "airy_prov/secrets.h"
+#include "err_class.h"
 #include "response.h"
+#include "router/core/llm_failover.h"
 #include "router/core/llm_rtr_health.h"
 #include "token.h"
 #include "token_standard.h"
@@ -613,21 +615,50 @@ static int llm_stream_callback(const char *chunk, void *user_data)
  *
  * '\x1e' 必须写成字符字面量：\x 转义会吞掉紧随的十六进制字符（'E' 也是
  * hex digit），"\x1eE{..." 被解析成 0x1EE（clang #132 macOS 实证）。 */
-static void llm_stream_send_error_frame(airy_sock_t fd, int id, int code, const char *message)
+/* 流式错误的 ErrorModel 类别：本节点的切换判据是上游语义的权威（IO 与空
+ * 正文在 err_class 中落默认 business，但在此显式属于传输类）；其余仍交
+ * airy_err_class_of 单点推导，避免在此复制错误码表。 */
+static airy_err_class_t stream_err_class(int ret)
 {
-    char *body = jsonrpc_build_error(code, message, id);
+    switch (llm_fo_reason(ret)) {
+    case LLM_FO_TRANSPORT:
+    case LLM_FO_RATE_LIMIT:
+    case LLM_FO_NOT_READY:
+        return AIRY_ERR_CLASS_TRANSPORT;
+    case LLM_FO_AUTH:
+        return AIRY_ERR_CLASS_CONFIG;
+    default:
+        return airy_err_class_of(ret);
+    }
+}
+
+static void llm_stream_send_error_frame(airy_sock_t fd, int id, int rpc_code, int ret,
+                                        const char *message)
+{
+    char *body = jsonrpc_build_error(rpc_code, message, id);
     if (!body)
         return;
 
-    const size_t blen = strlen(body);
-    char buf[512];
+    /* 附带 ErrorModel 'err' 三元组：class 供调用方决定可重试性，code 保持
+     * 原始错误码，diag 即人读消息。解析失败时退回标准错误体，绝不丢帧。 */
+    char *enriched = NULL;
+    cJSON *root = cJSON_Parse(body);
+    if (root) {
+        if (airy_err_json_put(root, stream_err_class(ret), ret, message, NULL) == 0)
+            enriched = cJSON_PrintUnformatted(root);
+        cJSON_Delete(root);
+    }
+    const char *payload = enriched ? enriched : body;
+    const size_t blen = strlen(payload);
+    char buf[1024];
     if (blen + 3 <= sizeof(buf)) {
         buf[0] = '\x1e';
         buf[1] = 'E';
-        AIRY_MEMCPY(buf + 2, body, blen);
+        AIRY_MEMCPY(buf + 2, payload, blen);
         buf[blen + 2] = '\x1e';
         llm_stream_send_all(fd, buf, blen + 3);
     }
+    AIRY_FREE(enriched);
     AIRY_FREE(body);
 }
 
@@ -665,7 +696,8 @@ static void handle_complete_stream(cJSON *params, int id, airy_sock_t fd)
         char rbuf[200];
         snprintf(rbuf, sizeof(rbuf), "Invalid params: %s", reason);
         SVC_LOG_ERROR("complete_stream: %s", rbuf);
-        llm_stream_send_error_frame(fd, id, JSONRPC_INVALID_PARAMS, rbuf);
+        llm_stream_send_error_frame(fd, id, JSONRPC_INVALID_PARAMS, AIRY_ERR_INVALID_PARAM,
+                                    rbuf);
         request_context_destroy(ctx);
         return;
     }
@@ -702,7 +734,7 @@ static void handle_complete_stream(cJSON *params, int id, airy_sock_t fd)
         char ebuf[640];
         const char *msg = llm_fail_msg(ret, ebuf, sizeof(ebuf));
         SVC_LOG_ERROR("complete_stream: %s", msg);
-        llm_stream_send_error_frame(fd, id, JSONRPC_INTERNAL_ERROR, msg);
+        llm_stream_send_error_frame(fd, id, JSONRPC_INTERNAL_ERROR, ret, msg);
         return;
     }
 
