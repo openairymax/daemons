@@ -18,6 +18,10 @@ agent_service_t *g_service = NULL;
 
 static int g_fail = 0;
 
+/* N-7 起轮次预算由请求与策略给出、缺省不设上限，机制不再导出缺省/上限
+ * 常量；令牌用例只需一个非零轮次账，取值本身不参与断言。 */
+#define TEST_ROUNDS_BUDGET 32
+
 #define CHECK(cond, name)                \
     do {                                 \
         if (cond) {                      \
@@ -311,8 +315,8 @@ static void test_resume_token(void)
         cJSON_AddItemToArray(r.trace, it);
     }
     r.text = AIRY_STRDUP("halfway there");
-    out.rounds_limit = AGENT_RUN_ROUNDS_MAX;
-    out.rounds_used = AGENT_RUN_ROUNDS_MAX;
+    out.rounds_limit = TEST_ROUNDS_BUDGET;
+    out.rounds_used = TEST_ROUNDS_BUDGET;
 
     char *tok = run_resume_emit(&r);
     CHECK(tok != NULL, "resume: token emitted");
@@ -350,8 +354,8 @@ static void test_resume_roundtrip(void)
     cJSON_AddNumberToObject(it, "ok", 0);
     cJSON_AddItemToArray(r.trace, it);
     r.text = AIRY_STRDUP("next: retry via the mirror endpoint");
-    out.rounds_limit = AGENT_RUN_ROUNDS_DEFAULT;
-    out.rounds_used = AGENT_RUN_ROUNDS_DEFAULT;
+    out.rounds_limit = TEST_ROUNDS_BUDGET;
+    out.rounds_used = TEST_ROUNDS_BUDGET;
 
     char *tok = run_resume_emit(&r);
     CHECK(tok != NULL, "roundtrip: token emitted");

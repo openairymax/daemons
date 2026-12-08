@@ -130,7 +130,7 @@ typedef struct {
 /** @brief 按原始退出码分类失败（纯函数，无分配）。 */
 agent_fail_desc_t agent_fail_desc(int rc, int denied);
 
-/** @brief 轮次预算解析：请求 > 策略（AIRY_AGENT_TOOL_ROUNDS）> 缺省 8，夹取 [1,32]。 */
+/** @brief 轮次预算解析：请求 > 策略（AIRY_AGENT_TOOL_ROUNDS）> 不设上限（<=0）。 */
 int rounds_resolve(int requested);
 
 /**
