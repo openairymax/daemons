@@ -157,7 +157,9 @@ target_include_directories(airy_gateway_service PUBLIC
     ${GATEWAY_INCLUDE_DIR}
     # Gateway 内部头文件（gateway_api.c 引用 http_gateway.h 等）
     ${GATEWAY_SRC_DIR}
-    ${GATEWAY_SRC_DIR}/gateway
+    # S30 目录原子化后裸名 include 的唯一清单源；服务库与 gateway_lib_obj
+    # 必须挂同一份，缺 http1 面时 svc.c 的 GATEWAY_HAS_HTTP 分支读不到头。
+    ${GATEWAY_COMMON_INCLUDE_DIRS}
     ${GATEWAY_SRC_DIR}/utils
     ${GATEWAY_SRC_DIR}/utils/syscall
     # Atom 模块（service.c 引用 "syscalls.h", "airy_rt.h"）
