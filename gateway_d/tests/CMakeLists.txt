@@ -130,6 +130,10 @@ foreach(TEST_SRC ${TEST_SOURCES})
         ${GATEWAY_INCLUDE_DIR}
         ${GATEWAY_SRC_DIR}
         ${GATEWAY_SRC_DIR}/gateway
+        # S30 目录原子化后各面（auth/aipc/hall/http1/http2/ws/stdio）的裸名
+        # 头由同一份清单解析；测试目标与 gateway 库、gateway_lib_obj 必须
+        # 挂载同一清单，禁止各自拼目录。
+        ${GATEWAY_COMMON_INCLUDE_DIRS}
         # 0.1.19 刀H：派发面头面随产品件迁出
         ${GATEWAY_DISPATCH_SRC_DIR}/include
         ${GATEWAY_SRC_DIR}/utils
