@@ -43,7 +43,7 @@ static airy_mtx_t g_lang_mtx;
 
 /* 生态层策略 ops provider 注表（M5-2 C2）：只读转发库 API，与契约签名
  * 1:1；句柄所有权仍在本模块（懒创建 + g_lang_mtx 锁纪律不变）。注入后
- * atoms 消费面经 are_ops_get_language_policy() 分发，未注入（NULL）时旁路。 */
+ * atoms 消费面经 are_ops_get_lp() 分发，未注入（NULL）时旁路。 */
 static const airy_language_policy_ops_t g_language_policy_ops = {
     .create = airy_language_policy_create,
     .destroy = airy_language_policy_destroy,
@@ -58,13 +58,13 @@ int lang_svc_init(void)
 {
     if (airy_mtx_init(&g_lang_mtx) != 0)
         return -1;
-    are_ops_set_language_policy(&g_language_policy_ops);
+    are_ops_set_lp(&g_language_policy_ops);
     return 0;
 }
 
 void lang_svc_cleanup(void)
 {
-    are_ops_set_language_policy(NULL);
+    are_ops_set_lp(NULL);
     airy_mtx_lock(&g_lang_mtx);
     if (g_language_policy) {
         airy_language_policy_destroy(g_language_policy);
