@@ -9,12 +9,14 @@ set(COMMONS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../commons)
 set(ATOMIC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../atoms)
 set(SYSCALL_INCLUDE_DIR ${ATOMIC_DIR}/syscall/include)
 set(COREKERN_INCLUDE_DIR ${ATOMIC_DIR}/corekern/include)
+set(CORELOOP_INCLUDE_DIR ${ATOMIC_DIR}/coreloopthree/include)
 
 set(AGENT_TEST_SOURCES
     test_service.c
     test_run_ledger.c
     test_run_loop.c
     test_run_stream.c
+    test_sub_policy.c
     test_task_orchestrate.c
     test_task_ledger.c
     test_turn_ckpt.c
@@ -38,6 +40,7 @@ set(AGENT_COMMON_INCLUDES
     ${COMMONS_DIR}/utils/hall
     ${SYSCALL_INCLUDE_DIR}
     ${COREKERN_INCLUDE_DIR}
+    ${CORELOOP_INCLUDE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../../common/include
 )
 
@@ -61,6 +64,9 @@ foreach(TEST_SRC ${AGENT_TEST_SOURCES})
             # C-17: exec 收尾依赖判据派生与复核入口
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_verify.c
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_task_orchestrate.c
+            # N-8: 子代理委派机制（策略判据 + 委派生命周期）
+            ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_sub_policy.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_sub.c
         )
     endif()
 
@@ -93,6 +99,11 @@ foreach(TEST_SRC ${AGENT_TEST_SOURCES})
 
     if(AIRY_HAS_CJSON)
         target_link_libraries(test_agent_${TEST_NAME} PRIVATE cjson)
+    endif()
+
+    # N-8: 同编委派机制的 run loop 测试需链 coreloopthree（airy_delegate）
+    if(TEST_NAME STREQUAL "test_run_loop")
+        target_link_libraries(test_agent_${TEST_NAME} PRIVATE airy_coreloopthree)
     endif()
 
     target_compile_options(test_agent_${TEST_NAME} PRIVATE -Wall -Wextra -g -Wno-unused-function)

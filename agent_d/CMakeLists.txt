@@ -19,6 +19,10 @@ set(DAEMON_COMMON_INCLUDE_DIR ${DAEMON_COMMON_DIR}/include)
 set(COMMONS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../commons)
 set(COMMONS_INCLUDE_DIR ${COMMONS_DIR})
 
+# N-8 子代理委派：委派原语来自 coreloopthree（airy_delegate.h）
+set(ATOMS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../atoms)
+set(CORELOOP_INCLUDE_DIR ${ATOMS_DIR}/coreloopthree/include)
+
 # ==================== Agent 服务静态库 ====================
 # service 域独立静态库，供 agent_d 可执行文件与单元测试共用，
 # 消除桩函数依赖。排除 main.c（含 main()）。
@@ -138,12 +142,15 @@ target_include_directories(agent_d PRIVATE
     ${COMMONS_INCLUDE_DIR}/utils/compat
     ${COMMONS_INCLUDE_DIR}/utils/ipc
     ${COMMONS_INCLUDE_DIR}/utils/ds
+    ${ATOMS_DIR}/corekern/include
+    ${CORELOOP_INCLUDE_DIR}
     ${CJSON_INCLUDE_DIRS}
 )
 
 target_link_libraries(agent_d PRIVATE
     airy_agent_service
     airy_core # WS-8 8.4.1: corekern link for airy_init() in main.c
+    airy_coreloopthree # N-8: 子代理委派原语（airy_delegate）
     airy_common
     Threads::Threads
     airy_platform_libs

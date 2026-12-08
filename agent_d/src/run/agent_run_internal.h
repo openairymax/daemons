@@ -90,9 +90,10 @@ typedef struct {
     const char *model;                       /* 模型名（非 NULL） */
     const agent_run_session_t *session;      /* 会话（轮间取消检查；可 NULL） */
     const agent_run_event_sink_t *sink;      /* run_stream 事件推送 sink（可 NULL） */
-    int rounds;                              /* 请求轮次预算（<=0 走策略缺省，夹取 [1,32]） */
+    int rounds;                              /* 请求轮次预算（<=0 不设上限，N-7） */
     const char *resume_token;                /* 续跑令牌（可 NULL；非空时不重放全量历史） */
     bool allow_dangerous;                    /* 高危工具放行声明（透传 tool_d 审批门） */
+    uint64_t *seq_ext;                       /* 外部事件序号计数器（子 run 复用父序号；可 NULL） */
 } agent_run_loop_args_t;
 
 /** 工具循环产物（成功/熔断/预算耗尽时所有权移交调用方）。 */

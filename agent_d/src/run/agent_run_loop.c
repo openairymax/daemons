@@ -14,6 +14,8 @@
 #include "agent_run_internal.h"
 
 #include "agent_run_alt.h"
+#include "agent_run_sub.h"
+#include "agent_sub_policy.h"
 #include "agent_turn_ckpt.h"
 #include "airy_memory.h"
 #include "airy_run_stream.h"
@@ -347,6 +349,7 @@ typedef struct {
     char *reason;
     int streak;
     int fused;
+    int user_cancel;   /* 委派子 run 报取消：本轮立即收口，由外层按取消终止 */
     char fuse[256];
     uint64_t fail_sig; /* 上一次失败调用的签名（同调用换路判定） */
     int fail_repeat;   /* 同一签名的连败次数 */
@@ -533,10 +536,17 @@ static void run_reason_add(run_ctx_t *r, const char *add)
     snprintf(np + old, cap - old, old > 0 ? "\n%s" : "%s", add);
 }
 
+/* 事件序号来源：子 run 经 seq_ext 复用父计数器，保证父子帧共用一条序号；
+ * 独立 run 用本地计数器。 */
+static uint64_t *run_seqp(run_ctx_t *r)
+{
+    return r->args->seq_ext ? r->args->seq_ext : &r->seq;
+}
+
 /* 事件投递：agent_run_emit_event 自行处理无 sink / 建包失败时的载荷释放。 */
 static void run_ev_send(run_ctx_t *r, const char *type, cJSON *ev)
 {
-    agent_run_emit_event(r->args->sink, &r->seq, r->run_id, r->sess, type, ev);
+    agent_run_emit_event(r->args->sink, run_seqp(r), r->run_id, r->sess, type, ev);
 }
 
 /* 单轮 LLM：建参 → 流式收流 → 取产物 → 回填 assistant 消息与台账。
@@ -550,7 +560,7 @@ static int run_llm_round(run_ctx_t *r, cJSON **tool_calls)
         return -1;
 
     agent_stream_t st;
-    run_delta_ctx_t dctx = {r->args->sink, &r->seq, r->run_id, r->sess};
+    run_delta_ctx_t dctx = {r->args->sink, run_seqp(r), r->run_id, r->sess};
     agent_stream_sink_t ssink = {run_emit_delta, &dctx};
     agent_stream_init(&st, &ssink);
 
@@ -779,6 +789,34 @@ static uint64_t run_cat_sig(const run_ctx_t *r)
     return h;
 }
 
+/* 注入委派入口（N-8）：目录采样后都补上 subagent_spawn，模型才有可见可调
+ * 的委派工具。static bootstrap 不带 schema（与其它静态条目同口径），live
+ * 目录带完整 parameters。 */
+static void run_cat_addsub(run_ctx_t *r)
+{
+    cJSON *schema = NULL;
+    if (r->cat_src && strcmp(r->cat_src, AIRY_RS_CATALOG_SOURCE_STATIC) == 0) {
+        schema = NULL;
+    } else {
+        schema = cJSON_Parse(sub_schema());
+        if (!schema)
+            schema = cJSON_CreateObject();
+    }
+    run_cat_add(r->catalog, AGENT_SUB_TOOL, sub_desc(), cJSON_IsObject(schema) ? schema : NULL);
+    cJSON_Delete(schema);
+}
+
+/* 目录发布：先补齐委派入口，再按指纹决定是否推送快照事件。 */
+static void run_cat_pub(run_ctx_t *r)
+{
+    run_cat_addsub(r);
+    uint64_t sig = run_cat_sig(r);
+    if (sig != r->cat_hash) {
+        r->cat_hash = sig;
+        run_cat_emit(r);
+    }
+}
+
 /* tool_d 不可达时的 bootstrap：静态 SSoT 只保证模型仍有工具可用，事件必须
  * 标 catalog_source=static（判据允许的唯一例外，且必须对客户端可见）。
  * 会话内已撤销的工具在 bootstrap 中同样剔除。 */
@@ -817,11 +855,7 @@ static void run_catalog_load(run_ctx_t *r)
     if (!cJSON_IsArray(list)) {
         cJSON_Delete(root);
         run_catalog_static(r);
-        uint64_t sig = run_cat_sig(r);
-        if (sig != r->cat_hash) {
-            r->cat_hash = sig;
-            run_cat_emit(r);
-        }
+        run_cat_pub(r);
         return;
     }
 
@@ -855,11 +889,7 @@ static void run_catalog_load(run_ctx_t *r)
     r->catalog = next;
     r->cat_src = AIRY_RS_CATALOG_SOURCE_LIVE;
 
-    uint64_t sig = run_cat_sig(r);
-    if (sig != r->cat_hash) {
-        r->cat_hash = sig;
-        run_cat_emit(r);
-    }
+    run_cat_pub(r);
 }
 
 /* 工具自报策略拒绝 / 无处理器：立即移出本轮目录并记原因，下一轮重新采样
@@ -1068,6 +1098,67 @@ static int run_alt_try(run_ctx_t *r, run_alt_t *alt, run_exec_fn exec, char **ou
     return -1;
 }
 
+/* 委派派发的调用视图（N-8）：只承载工具名/参数/回填点，供单点判据分派
+ * 与在途取消收尾使用。 */
+typedef struct {
+    const char *tname;
+    const char *targs;
+    const char *tid;
+    char *res;
+    int erc;
+} run_tc_t;
+
+/* R11：在途取消。结果已无意义，以 canceled 收尾本轮，由外层按取消终止整次 run。 */
+static void run_tc_cancel(run_ctx_t *r, run_tc_t *c)
+{
+    cJSON *ev = cJSON_CreateObject();
+    if (ev) {
+        cJSON_AddStringToObject(ev, AIRY_RS_K_TOOL_ID, c->tid);
+        cJSON_AddStringToObject(ev, AIRY_RS_K_STATUS, "canceled");
+        cJSON_AddStringToObject(ev, AIRY_RS_K_RESULT_HASH, "");
+    }
+    run_ev_send(r, AIRY_RS_TYPE_TOOL_END, ev);
+}
+
+/* 委派工具的本地派发（N-8）：不经 tool_d，直接跑一次子 run，再把结论按
+ * 普通工具结果的形状回填。用量并入父账本；取消按在途取消收口本轮。 */
+static int run_tc_sub(run_ctx_t *r, run_tc_t *c)
+{
+    agent_sub_req_t q = {0};
+    agent_sub_out_t o;
+    uint64_t t0 = airy_time_ms();
+    int rc;
+
+    q.args = c->targs;
+    q.model = r->args->model;
+    q.session = r->args->session;
+    q.sink = r->args->sink;
+    q.seq = run_seqp(r);
+    q.run_id = r->run_id;
+    q.sess_id = r->sess;
+    q.token_cap = 0; /* 当前工具循环无 token 预算口径（0=未知，策略面按下限兜底） */
+    q.allow_dangerous = r->args->allow_dangerous;
+
+    rc = sub_task_run(&q, &o);
+    r->out->tool_ms += airy_time_ms() - t0;
+    r->out->tokens += o.tokens;
+    r->out->tokens_in += o.tokens_in;
+    r->out->tokens_out += o.tokens_out;
+    r->out->llm_ms += o.llm_ms;
+    r->out->tool_ms += o.tool_ms;
+    r->out->cost += o.cost;
+
+    if (rc == AIRY_ECANCELLED) {
+        r->user_cancel = 1;
+        run_tc_cancel(r, c);
+        AIRY_FREE(o.text);
+        return 1;
+    }
+    c->res = o.text;
+    c->erc = rc == 0 ? 0 : -1;
+    return 0;
+}
+
 /* 单条工具调用：tool_start → 执行 → 连败计数 → tool_end → 回填 messages /
  * 台账 / trace（后者供最终响应）。返回熔断是否触发。 */
 static int run_tool_one(run_ctx_t *r, cJSON *tc)
@@ -1079,6 +1170,8 @@ static int run_tool_one(run_ctx_t *r, cJSON *tc)
     const char *tname = cJSON_IsString(fname) ? fname->valuestring : "";
     const char *targs = cJSON_IsString(fargs) ? fargs->valuestring : "{}";
     const char *tid = cJSON_IsString(tcid) ? tcid->valuestring : "";
+    run_tc_t tc_call = {tname, targs, tid, NULL, 0};
+    run_tc_t *c = &tc_call;
     char buf[160];
 
     run_fit(buf, sizeof(buf), targs);
@@ -1124,6 +1217,15 @@ static int run_tool_one(run_ctx_t *r, cJSON *tc)
                  "identical call %s blocked after %d failures; strategy switch required", tname,
                  r->fail_repeat);
         switch_reason = note;
+    } else if (sub_is_tool(c->tname)) {
+        /* N-8：委派工具不经 tool_d，直接跑一次子 run 并回填结论；在途取消
+         * 按取消收口本轮，结果不入账。 */
+        if (run_tc_sub(r, c) != 0) {
+            AIRY_FREE(res);
+            return r->fused;
+        }
+        res = c->res;
+        erc = c->erc;
     } else {
         int code = 0;
         uint64_t t0 = airy_time_ms();
@@ -1244,10 +1346,10 @@ static int run_step(run_ctx_t *r)
         return st;
 
     int n = cJSON_GetArraySize(calls);
-    for (int k = 0; k < n && !r->fused; k++)
+    for (int k = 0; k < n && !r->fused && !r->user_cancel; k++)
         run_tool_one(r, cJSON_GetArrayItem(calls, k));
     cJSON_Delete(calls);
-    if (!r->fused)
+    if (r->user_cancel || !r->fused)
         return 1;
 
     /* C-1 熔断终局：止损退出（不再消耗 LLM 轮次），原因经 text 回传，
@@ -1307,6 +1409,13 @@ int agent_run_tool_loop(const agent_run_loop_args_t *args, agent_run_loop_result
          * bootstrap 并以 catalog_source=static 事件对客户端可见。 */
         run_catalog_load(&r);
         int st = run_step(&r);
+        if (r.user_cancel) {
+            SVC_LOG_INFO("agent.run: cancelled by user (session=%s)", r.sess ? r.sess : "?");
+            rc = 1;
+            cancelled = 1;
+            more = 0;
+            break;
+        }
         if (st != 1) {
             rc = st;
             more = 0;

@@ -148,7 +148,7 @@ typedef struct {
  * @param agent_spec   params.agent 对象（可 NULL；存在时走编排分支）
  * @param agent_file   params.agent_file 路径（可 NULL；回退构建 spec）
  * @param session_id   调用方预分配会话 ID（可 NULL；为空则引擎生成）
- * @param rounds       工具环轮次预算（<=0 取策略缺省；上限 32）
+ * @param rounds       工具环轮次预算（<=0 不设上限，续跑至完成）
  * @param resume_token 续跑令牌（可 NULL；非空时忽略 prompt/history 的全量重放）
  * @param task         task.submit 元数据（可 NULL；非 NULL 时 run_id 取
  *                     task_id，事件与结果附带 mode/plan 字段，并按
