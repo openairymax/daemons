@@ -249,34 +249,39 @@ static int agent_think_process(const char *session_id, const char *prompt,
     return 0;
 }
 
-/* 会话持久化：成功后把本轮问答写入 mem_d（best effort）。 */
-static void agent_persist(const char *session_id, const char *user_prompt,
-                          const char *assistant_text)
+/* 逐轮落库：会话内 user/assistant 各一条记录，共享 metadata.conv（取客户端
+ * session_id）。TUI 重启后按 conv 还原会话（D-14）；写入面在 run 侧，渲染
+ * 层只读，同一轮不会经两条写路径重复入库。 */
+static void mem_write_turn(const char *conv, const char *role, const char *text)
 {
-    if (!user_prompt)
-        return;
-    size_t data_len = strlen(user_prompt) + (assistant_text ? strlen(assistant_text) : 0) + 24;
-    char *data = (char *)AIRY_MALLOC(data_len);
-    cJSON *params = data ? cJSON_CreateObject() : NULL;
+    cJSON *params = cJSON_CreateObject();
     cJSON *meta = params ? cJSON_CreateObject() : NULL;
     if (!meta) {
-        AIRY_FREE(data);
         cJSON_Delete(params);
         return;
     }
-    snprintf(data, data_len, "user: %s\nassistant: %s", user_prompt,
-             assistant_text ? assistant_text : "");
-    cJSON_AddStringToObject(params, "data", data);
-    AIRY_FREE(data);
-    cJSON_AddStringToObject(meta, "session_id", session_id ? session_id : "");
-    cJSON_AddStringToObject(meta, "role", "agentrt");
+    cJSON_AddStringToObject(params, "data", text);
+    cJSON_AddStringToObject(meta, "conv", conv);
+    cJSON_AddStringToObject(meta, "role", role);
+    cJSON_AddStringToObject(meta, "source", "agentrt");
     cJSON_AddItemToObject(params, "metadata", meta);
 
     char *resp = run_rpc("mem.sock", "write", params, AGENT_RUN_TOOL_TIMEOUT_MS);
     if (!resp)
-        SVC_LOG_WARN("agent.run: mem.write failed (session=%s)", session_id ? session_id : "?");
+        SVC_LOG_WARN("agent.run: mem.write failed (conv=%s role=%s)", conv, role);
     else
         AIRY_FREE(resp);
+}
+
+static void agent_persist(const char *session_id, const char *user_prompt,
+                          const char *assistant_text)
+{
+    if (!user_prompt || !user_prompt[0])
+        return;
+    const char *conv = session_id ? session_id : "";
+    mem_write_turn(conv, "user", user_prompt);
+    if (assistant_text && assistant_text[0])
+        mem_write_turn(conv, "assistant", assistant_text);
 }
 
 /* 顶层 "role:" 键解析（简单 YAML；复杂 YAML 应使用 JSON）。 */
