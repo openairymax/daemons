@@ -265,7 +265,7 @@ int svc_prepare(const char *config_path)
         return -1;
     }
 
-    /* M1-1c：推理语言网关服务面初始化（lang_gateway 懒创建，此处仅 mutex） */
+    /* M1-1c：推理语言策略服务面初始化（language-policy 懒创建，此处仅 mutex） */
     if (lang_svc_init() != 0)
         SVC_LOG_WARN("lang_svc_init failed, think.lang_* unavailable");
 
@@ -302,7 +302,7 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
 
 void svc_destroy(void)
 {
-    /* M1-1c：先释放复核/语言网关服务面对 svc 的引用，再销毁本体 */
+    /* M1-1c：先释放复核/语言策略服务面对 svc 的引用，再销毁本体 */
 #ifdef AIRY_HAS_COGNITION_STRATEGY
     are_ops_set_cpr(NULL);
     are_ops_set_gccp(NULL);
