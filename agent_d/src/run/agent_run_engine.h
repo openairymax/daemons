@@ -35,6 +35,8 @@
 
 /* C-15 统一任务编排入口契约（mode/状态/预算/task 元数据） */
 #include "agent_task_contract.h"
+/* 终态码词表（窄头）：只读终态的旁路不应为此拉入整套引擎契约。 */
+#include "agent_run_rc.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,32 +59,12 @@ extern "C" {
 /* 工具连败熔断：同一次 run 内连败 K 次即终止循环止损；rc 取
  * TOOL_FUSE（终局失败，原因随 response / error 事件通道回传）。 */
 #define AGENT_RUN_TOOL_FAIL_LIMIT 3
-#define AGENT_RUN_RC_TOOL_FUSE 2
 /* 同调用换路（C-14）：同一工具以完全相同参数连续失败达到该次数后，下一次
  * 相同调用由机制层直接拒绝（不计入熔断），工具结果告知模型必须换参数、
  * 换工具或询问用户；trace 以 switch_reason 标注换路原因。 */
 #define AGENT_RUN_TOOL_SWITCH_REPEAT 2
-/* S-2 收敛：编排分支（subagent spawn/invoke）失败同为终局失败，rc 取本值；
- * 具体原因（阶段 + 契约错误符号）随 response / error 事件通道回传。 */
-#define AGENT_RUN_RC_SUBAGENT_FAIL 3
 /* 轮次预算耗尽不再是内部 rc：统一用 AIRY_EBUDGET(-124)，与 RPC/事件里的
  * error_code 同一事实源；产物与 resume_token 照常移交。 */
-/* 无输出终态（0.1.21 L-9）：rc=0 但终局正文为空。空串不是结果——持久化
- * 它会让会话历史出现「成功但空白」的轮次，客户端只能靠用户重发；按失败
- * 回传，使上层可重试或改写提示。 */
-#define AGENT_RUN_RC_EMPTY 6
-/* 完成判据未满足（C-17）：模型自报做完，tool_d verifier 只读复核判定未过。
- * 与 EMPTY/FUSE 分界：产物存在但不符合判据，属确定性失败——原样重试无意义，
- * 必须按逐项证据修复产物后重新提交（next_action=adjust）。 */
-#define AGENT_RUN_RC_UNMET 7
-/* 判据无法取证（C-17 回退）：verifier 连续不可达，复核未能执行。既非通过
- * 也非失败，状态记为 unverified，不得显示 completed。 */
-#define AGENT_RUN_RC_UNVERIFIED 8
-/* LLM 上游失败（0.1.22 D-10 收口）：complete_stream 传输失败或 'E' 帧携带
- * 非零错误码。此前与内部错误共用 -1，终态只能兜底成「tool loop exhausted
- * or LLM service error」，客户端无法区分「服务不可达 / 鉴权失败 / 超时」，
- * 一律渲染为「未知错误」。独立 rc 使失败语义可分类，明细经 fail_msg 透传。 */
-#define AGENT_RUN_RC_LLM_FAIL 9
 /* 流式 LLM 调用的双窗口：TIMEOUT_MS 是相邻两段数据之间的最大沉默时间
  * （每收一段即重置），TOTAL_MS 是整条流的硬上限。只有前者会把持续吐 token
  * 的长推理在 90s 处腰斩——那是「卡住后报错」的直接来源。
