@@ -280,9 +280,9 @@ target_compile_definitions(gateway_lib_obj PUBLIC AIRY_HAS_CJSON)
 
 if(AIRY_HAS_LIBWEBSOCKETS)
     set_source_files_properties(
-        ${GATEWAY_SRC_DIR}/gateway/ws_gateway.c
-        ${GATEWAY_SRC_DIR}/gateway/ws_gateway_message.c
-        ${GATEWAY_SRC_DIR}/gateway/ws_gateway_callback.c
+        ${GATEWAY_SRC_DIR}/gateway/ws/ws_gateway.c
+        ${GATEWAY_SRC_DIR}/gateway/ws/ws_gateway_message.c
+        ${GATEWAY_SRC_DIR}/gateway/ws/ws_gateway_callback.c
         PROPERTIES COMPILE_DEFINITIONS "AIRY_COMPLIANCE_IMPL"
     )
 endif()
@@ -293,14 +293,14 @@ endif()
 # http2_gateway*.c 经共享清单无条件参与编译（缺库为空 TU），豁免必须
 # 无条件生效（与 gateway 模块一致），否则缺库平台会因 poisoned 失败。
 set_source_files_properties(
-    ${GATEWAY_SRC_DIR}/gateway/http2_gateway.c
-    ${GATEWAY_SRC_DIR}/gateway/http2_gateway_event.c
-    ${GATEWAY_SRC_DIR}/gateway/http2_gateway_frame.c
-    ${GATEWAY_SRC_DIR}/gateway/http2_gateway_headers.c
-    ${GATEWAY_SRC_DIR}/gateway/http2_gateway_response.c
-    ${GATEWAY_SRC_DIR}/gateway/http2_gateway_route.c
-    ${GATEWAY_SRC_DIR}/gateway/http2_gateway_session.c
-    ${GATEWAY_SRC_DIR}/gateway/http2_gateway_stream.c
+    ${GATEWAY_SRC_DIR}/gateway/http2/http2_gateway.c
+    ${GATEWAY_SRC_DIR}/gateway/http2/http2_gateway_event.c
+    ${GATEWAY_SRC_DIR}/gateway/http2/http2_gateway_frame.c
+    ${GATEWAY_SRC_DIR}/gateway/http2/http2_gateway_headers.c
+    ${GATEWAY_SRC_DIR}/gateway/http2/http2_gateway_response.c
+    ${GATEWAY_SRC_DIR}/gateway/http2/http2_gateway_route.c
+    ${GATEWAY_SRC_DIR}/gateway/http2/http2_gateway_session.c
+    ${GATEWAY_SRC_DIR}/gateway/http2/http2_gateway_stream.c
     PROPERTIES COMPILE_DEFINITIONS "AIRY_COMPLIANCE_IMPL"
 )
 # http2_gateway.c 内部使用 AIRY_HAS_HTTP2 宏控制真实/禁用实现
@@ -311,6 +311,9 @@ target_include_directories(gateway_lib_obj PUBLIC
     ${GATEWAY_INCLUDE_DIR}
     ${GATEWAY_SRC_DIR}
     ${GATEWAY_SRC_DIR}/gateway
+    # S30：目录原子化后各面（auth/aipc/hall/http1/http2/ws/stdio）的头文件
+    # 由同一份清单给出，与 gateway 模块消费完全一致，禁止再手工拼目录。
+    ${GATEWAY_COMMON_INCLUDE_DIRS}
     ${GATEWAY_SRC_DIR}/utils
     ${GATEWAY_SRC_DIR}/utils/syscall
     ${SYSCALL_INCLUDE_DIR}
