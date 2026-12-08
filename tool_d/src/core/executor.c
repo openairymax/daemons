@@ -540,13 +540,13 @@ int tool_executor_run_ex(tool_executor_t *exec, const tool_metadata_t *meta,
     return AIRY_OK;
 }
 
-int tool_executor_run_async(tool_executor_t *exec, const tool_metadata_t *meta,
+int texec_run_async(tool_executor_t *exec, const tool_metadata_t *meta,
                             const char *params_json, const char *agent_id,
                             tool_execute_callback_t callback, void *user_data,
                             tool_result_t **out_result)
 {
     if (!exec || !meta) {
-        SVC_LOG_ERROR("tool_executor_run_async: NULL parameter (exec/meta)");
+        SVC_LOG_ERROR("texec_run_async: NULL parameter (exec/meta)");
         return AIRY_ERR_INVALID_PARAM;
     }
 

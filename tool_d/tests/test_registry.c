@@ -163,7 +163,7 @@ static void test_registry_list_json(void)
     tool_registry_add(reg, &meta1);
     tool_registry_add(reg, &meta2);
 
-    char *json = tool_registry_list_json(reg);
+    char *json = tool_reg_json(reg);
     assert(json != NULL);
     assert(strstr(json, "json_tool_1") != NULL);
     assert(strstr(json, "json_tool_2") != NULL);
@@ -184,7 +184,7 @@ static void test_registry_list_json_empty(void)
     tool_registry_t *reg = tool_registry_create(NULL);
     assert(reg != NULL);
 
-    char *json = tool_registry_list_json(reg);
+    char *json = tool_reg_json(reg);
     assert(json != NULL);
     assert(strcmp(json, "[]") == 0);
 
@@ -447,7 +447,7 @@ static void test_registry_list_exec(void)
     assert(chmod(meta.executable, 0755) == 0);
     assert(tool_registry_add(reg, &meta) == 0);
 
-    char *json = tool_registry_list_json(reg);
+    char *json = tool_reg_json(reg);
     assert(json != NULL);
     assert(strstr(json, "\"executable\":\"/tmp/airy_scripts/exec_tool\"") != NULL);
     /* C-16：可见条目必须显式声明可用，且无拒绝原因。 */

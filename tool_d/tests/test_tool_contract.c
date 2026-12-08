@@ -127,7 +127,7 @@ static void test_builtin_contract(void)
     CHECK(strcmp(m->dep_name, "maths_d") == 0);
     CHECK(tool_contract_of("no_such_tool") == NULL);
 
-    char *json = tool_registry_list_json(svc->registry);
+    char *json = tool_reg_json(svc->registry);
     CHECK(json != NULL);
     cJSON *arr = cJSON_Parse(json);
     free(json);
@@ -192,7 +192,7 @@ static void test_avail_filter(void)
     meta.timeout_sec = 10;
     CHECK(tool_registry_add(svc->registry, &meta) == 0);
 
-    char *json = tool_registry_list_json(svc->registry);
+    char *json = tool_reg_json(svc->registry);
     CHECK(json != NULL);
     cJSON *arr = cJSON_Parse(json);
     free(json);
@@ -203,7 +203,7 @@ static void test_avail_filter(void)
     cJSON_Delete(arr);
 
     tool_registry_filter(svc->registry, drop_maths, NULL);
-    json = tool_registry_list_json(svc->registry);
+    json = tool_reg_json(svc->registry);
     CHECK(json != NULL);
     arr = cJSON_Parse(json);
     free(json);
@@ -213,7 +213,7 @@ static void test_avail_filter(void)
     cJSON_Delete(arr);
 
     tool_registry_filter(svc->registry, NULL, NULL);
-    json = tool_registry_list_json(svc->registry);
+    json = tool_reg_json(svc->registry);
     CHECK(json != NULL);
     arr = cJSON_Parse(json);
     free(json);

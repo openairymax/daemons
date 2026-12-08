@@ -282,7 +282,7 @@ void reg_each_name(tool_registry_t *reg, tool_name_fn fn, void *ud)
     airy_mtx_unlock(&reg->lock);
 }
 
-char *tool_registry_list_json(tool_registry_t *reg)
+char *tool_reg_json(tool_registry_t *reg)
 {
     return tool_catalog_json(reg, 0);
 }

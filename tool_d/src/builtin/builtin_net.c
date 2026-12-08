@@ -102,7 +102,7 @@ static int builtin_parse_url(const char *url, builtin_url_t *u)
 /**
  * @brief Fallback path: HTTP GET via the network_common layer (http: only)
  */
-static int web_fetch_via_network(const builtin_url_t *u, tool_result_t *res)
+static int web_fetch_net(const builtin_url_t *u, tool_result_t *res)
 {
     network_config_t cfg = network_create_default_config();
     cfg.host = u->host;
@@ -202,7 +202,7 @@ int web_fetch_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
         AIRY_FREE(out);
 #ifndef _WIN32
         /* Fallback: plain-HTTP via the built-in network layer (no TLS). */
-        if (strcmp(u.scheme, "http") == 0) return web_fetch_via_network(&u, res);
+        if (strcmp(u.scheme, "http") == 0) return web_fetch_net(&u, res);
 #endif
         return btool_fail(res, AIRY_ERR_NOT_SUPPORTED,
                           "curl is not available and %s:// requires curl (TLS not supported by "

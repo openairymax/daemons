@@ -141,7 +141,7 @@ static void spec_get_language(const char *spec, char *buf, size_t size)
 /* Resolve the Rust agent binary path.
  * Priority: spec.binary_path > ${AIRY_RUST_AGENT_DIR}/<role>_agent.
  * Result written to out_path (AIRY_PATH_MAX bytes), always null-terminated. */
-static void spec_resolve_rust_binary(const char *spec, const char *agent_id, char *out_path)
+static void spec_rust_bin(const char *spec, const char *agent_id, char *out_path)
 {
     if (!spec || !out_path) {
         if (out_path)
@@ -302,7 +302,7 @@ int agent_spawn_child(const char *spec, const char *agent_id, pid_t *out_pid, in
         if (strcmp(lang, "rust") == 0) {
 
             char bin_path[AIRY_PATH_MAX] = {0};
-            spec_resolve_rust_binary(spec, agent_id, bin_path);
+            spec_rust_bin(spec, agent_id, bin_path);
             if (bin_path[0] == '\0') {
 
                 SVC_LOG_WARN("Rust agent binary path empty, fallback to python3: agent_id=%s",

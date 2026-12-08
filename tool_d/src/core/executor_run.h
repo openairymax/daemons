@@ -37,7 +37,7 @@ int tool_executor_run_ex(tool_executor_t *exec, const tool_metadata_t *meta,
                          tool_result_t **out_result);
 
 typedef void (*tool_execute_callback_t)(tool_result_t *result, void *user_data);
-int tool_executor_run_async(tool_executor_t *exec, const tool_metadata_t *meta,
+int texec_run_async(tool_executor_t *exec, const tool_metadata_t *meta,
                             const char *params_json, const char *agent_id,
                             tool_execute_callback_t callback, void *user_data,
                             tool_result_t **out_result);
