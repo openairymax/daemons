@@ -21,8 +21,8 @@
 #include "daemon_security_dome.h"
 
 #include "gateway_service.h"
-#include "gateway_business_handler.h"
-#include "gateway_biz_internal.h"
+#include "gateway_dispatch_handler.h"
+#include "gateway_dispatch_internal.h"
 #include "gateway_d_internal.h"
 #include "logging.h"
 #include "daemon_platform_ext.h"
@@ -157,7 +157,7 @@ static const protocol_adapter_t *gw_mcp_adapter(void **out_context)
 }
 #endif
 
-int gw_proto_wire(gw_proto_router_t *router, gateway_business_ctx_t *biz)
+int gw_proto_wire(gw_proto_router_t *router, gateway_dispatch_ctx_t *dispatch_ctx)
 {
     if (gw_proto_router_init(router) != 0) {
         SVC_LOG_ERROR("Failed to init protocol router");
@@ -172,7 +172,7 @@ int gw_proto_wire(gw_proto_router_t *router, gateway_business_ctx_t *biz)
         if (mcp) {
             /* 内置工具目录唯一权威在 tool_d（registry + list_tools 输出
              * input_schema），gateway 启动时拉取注册（M1-1a SSoT 收敛）。 */
-            int t_failed = gw_biz_mcp_register_tools(mcp, biz);
+            int t_failed = gateway_dispatch_mcp_register_tools(mcp, dispatch_ctx);
             if (t_failed < 0) {
                 SVC_LOG_WARN("Phase 2: MCP tool catalog unavailable (tool_d down?)");
             } else if (t_failed != 0) {
@@ -188,9 +188,9 @@ int gw_proto_wire(gw_proto_router_t *router, gateway_business_ctx_t *biz)
         /* LLM API: chat/completions → llm_d.complete */
         gw_llm_api_t *llm_api = gw_proto_get_llm(router);
         if (llm_api) {
-            gw_llm_set_call(llm_api, gw_biz_llm_complete, biz);
+            gw_llm_set_call(llm_api, gateway_dispatch_llm_complete, dispatch_ctx);
             /* LLM API: embeddings → llm_d.embeddings（RAG/知识库生态接入点） */
-            gw_llm_set_embed(llm_api, gw_biz_llm_embeddings, biz);
+            gw_llm_set_embed(llm_api, gateway_dispatch_llm_embeddings, dispatch_ctx);
             SVC_LOG_INFO("Phase 2: LLM API adapter wired — chat/completions + embeddings → llm_d");
         }
 
@@ -200,7 +200,7 @@ int gw_proto_wire(gw_proto_router_t *router, gateway_business_ctx_t *biz)
                                                    "general", "devops",   NULL};
             for (int i = 0; a2a_task_types[i]; i++) {
                 gw_a2a_handler_register_task_type(a2a, a2a_task_types[i],
-                                                  gw_biz_sched_schedule, biz);
+                                                  gateway_dispatch_sched_schedule, dispatch_ctx);
             }
             SVC_LOG_INFO("Phase 2: A2A adapter wired — task → sched_d");
         }
@@ -282,7 +282,7 @@ void gw_health_tick(gateway_service_t service)
 }
 
 void gw_teardown(gateway_service_t service, gw_proto_router_t *router,
-                 gateway_business_ctx_t *biz, bool started)
+                 gateway_dispatch_ctx_t *dispatch_ctx, bool started)
 {
     if (started) {
         daemon_bootstrap_sd_stop(s_bsd);
@@ -297,8 +297,8 @@ void gw_teardown(gateway_service_t service, gw_proto_router_t *router,
 #endif
     if (router)
         gw_proto_router_destroy(router);
-    if (biz)
-        gateway_business_ctx_destroy(biz);
+    if (dispatch_ctx)
+        gateway_dispatch_ctx_destroy(dispatch_ctx);
     gateway_service_destroy(service);
 
     /* 全进程关停级联（main 退出唯一出口）：socket 面 → ops 逆序 → log。 */

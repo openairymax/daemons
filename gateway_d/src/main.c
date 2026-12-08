@@ -14,8 +14,8 @@
 #include "atomic_compat.h"
 
 #include "gateway_service.h"
-#include "gateway_business_handler.h"
-#include "gateway_cap_registry.h"
+#include "gateway_dispatch_handler.h"
+#include "gateway_dispatch_cap_registry.h"
 #include "gateway_d_internal.h"
 #include "logging.h"
 #include "daemon_platform_ext.h"
@@ -31,8 +31,8 @@
 
 static gateway_service_t g_service = NULL;
 static atomic_int g_running = 1;
-static gateway_business_ctx_t *g_biz_ctx = NULL;
-static gateway_entry_ctx_t g_entry_ctx;
+static gateway_dispatch_ctx_t *g_dispatch_ctx = NULL;
+static gateway_dispatch_entry_ctx_t g_entry_ctx;
 static gw_proto_router_t *g_proto_router = NULL;
 
 int main(int argc, char *argv[])
@@ -82,19 +82,19 @@ int main(int argc, char *argv[])
     }
 
     /* namespace 独占性门禁：冲突 fail-closed 拒启。 */
-    if (gw_cap_ns_validate() != 0) {
+    if (gateway_dispatch_cap_ns_validate() != 0) {
         SVC_LOG_ERROR("cap registry namespace ownership check failed, "
                       "refusing to start gateway");
         goto fail;
     }
 
-    g_biz_ctx = gateway_business_ctx_create();
-    if (!g_biz_ctx) {
-        SVC_LOG_ERROR("Failed to create business handler context");
+    g_dispatch_ctx = gateway_dispatch_ctx_create();
+    if (!g_dispatch_ctx) {
+        SVC_LOG_ERROR("Failed to create dispatch handler context");
         goto fail;
     }
 
-    gateway_business_ctx_set_shutdown_cb(g_biz_ctx, gw_rpc_stop, &g_running);
+    gateway_dispatch_ctx_set_shutdown_cb(g_dispatch_ctx, gw_rpc_stop, &g_running);
 
     gw_acl_register_defaults();
 
@@ -103,14 +103,14 @@ int main(int argc, char *argv[])
         SVC_LOG_ERROR("Failed to create protocol router");
         goto fail;
     }
-    if (gw_proto_wire(g_proto_router, g_biz_ctx) != 0) {
+    if (gw_proto_wire(g_proto_router, g_dispatch_ctx) != 0) {
         SVC_LOG_ERROR("Protocol router init/wiring failed");
         goto fail;
     }
 
-    g_entry_ctx.biz_ctx = g_biz_ctx;
+    g_entry_ctx.dispatch_ctx = g_dispatch_ctx;
     g_entry_ctx.router = g_proto_router;
-    err = gateway_service_set_handler(g_service, gateway_protocol_entry,
+    err = gateway_service_set_handler(g_service, gateway_dispatch_protocol_entry,
                                       &g_entry_ctx);
     if (err != AIRY_SUCCESS) {
         SVC_LOG_ERROR("Failed to register protocol entry handler (err=%d)", err);
@@ -138,6 +138,6 @@ int main(int argc, char *argv[])
     }
 
 fail: /* early-start failures fall through with started=false */
-    gw_teardown(g_service, g_proto_router, g_biz_ctx, started);
+    gw_teardown(g_service, g_proto_router, g_dispatch_ctx, started);
     return 0;
 }

@@ -19,8 +19,8 @@
  * epoch 主动失效落地后对比回归。
  */
 
-#include "gateway_pep_cache.h"
-#include "gateway_biz_internal.h"
+#include "gateway_dispatch_pep_cache.h"
+#include "gateway_dispatch_internal.h"
 
 #include "airy_memory.h"
 #include "platform.h"
@@ -169,16 +169,16 @@ static void finish(uint64_t *times, size_t n, const char *name)
         (double)times[n / 2], (double)times[n * 99 / 100]);
 }
 
-static gateway_business_ctx_t make_ctx(void)
+static gateway_dispatch_ctx_t make_ctx(void)
 {
-    gateway_business_ctx_t ctx;
+    gateway_dispatch_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     strcpy(ctx.cupolas_sock_path, g_sock_path);
     return ctx;
 }
 
 #ifndef _WIN32
-static void bench_cold_path(const gateway_business_ctx_t *ctx, int iters)
+static void bench_cold_path(const gateway_dispatch_ctx_t *ctx, int iters)
 {
     uint64_t *t = (uint64_t *)AIRY_MALLOC((size_t)iters * sizeof(uint64_t));
     if (!t)
@@ -187,28 +187,28 @@ static void bench_cold_path(const gateway_business_ctx_t *ctx, int iters)
         char key[64];
         snprintf(key, sizeof(key), "tool.cold_%d", i);
         uint64_t s = now_us();
-        gw_pep_check(ctx, "bench-agent", key, "execute");
+        gateway_dispatch_pep_check(ctx, "bench-agent", key, "execute");
         t[i] = now_us() - s;
     }
     finish(t, (size_t)iters, "cold path (RPC miss)");
     AIRY_FREE(t);
 }
 
-static void bench_hot_path(const gateway_business_ctx_t *ctx, int iters)
+static void bench_hot_path(const gateway_dispatch_ctx_t *ctx, int iters)
 {
     uint64_t *t = (uint64_t *)AIRY_MALLOC((size_t)iters * sizeof(uint64_t));
     if (!t)
         return;
     for (int i = 0; i < iters; i++) {
         uint64_t s = now_us();
-        gw_pep_check(ctx, "bench-agent", "tool.hot", "execute");
+        gateway_dispatch_pep_check(ctx, "bench-agent", "tool.hot", "execute");
         t[i] = now_us() - s;
     }
     finish(t, (size_t)iters, "hot path (cache hit)");
     AIRY_FREE(t);
 }
 
-static void bench_epoch_invalidate(const gateway_business_ctx_t *ctx, int iters)
+static void bench_epoch_invalidate(const gateway_dispatch_ctx_t *ctx, int iters)
 {
     /* 每 2000 次检查触发一次 epoch+1（模拟策略热更新），测失效后
      * 首个请求（整体重填）与稳定期请求的成本差。 */
@@ -225,7 +225,7 @@ static void bench_epoch_invalidate(const gateway_business_ctx_t *ctx, int iters)
             invalidations++;
         }
         uint64_t s = now_us();
-        gw_pep_check(ctx, "bench-agent", key, "execute");
+        gateway_dispatch_pep_check(ctx, "bench-agent", key, "execute");
         t[i] = now_us() - s;
     }
     finish(t, (size_t)iters, "epoch-change load (S4 target)");
@@ -234,7 +234,7 @@ static void bench_epoch_invalidate(const gateway_business_ctx_t *ctx, int iters)
     AIRY_FREE(t);
 }
 
-static void bench_mixed_load(const gateway_business_ctx_t *ctx, int iters)
+static void bench_mixed_load(const gateway_dispatch_ctx_t *ctx, int iters)
 {
     uint64_t *t = (uint64_t *)AIRY_MALLOC((size_t)iters * sizeof(uint64_t));
     if (!t)
@@ -250,7 +250,7 @@ static void bench_mixed_load(const gateway_business_ctx_t *ctx, int iters)
             snprintf(key, sizeof(key), "tool.coldmix_%d", i);
         }
         uint64_t s = now_us();
-        gw_pep_check(ctx, "bench-agent", key, "execute");
+        gateway_dispatch_pep_check(ctx, "bench-agent", key, "execute");
         t[i] = now_us() - s;
     }
     finish(t, (size_t)iters, "mixed 80/20 load");
@@ -275,16 +275,16 @@ int main(int argc, char *argv[])
     out("  Iterations: %d\n", iters);
     out("========================================\n");
 
-    gw_pep_init();
+    gateway_dispatch_pep_init();
 
 #ifndef _WIN32
     fake_start();
-    gateway_business_ctx_t ctx = make_ctx();
+    gateway_dispatch_ctx_t ctx = make_ctx();
 
     /* 预热：建立连接池与 fake PDP 的稳定状态；
      * 后续各 bench 段使用独立 key 空间，无需清缓存 */
     for (int i = 0; i < BENCH_WARMUP; i++)
-        gw_pep_check(&ctx, "bench-agent", "tool.warm", "execute");
+        gateway_dispatch_pep_check(&ctx, "bench-agent", "tool.warm", "execute");
     g_conns = 0;
 
     bench_cold_path(&ctx, iters);

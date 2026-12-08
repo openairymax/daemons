@@ -18,7 +18,7 @@
 
 struct gw_mcp_server;
 struct gw_proto_router;
-struct gateway_business_ctx_s;
+struct gateway_dispatch_ctx_s;
 
 /**
  * @brief 解析命令行参数并写入服务配置。
@@ -58,7 +58,7 @@ void gw_sig_install(atomic_int *running);
  * @return 0 成功；-1 失败（调用方统一走 gw_teardown 拆除）
  */
 int gw_proto_wire(struct gw_proto_router *router,
-                  struct gateway_business_ctx_s *biz);
+                  struct gateway_dispatch_ctx_s *dispatch_ctx);
 
 /** @brief 打印实际生效端点摘要并发起 SD 注册（service start 成功后调用）。 */
 void gw_sd_announce(gateway_service_t service);
@@ -72,7 +72,7 @@ void gw_health_tick(gateway_service_t service);
  *        socket 面、IPC/heapstore/cupolas ops 与 log。
  */
 void gw_teardown(gateway_service_t service, struct gw_proto_router *router,
-                 struct gateway_business_ctx_s *biz, bool started);
+                 struct gateway_dispatch_ctx_s *dispatch_ctx, bool started);
 
 #ifndef _WIN32
 

@@ -69,11 +69,11 @@ foreach(TEST_SRC ${TEST_SOURCES})
     endif()
 
     # 统一能力网关：注册表测试需编译注册表实现
-    # （含 cJSON 头依赖），网关业务头不参与测试目标。
-    # 0.1.19 刀H：业务面迁出至 products/gateway_biz（产品件）。
+    # （含 cJSON 头依赖），网关派发头不参与测试目标。
+    # 0.1.19 刀H：派发面迁出至 products/gateway-dispatch（产品件）。
     if(${TEST_NAME} STREQUAL "test_gateway_cap_registry")
         target_sources(${TEST_NAME} PRIVATE
-            ${GATEWAY_BIZ_SRC_DIR}/src/gateway_cap_registry.c
+            ${GATEWAY_DISPATCH_SRC_DIR}/src/gateway_dispatch_cap_registry.c
         )
         target_include_directories(${TEST_NAME} PRIVATE
             ${CJSON_INCLUDE_DIRS}
@@ -84,20 +84,20 @@ foreach(TEST_SRC ${TEST_SOURCES})
     endif()
 
     # PEP 裁定缓存测试——编译实现源；
-    # gw_svc_call 符号由 airy_gateway_service（含业务面产品件）提供。
+    # gateway_dispatch_svc_call 符号由 airy_gateway_service（含派发面产品件）提供。
     # 依赖方向自上而下（gateway_service -> syscall），单遍左到右解析完备。
     # bench_gateway_pep（PEP 端到端基准）同一装配。
     if(${TEST_NAME} STREQUAL "test_gateway_pep_cache" OR
        ${TEST_NAME} STREQUAL "bench_gateway_pep")
         target_sources(${TEST_NAME} PRIVATE
-            ${GATEWAY_BIZ_SRC_DIR}/src/gateway_pep_cache.c
+            ${GATEWAY_DISPATCH_SRC_DIR}/src/gateway_dispatch_pep_cache.c
         )
         target_include_directories(${TEST_NAME} PRIVATE
             ${CJSON_INCLUDE_DIRS}
         )
         target_link_libraries(${TEST_NAME} PRIVATE
             airy_gateway_service
-            airy_gateway_biz
+            airy_gateway_dispatch
             airy_syscall
         )
     endif()
@@ -111,13 +111,14 @@ foreach(TEST_SRC ${TEST_SOURCES})
         target_link_libraries(${TEST_NAME} PRIVATE airy_security_dome)
     endif()
 
-    # svcdispatch e2e：SYS_SVC_CALL -> 钩子 -> gw_svc_call -> mock daemon。
-    # 被测面（gw_sys_svc_dispatch_* / gw_svc_call / 业务上下文）在服务库与
-    # 业务面产品件内，二者均直链。
+    # svcdispatch e2e：SYS_SVC_CALL -> 钩子 -> gateway_dispatch_svc_call
+    # -> mock daemon。被测面（gateway_dispatch_sys_svc_dispatch_* /
+    # gateway_dispatch_svc_call / 派发上下文）在服务库与派发面产品件内，
+    # 二者均直链。
     if(${TEST_NAME} STREQUAL "test_svcdispatch_e2e")
         target_link_libraries(${TEST_NAME} PRIVATE
             airy_gateway_service
-            airy_gateway_biz
+            airy_gateway_dispatch
         )
     endif()
 
@@ -129,8 +130,8 @@ foreach(TEST_SRC ${TEST_SOURCES})
         ${GATEWAY_INCLUDE_DIR}
         ${GATEWAY_SRC_DIR}
         ${GATEWAY_SRC_DIR}/gateway
-        # 0.1.19 刀H：业务面头面随产品件迁出
-        ${GATEWAY_BIZ_SRC_DIR}/include
+        # 0.1.19 刀H：派发面头面随产品件迁出
+        ${GATEWAY_DISPATCH_SRC_DIR}/include
         ${GATEWAY_SRC_DIR}/utils
         ${SYSCALL_INCLUDE_DIR}
         ${COREKERN_INCLUDE_DIR}

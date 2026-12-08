@@ -6,14 +6,14 @@
  * @brief E2E-1：svcdispatch 注入驱动的 gateway 翻译层端到端测试。
  *
  * 全链路（进程内跨层）：airy_sys_svc_call()（SYS_SVC_CALL 系统调用）
- *   -> gw_sys_svc_dispatch_init() 注入的派发钩子（gateway_biz_svcdispatch.c）
+ *   -> gateway_dispatch_sys_svc_dispatch_init() 注入的派发钩子（gateway_dispatch_svcdispatch.c）
  *   -> ns -> daemon 端点映射（含 legacy ns 整编 plugin->tool / info->monit）
- *   -> gw_svc_call()（gateway_biz_forward.c，Unix socket JSON-RPC 客户端）
+ *   -> gateway_dispatch_svc_call()（gateway_dispatch_forward.c，Unix socket JSON-RPC 客户端）
  *   -> 本测试内置 mock daemon（真实 accept/recv/send/close 往返）
  *   -> 完整 JSON-RPC 响应原文回传 *out_result。
  *
  * 架构判据：架构约束 2026-08-25 "必须走 syscall"；响应语义为完整响应
- * 原文（gw_svc_call 返回累积缓冲整体，gw_sys_svc_dispatch 原样透传）。
+ * 原文（gateway_dispatch_svc_call 返回累积缓冲整体，gateway_dispatch_sys_svc_dispatch 原样透传）。
  *
  * mock 端点用 "<ns>.srvc" 非 .sock 后缀，锁定本测试只覆盖 socket 翻译路径。
  *
@@ -22,7 +22,7 @@
 
 // @owner: team-B
 
-#include "gateway_biz_internal.h"
+#include "gateway_dispatch_internal.h"
 
 #include "svc_model_defaults.h"
 #include "syscalls.h"
@@ -95,7 +95,7 @@ static void mock_handle_conn(int fd)
     struct timeval tv = {MOCK_RESP_TIMEOUT_S, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
-    /* gw_svc_call send 不带 NUL：拼包至 cJSON_Parse 成功即为一个完整请求 */
+    /* gateway_dispatch_svc_call send 不带 NUL：拼包至 cJSON_Parse 成功即为一个完整请求 */
     char buf[8192];
     size_t used = 0;
     cJSON *root = NULL;
@@ -159,7 +159,7 @@ static void mock_handle_conn(int fd)
     }
     free(out);
     cJSON_Delete(root);
-    /* 回完即 close：gw_svc_call recv 循环 n<=0 break，EOF 即完整响应边界 */
+    /* 回完即 close：gateway_dispatch_svc_call recv 循环 n<=0 break，EOF 即完整响应边界 */
     close(fd);
 }
 
@@ -271,7 +271,7 @@ static void call_expect_ok(const char *ns, const char *method, const char *param
                         &hits),
               0);
     ASSERT_STREQ(got_method, expect_wire_method);
-    ASSERT_EQ(got_id, 1); /* gw_svc_call 内部请求 id 恒为 1 */
+    ASSERT_EQ(got_id, 1); /* gateway_dispatch_svc_call 内部请求 id 恒为 1 */
     (void)hits;
     cJSON_Delete(root);
     AIRY_FREE(out);
@@ -302,7 +302,7 @@ static void test_ns_trailing_dot(void)
 {
     TEST_BEGIN("svc_call_ns_trailing_dot");
     mock_reset();
-    /* gw_svc_sock_for_ns：'llm.' 与 'llm' 等价（尾点剥离） */
+    /* svc_sock_for_ns：'llm.' 与 'llm' 等价（尾点剥离） */
     call_expect_ok("llm.", "ping", "{}", "ping");
 }
 
@@ -360,7 +360,7 @@ static void test_unreachable_endpoint(void)
 {
     TEST_BEGIN("svc_call_unreachable_endpoint");
     mock_reset();
-    /* sched 端点指向不存在路径：connect 失败 → gw_svc_call NULL → rc!=0 */
+    /* sched 端点指向不存在路径：connect 失败 → gateway_dispatch_svc_call NULL → rc!=0 */
     call_expect_fail("sched", "plan", "{}");
 }
 
@@ -407,7 +407,7 @@ int main(void)
     }
 
     /* 栈上业务上下文：端点映射与 gateway_d 宿主注入等价 */
-    gateway_business_ctx_t ctx;
+    gateway_dispatch_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     snprintf(ctx.llm_sock_path, sizeof(ctx.llm_sock_path), "%s", g_path_llm);
     snprintf(ctx.tool_sock_path, sizeof(ctx.tool_sock_path), "%s", g_path_tool);
@@ -415,13 +415,13 @@ int main(void)
     snprintf(ctx.sched_sock_path, sizeof(ctx.sched_sock_path), "%s", g_path_sched);
     snprintf(ctx.default_model, sizeof(ctx.default_model), "%s", "test-model");
 
-    if (gw_sys_svc_dispatch_init(&ctx) != 0) {
+    if (gateway_dispatch_sys_svc_dispatch_init(&ctx) != 0) {
         printf("FATAL: svc dispatch hook inject failed\n");
         mock_stop();
         return 1;
     }
 
-    printf("== svcdispatch e2e (SYS_SVC_CALL -> hook -> gw_svc_call -> mock daemon) ==\n");
+    printf("== svcdispatch e2e (SYS_SVC_CALL -> hook -> gateway_dispatch_svc_call -> mock daemon) ==\n");
 
     test_llm_roundtrip();
     test_ns_trailing_dot();
@@ -434,7 +434,7 @@ int main(void)
     test_null_method();
 
     /* 清钩子后验证 syscall 层 fail-closed（第 10 用例） */
-    gw_sys_svc_dispatch_cleanup();
+    gateway_dispatch_sys_svc_dispatch_cleanup();
     test_after_cleanup();
 
     mock_stop();

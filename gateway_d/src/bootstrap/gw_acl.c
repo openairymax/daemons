@@ -24,14 +24,14 @@
  *        requires explicit authorization)
  *
  * External protocol requests use the unified identity "external" (see
- * gateway_business_handler.c):
+ * gateway_dispatch_handler.c):
  *   - fs_read/fs_write/fs_list basic tools allowed by default (do not block
  *     legitimate requests)
  *   - shell_run allowed by default (same as basic tools): gateway exposes
- *     shell_run as a tool schema to the LLM (GW_TOOLS_JSON); if denied by
- *     default, the LLM is ACL-blocked on first call, breaking the whole tool
- *     chain. To disable, set AIRY_GATEWAY_ACL_ALLOW_SHELL=false to deny
- *     explicitly (only "false"/"0" count as off; other values allow).
+ *     shell_run as a tool schema to the LLM; if denied by default, the LLM
+ *     is ACL-blocked on first call, breaking the whole tool chain. To
+ *     disable, set AIRY_GATEWAY_ACL_ALLOW_SHELL=false to deny explicitly
+ *     (only "false"/"0" count as off; other values allow).
  *
  * Must run after daemon_security initialization (daemon_dome_init_pep).
  */
