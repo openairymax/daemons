@@ -580,7 +580,9 @@ static int run_llm_round(run_ctx_t *r, cJSON **tool_calls)
          * 客户端把它渲染成「未知错误」。 */
         int ec = sr.error_code ? sr.error_code : lrc;
         const char *detail = sr.error_msg[0] ? sr.error_msg : airy_err_str(ec);
-        int transport = ec > 0 && airy_err_class_of(ec) == AIRY_ERR_CLASS_TRANSPORT;
+        /* 传输类错误码（断连/超时/拒连）是负值，不能按正数筛；
+         * 分类交给 airy_err_class_of 单一权威，避免整类被误判为配置错。 */
+        int transport = airy_err_class_of(ec) == AIRY_ERR_CLASS_TRANSPORT;
         if (!detail || !detail[0])
             detail = "no detail from provider";
         r->out->fail_transport = transport;
