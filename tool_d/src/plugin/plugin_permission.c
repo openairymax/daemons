@@ -165,11 +165,14 @@ plugin_permission_result_t plugin_permission_check(const char (*permissions)[64]
 
         if (g_permission.guard_ctx) {
             bool allowed = false;
-            int check_ret = safety_guard_check_permission(g_permission.guard_ctx, guard_type,
-                                                          g_permission.config.agent_id ?
-                                                              g_permission.config.agent_id :
-                                                              "tool_d",
-                                                          &allowed);
+            /* O-35：默认权限守卫改为 fail-closed，未显式授权即拒绝。插件清单
+             * 在加载前已逐项校验（未知名在 strict 下拒绝），且只从受管插件
+             * 目录加载，此处即上游授权判定，故显式置位 AUTHORIZED 通过守卫；
+             * 运行期工具调用的真实控制点仍是审批桥 RBAC。 */
+            int check_ret = safety_guard_check_permission_ex(
+                g_permission.guard_ctx, guard_type,
+                g_permission.config.agent_id ? g_permission.config.agent_id : "tool_d",
+                SAFETY_EVENT_FLAG_AUTHORIZED, &allowed);
 
             if (check_ret != 0 || !allowed) {
                 AIRY_LOG_WARN("PluginPermission: permission '%s' denied "
