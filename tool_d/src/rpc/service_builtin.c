@@ -184,6 +184,8 @@ void register_builtin_tools(tool_service_t *svc)
         {"cwd", "{\"type\":\"string\"}", 0},
         /* C-24：默认严格（set -e + pipefail），传 false 回退旧语义。 */
         {"shell_strict", "{\"type\":\"boolean\"}", 0},
+        /* privileged=true：走 priv_exec 同一白名单与审计（见 builtin_priv.c）。 */
+        {"privileged", "{\"type\":\"boolean\"}", 0},
     };
     static tool_param_t fs_list_params[] = {
         {"path", "{\"type\":\"string\"}", 0},

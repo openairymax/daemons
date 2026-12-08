@@ -280,6 +280,66 @@ int priv_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
     return btool_finish(res, out, exit_code, "Privileged command");
 }
 
+/* shell_run(privileged=true)：只接受单条简单命令。按空白切分后剥离开头
+ * 的 sudo 与其选项，首 token 必须是白名单短名，其余原样作为 argv。命令
+ * 不交给 shell；引号、管道、重定向、链式与变量展开在参数字符集校验阶段
+ * 即被拒，故这里不做词法解释，避免在工具层复刻一个易错的 shell 解析器。 */
+int priv_run_command(const char *command, uint32_t timeout_ms, tool_result_t *res)
+{
+    if (!res)
+        return AIRY_ERR_INVALID_PARAM;
+    if (!command || !command[0])
+        return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing string parameter: command");
+    if (strlen(command) >= PRIV_CMD_MAX)
+        return btool_fail(res, AIRY_ERR_EXEC_ARGS, "Privileged command too long");
+
+    char buf[PRIV_CMD_MAX];
+    AIRY_MEMCPY(buf, command, strlen(command) + 1);
+
+    char *tok[PRIV_MAX_ARGS + 2];
+    int nt = 0;
+    char *save = NULL;
+    for (char *p = strtok_r(buf, " \t", &save); p; p = strtok_r(NULL, " \t", &save)) {
+        if (nt >= (int)(sizeof(tok) / sizeof(tok[0])))
+            return btool_fail(res, AIRY_ERR_EXEC_ARGS, "Too many arguments (max %d)",
+                              PRIV_MAX_ARGS);
+        tok[nt++] = p;
+    }
+
+    int first = 0;
+    if (nt > 0 && strcmp(tok[0], "sudo") == 0) {
+        first = 1;
+        while (first < nt && tok[first][0] == '-')
+            ++first;
+    }
+    if (first >= nt)
+        return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing program in privileged command");
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON *args = root ? cJSON_AddArrayToObject(root, "args") : NULL;
+    if (!root || !args) {
+        cJSON_Delete(root);
+        return btool_fail(res, AIRY_ERR_OUT_OF_MEMORY, "Out of memory");
+    }
+    cJSON_AddStringToObject(root, "program", tok[first]);
+    for (int i = first + 1; i < nt; ++i) {
+        cJSON *it = cJSON_CreateString(tok[i]);
+        if (!it) {
+            cJSON_Delete(root);
+            return btool_fail(res, AIRY_ERR_OUT_OF_MEMORY, "Out of memory");
+        }
+        cJSON_AddItemToArray(args, it);
+    }
+
+    char *json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!json)
+        return btool_fail(res, AIRY_ERR_OUT_OF_MEMORY, "Out of memory");
+    int rc = priv_exec_tool(json, timeout_ms, res);
+    AIRY_FREE(json);
+    return rc;
+}
+
 #else /* _WIN32 */
 
 int priv_enabled(void)
@@ -312,6 +372,16 @@ void priv_plan_free(priv_plan_t *plan)
 int priv_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     (void)params_json;
+    (void)timeout_ms;
+    if (!res)
+        return AIRY_ERR_INVALID_PARAM;
+    return btool_fail(res, AIRY_ERR_EXEC_PERMISSION,
+                      "Privileged exec channel is unavailable on this platform");
+}
+
+int priv_run_command(const char *command, uint32_t timeout_ms, tool_result_t *res)
+{
+    (void)command;
     (void)timeout_ms;
     if (!res)
         return AIRY_ERR_INVALID_PARAM;

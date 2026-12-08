@@ -37,6 +37,8 @@ extern "C" {
 #define PRIV_MAX_ARGS 32
 #define PRIV_ARG_MAX_LEN 256
 #define PRIV_PROG_MAX_LEN 128
+/* shell_run 以 privileged=true 传入的整条命令上界：单条简单命令远小于此。 */
+#define PRIV_CMD_MAX 512
 
 /* 程序族决定参数形状：包管理器验收子命令与包名，服务管理器验收
  * 单元名与动作。族内程序共用同一套校验器，族间不共享。 */
@@ -79,6 +81,11 @@ void priv_plan_free(priv_plan_t *plan);
  * 拒绝路径统一返回 AIRY_ERR_EXEC_PERMISSION；执行结果按
  * builtin_proc_capture 的成功/失败口径回填 err_code 与 exit_code。 */
 int priv_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res);
+
+/* shell_run(privileged=true) 的入口：把单条简单命令切成 program + argv，
+ * 再交给同一条 priv_exec 通道（白名单、参数校验、审计完全一致）。不做
+ * shell 解析，含引号/管道/重定向/链式/变量的命令由参数字符集校验拒绝。 */
+int priv_run_command(const char *command, uint32_t timeout_ms, tool_result_t *res);
 
 #ifdef __cplusplus
 }

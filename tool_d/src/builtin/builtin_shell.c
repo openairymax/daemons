@@ -16,6 +16,7 @@
 #include "builtin/builtin_compat_internal.h"
 #include "builtin/builtin_envcheck_internal.h"
 #include "builtin/builtin_exec_internal.h"
+#include "builtin/builtin_priv_internal.h"
 
 void builtin_append_trunc_mark(char *buf, size_t cap, size_t len, const char *mark)
 {
@@ -355,6 +356,10 @@ int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
     cJSON *cmd = cJSON_GetObjectItem(root, "command");
     if (!cJSON_IsString(cmd) || !cmd->valuestring || !cmd->valuestring[0])
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing string parameter: command");
+    /* privileged=true：命令改走 priv_exec 同一白名单与审计（无沙箱子进程），
+     * 只接受单条简单命令；其余参数（cwd/strict）在特权通道不适用。 */
+    if (cJSON_IsTrue(cJSON_GetObjectItem(root, "privileged")))
+        return priv_run_command(cmd->valuestring, timeout_ms, res);
     /* Optional working directory: when set, the child process chdir()s into
      * it before executing so relative paths in the command resolve against
      * the task workspace (base.py injects the runner workspace_dir). */
