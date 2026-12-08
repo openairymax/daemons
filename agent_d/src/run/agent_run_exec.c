@@ -48,7 +48,7 @@ typedef struct {
     const char *agent_file;
     const char *session_id;
     const agent_run_event_sink_t *sink;
-    int rounds;                 /* 请求轮次预算（<=0 由策略缺省） */
+    int rounds;                 /* 请求轮次预算（<=0 不设上限，N-7） */
     const char *resume_token;   /* 入参续跑令牌（借用，可 NULL） */
     const agent_run_task_meta_t *task; /* task.submit 元数据（借用，可 NULL） */
     char *resume_out;           /* 本轮生成的续跑令牌（自持有，可 NULL） */
@@ -798,16 +798,11 @@ static void run_criteria_prepare(run_ctx_t *c, const cJSON *plan)
     c->criteria = criteria_from_plan(plan);
 }
 
-/* D-10：失败载荷唯一装配点。code 原样保留，分层只补语义字段与建议动作。 */
-static cJSON *run_fail_obj(const run_ctx_t *c)
+/* D-10：失败归因单点。run_fail_obj 与 stop_reason 共用，避免两处词表分叉。 */
+static agent_fail_desc_t run_fail_desc(const run_ctx_t *c)
 {
     agent_fail_desc_t d = agent_fail_desc(c->rc, c->fail_denied);
-    cJSON *f = cJSON_CreateObject();
-    const cJSON *id = c->spec_owned ? cJSON_GetObjectItem(c->spec_owned, "id") : NULL;
-    const char *node = c->fail_node[0] ? c->fail_node : "agent_d";
 
-    if (!f)
-        return NULL;
     /* 上游失败按实际错误类别再细分：只有传输层才说「不可达」；可达但被拒
      * （鉴权/模型名/配额/5xx）归 provider_error 且不可原样重试，避免把配置
      * 错误误导成网络故障。 */
@@ -823,6 +818,33 @@ static cJSON *run_fail_obj(const run_ctx_t *c)
             d.next_action = AIRY_RS_NEXT_INSPECT;
         }
     }
+    return d;
+}
+
+/* N-7：一次 run 为什么结束。result / run_end / error 三处同源；done 与
+ * cancelled 之外的取值一律落在 AIRY_RS_REASON_* 词表，rounds_limit 只表示
+ * 调用方或策略显式给了轮次上限并到点。 */
+static const char *run_stop_reason(const run_ctx_t *c)
+{
+    if (c->cancelled)
+        return AIRY_RS_STOP_CANCELLED;
+    if (c->rc == 0)
+        return AIRY_RS_STOP_DONE;
+    if (c->rc == AIRY_EBUDGET && c->rounds_limit > 0)
+        return AIRY_RS_STOP_ROUNDS;
+    return run_fail_desc(c).reason;
+}
+
+/* D-10：失败载荷唯一装配点。code 原样保留，分层只补语义字段与建议动作。 */
+static cJSON *run_fail_obj(const run_ctx_t *c)
+{
+    agent_fail_desc_t d = run_fail_desc(c);
+    cJSON *f = cJSON_CreateObject();
+    const cJSON *id = c->spec_owned ? cJSON_GetObjectItem(c->spec_owned, "id") : NULL;
+    const char *node = c->fail_node[0] ? c->fail_node : "agent_d";
+
+    if (!f)
+        return NULL;
     if (!c->fail_node[0] && cJSON_IsString(id) && id->valuestring[0])
         node = id->valuestring;
     cJSON_AddStringToObject(f, AIRY_RS_K_ORIGIN, d.origin);
@@ -910,6 +932,7 @@ static cJSON *run_fill(run_ctx_t *c)
         cJSON_AddItemToObject(result, AIRY_RS_K_USAGE, usage);
     cJSON_AddNumberToObject(result, AIRY_RS_K_ROUNDS_USED, c->rounds_used);
     cJSON_AddNumberToObject(result, AIRY_RS_K_ROUNDS_LIMIT, c->rounds_limit);
+    cJSON_AddStringToObject(result, AIRY_RS_K_STOP_REASON, run_stop_reason(c));
     if (c->resume_out) {
         cJSON_AddStringToObject(result, AIRY_RS_K_RESUME_TOKEN, c->resume_out);
         AIRY_FREE(c->resume_out);
@@ -997,6 +1020,7 @@ static void run_tail(run_ctx_t *c, const cJSON *res)
         cJSON_AddNumberToObject(end, AIRY_RS_K_USE_TICKS, (double)c->tokens);
         cJSON_AddNumberToObject(end, AIRY_RS_K_ROUNDS_USED, c->rounds_used);
         cJSON_AddNumberToObject(end, AIRY_RS_K_ROUNDS_LIMIT, c->rounds_limit);
+        cJSON_AddStringToObject(end, AIRY_RS_K_STOP_REASON, run_stop_reason(c));
         if (resumable)
             cJSON_AddStringToObject(end, AIRY_RS_K_RESUME_TOKEN, rt->valuestring);
         /* C-17：复核证据随终态帧下发（成功亦包含 ok=true），客户端据此
@@ -1032,6 +1056,7 @@ static void run_tail(run_ctx_t *c, const cJSON *res)
             cJSON_AddBoolToObject(err, AIRY_RS_K_RECOVER, 1);
             cJSON_AddNumberToObject(err, AIRY_RS_K_ROUNDS_USED, c->rounds_used);
             cJSON_AddNumberToObject(err, AIRY_RS_K_ROUNDS_LIMIT, c->rounds_limit);
+            cJSON_AddStringToObject(err, AIRY_RS_K_STOP_REASON, run_stop_reason(c));
             if (resumable)
                 cJSON_AddStringToObject(err, AIRY_RS_K_RESUME_TOKEN, rt->valuestring);
             cJSON *fail = run_fail_obj(c);

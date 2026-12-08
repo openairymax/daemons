@@ -36,21 +36,17 @@
 /* 增量上屏的栈缓冲上限：常见逐字/逐片增量远小于此值，超限走堆。 */
 #define RUN_DELTA_STACK 1024
 
-/* 轮次预算解析：请求值优先；未给则读策略面环境变量；再缺省 8；
- * 最后夹取到机制硬上限 32。策略只能收紧或放宽到上限，不能突破。 */
+/* 轮次预算解析（N-7）：请求值优先；未给则读策略面环境变量；两者皆无则
+ * 返回 0，表示不设上限、续跑至完成。机制不夹取，安全阀由熔断与取消承担。 */
 int rounds_resolve(int requested)
 {
     int n = requested;
-    if (n <= 0) {
-        const char *env = getenv("AIRY_AGENT_TOOL_ROUNDS");
-        if (env && *env)
-            n = atoi(env);
-    }
-    if (n <= 0)
-        n = AGENT_RUN_ROUNDS_DEFAULT;
-    if (n > AGENT_RUN_ROUNDS_MAX)
-        n = AGENT_RUN_ROUNDS_MAX;
-    return n;
+    if (n > 0)
+        return n;
+    const char *env = getenv("AIRY_AGENT_TOOL_ROUNDS");
+    if (env && *env)
+        n = atoi(env);
+    return n > 0 ? n : 0;
 }
 
 /* D-10：按原始退出码分类失败。只描述语义，不改码；retryable 表示原样重发
@@ -1293,7 +1289,8 @@ int agent_run_tool_loop(const agent_run_loop_args_t *args, agent_run_loop_result
     const int limit = rounds_resolve(args->rounds);
     out->rounds_limit = limit;
     int used = 0;
-    for (int i = 0; i < limit; i++) {
+    /* limit<=0 即不设上限：仅熔断、取消或调用方显式上限可终止。 */
+    for (int i = 0; limit <= 0 || i < limit; i++) {
         used = i + 1;
         /* 边界检查点与令牌复用同一轮次口径：先更新产物再进轮。 */
         out->rounds_used = used;

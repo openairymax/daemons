@@ -108,7 +108,7 @@ typedef struct {
     uint64_t llm_ms;   /* LLM 段累计耗时 */
     uint64_t tool_ms;  /* 工具段累计耗时 */
     int rounds_used;   /* 本轮实际消耗轮次 */
-    int rounds_limit;  /* 本轮生效轮次上限 */
+    int rounds_limit;  /* 本轮生效轮次上限；0 表示不设上限（N-7） */
     char fail_node[128]; /* 熔断工具 id（D-10 affected_node），无熔断为空 */
     int fail_denied;     /* D-10：失败前出现过审批/策略拒绝 */
     /* 上游失败明细（LLM 传输错误 / 'E' 帧码与文案）：终态错误帧优先采用，
