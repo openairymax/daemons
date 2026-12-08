@@ -30,8 +30,9 @@
 #ifdef GATEWAY_HAS_HTTP2
 #include "http2_gateway.h"
 #endif
-/* 入口鉴权纯策略（0.1.15 WS-2 T-11a bind 侧 fail-closed） */
-#include "gateway/gateway_auth.h"
+/* 入口鉴权纯策略（0.1.15 WS-2 T-11a bind 侧 fail-closed）。
+ * 鉴权头随 src/gateway 分层迁入 auth/，按 gateway/src 根解析。 */
+#include "gateway/auth/gateway_auth.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
