@@ -378,7 +378,7 @@ static think_service_t *think_init_eng(think_service_t *svc,
     cfg.feedback_user_data = svc;
     cfg.perf_light = config ? config->perf_light : 0;
 
-    ce = airy_cognition_create_ex_take(&cfg, plan_strat, NULL, NULL, &svc->engine);
+    ce = airy_cognition_create_ex_take(&cfg, plan_strat, NULL, &svc->engine);
     if (ce != AIRY_SUCCESS || !svc->engine) {
         SVC_LOG_ERROR("ThinkDual: cognition engine create failed (err=%d)", (int)ce);
         think_svc_drop(svc);
