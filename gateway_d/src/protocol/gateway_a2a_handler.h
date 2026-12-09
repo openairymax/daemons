@@ -23,11 +23,14 @@ typedef struct {
 /* 默认 agent card：agent_url 为对外广告地址（策略面契约），非网关内部
  * 监听口——TCP 监听口是 SSoT AIRY_PORT_GATEWAY_HTTP（私有带）；对外
  * 映射 8080:2027 由部署层固定，故此处保留公网侧 8080 不复刻监听口。 */
+/* 能力位按实际路由如实声明：本网关只提供 agent-card 与 tasks/send
+ * （task/delegate）同步执行，无流式、推送、协商、多轮与状态迁移端点，
+ * 故仅置 taskExecution（bit0）。0x3F 会把未实现的能力广告给对端。 */
 #define GW_A2A_HANDLER_CONFIG_DEFAULTS         \
     {.agent_name = "agentrt-a2a",              \
      .agent_version = "0.3.0",                 \
      .agent_url = "http://localhost:8080/a2a", \
-     .capabilities = 0x3F,                     \
+     .capabilities = 0x01,                     \
      .default_timeout_ms = 60000}
 
 typedef int (*gw_a2a_task_exec_fn)(const char *task_id, const char *task_type,

@@ -23,10 +23,13 @@ typedef struct {
     bool enable_sampling;
 } gw_mcp_server_config_t;
 
+/* 能力位按实际方法表如实声明：tools（list/call）与 resources
+ * （list/read）两族有路由，prompts/logging/sampling/experimental 均无，
+ * 故置 0x03 而非 0x3F。 */
 #define GW_MCP_SERVER_CONFIG_DEFAULTS  \
     {.server_name = "agentrt-gateway", \
      .server_version = AIRYRT_VERSION,  \
-     .capabilities = 0x3F,             \
+     .capabilities = 0x03,             \
      .default_timeout_ms = 30000,      \
      .enable_progress = true,          \
      .enable_cancellation = true,      \
