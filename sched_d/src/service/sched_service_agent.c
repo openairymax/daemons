@@ -349,13 +349,26 @@ int sched_service_get_stats(sched_service_t *service, void **stats)
         return AIRY_ERR_OUT_OF_MEMORY;
     }
 
+    size_t pending = 0;
+    size_t running = 0;
+    airy_mtx_lock(&service->lock);
+    for (size_t i = 0; i < service->task_count; i++) {
+        if (service->tasks[i]->status == SCHED_TASK_STATUS_PENDING)
+            pending++;
+        else if (service->tasks[i]->status == SCHED_TASK_STATUS_RUNNING)
+            running++;
+    }
+
     snprintf(json_stats, 512,
-             "{\"agent_count\":%zu,\"total_tasks\":%llu,\"success_rate\":\"%.2f\",\"strategy\":%d}",
-             service->agent_count, (unsigned long long)service->total_tasks_scheduled,
+             "{\"agent_count\":%zu,\"total_tasks\":%llu,\"pending\":%zu,\"running\":%zu,"
+             "\"success_rate\":\"%.2f\",\"strategy\":%d}",
+             service->agent_count, (unsigned long long)service->total_tasks_scheduled, pending,
+             running,
              service->total_tasks_scheduled > 0 ?
                  (float)service->total_success / (float)service->total_tasks_scheduled :
                  0.0f,
              service->config.strategy);
+    airy_mtx_unlock(&service->lock);
 
     *stats = json_stats;
     return 0;
