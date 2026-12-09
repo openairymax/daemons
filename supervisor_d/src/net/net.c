@@ -124,6 +124,15 @@ int sup_uds_bind(const char *path, int backlog, int mode)
     fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0)
         return -1;
+    /* 控制口监听 fd 不得被 spawn 出的 daemon 继承：否则孙进程持有一份
+     * 监听引用，supervisor 重启时 bind 仍被占用，且多实例会共享同一
+     * 接受队列造成串话。 */
+    if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+        int saved = errno;
+        close(fd);
+        errno = saved;
+        return -1;
+    }
     unlink(path);
     if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         /* bind 失败时节点不属于本进程：可能是并发接管者刚绑定成功，
