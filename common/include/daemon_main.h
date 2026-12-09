@@ -35,6 +35,7 @@
 
 #include <cjson_helpers.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -360,6 +361,7 @@ typedef struct {
     int method_total;       /* 注册方法数日志（含协议保留 shutdown） */
     /* DAEMON_DECLARE_COMMON 符号面（main.c 内 static，地址传入） */
     airy_mtx_t *running_lock;
+    atomic_int *running;    /* 停止标志；信号可能在事件驱动就绪前到达 */
     void (*signal_handler)(int);
     void (*log_toggle)(int);
     void (*print_usage)(const char *);
@@ -446,6 +448,7 @@ typedef struct {
     .tags = (tags_),                                                           \
     .method_total = (method_total_),                                           \
     .running_lock = &g_running_lock_##daemon_,                                 \
+    .running = &g_running_##daemon_,                                           \
     .signal_handler = signal_handler_##daemon_,                                \
     .log_toggle = svc_log_toggle_handler_##daemon_,                            \
     .print_usage = print_usage_##daemon_,                                      \
