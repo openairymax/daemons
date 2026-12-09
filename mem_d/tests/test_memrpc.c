@@ -33,16 +33,36 @@ int main(void)
 #else /* POSIX */
 
 #include <signal.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 static char g_home[512];
 static pid_t g_daemon = -1;
 
+/* 套接字文件在 bind 后、listen 前就已存在：只查文件会让测试在服务尚
+ * 未受理连接时就开始 RPC（高并发下必现 Connection refused）。改为同时
+ * 探测 connect，确认监听队列已经接受连接。 */
 static int t_wait_socket(const char *path)
 {
     for (int i = 0; i < 100; i++) {
-        if (access(path, F_OK) == 0)
+        if (access(path, F_OK) != 0) {
+            usleep(100 * 1000);
+            continue;
+        }
+        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0) {
+            usleep(100 * 1000);
+            continue;
+        }
+        struct sockaddr_un addr;
+        __builtin_memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
+        int rc = connect(fd, (struct sockaddr *)&addr, sizeof(addr));
+        close(fd);
+        if (rc == 0)
             return 0;
         usleep(100 * 1000);
     }
