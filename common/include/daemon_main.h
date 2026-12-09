@@ -35,7 +35,6 @@
 
 #include <cjson_helpers.h>
 #include <signal.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,7 +58,7 @@ extern "C" {
  * @param DEFAULT_TCP_PORT  TCP 端口符号（SSoT 引用，仅 --help 文案用）
  *
  * Generates variables:
- *   - static atomic_int g_running = 1
+ *   - static volatile sig_atomic_t g_running = 1
  *   - static airy_mtx_t g_running_lock
  *   - static method_dispatcher_t *g_dispatcher = NULL
  *   - static daemon_event_driver_t *g_event_driver = NULL
@@ -93,7 +92,7 @@ extern "C" {
 
 #define DAEMON_DECLARE_COMMON(daemon_name, daemon_cname, DEFAULT_TCP_PORT)                                         \
                                                                                                                    \
-    static atomic_int g_running_##daemon_name = 1;                                                                 \
+    static volatile sig_atomic_t g_running_##daemon_name = 1;                                                      \
     static airy_mtx_t g_running_lock_##daemon_name;                                                                \
     static method_dispatcher_t *g_dispatcher_##daemon_name = NULL;                                                 \
     static daemon_event_driver_t *g_event_driver_##daemon_name = NULL;                                             \
@@ -106,7 +105,7 @@ extern "C" {
          * no logging calls - only an atomic flag set plus eventfd async-   \
          * safe wakeup, avoiding deadlock with the logging lock on exit.    \
          * daemon_event_driver_stop_async keeps the path purely async-safe.*/\
-        atomic_store_explicit(&g_running_##daemon_name, 0, memory_order_seq_cst);                                  \
+        g_running_##daemon_name = 0;                                                                               \
         if (g_event_driver_##daemon_name)                                                                          \
             daemon_event_driver_stop_async(g_event_driver_##daemon_name);                                          \
         /* Key-point trace: signal received (write is async-signal-safe,     \
@@ -253,7 +252,7 @@ extern "C" {
         (void)params;                                                                    \
         /* Same as the signal handler: atomic flag + event-driver async-   \
          * wakeup (async-signal-safe path)                                  */          \
-        atomic_store_explicit(&g_running_##daemon_name, 0, memory_order_seq_cst);        \
+        g_running_##daemon_name = 0;                                                     \
         if (g_event_driver_##daemon_name)                                                \
             daemon_event_driver_stop_async(g_event_driver_##daemon_name);                \
         cJSON *result = cJSON_CreateObject();                                            \
@@ -361,7 +360,7 @@ typedef struct {
     int method_total;       /* 注册方法数日志（含协议保留 shutdown） */
     /* DAEMON_DECLARE_COMMON 符号面（main.c 内 static，地址传入） */
     airy_mtx_t *running_lock;
-    atomic_int *running;    /* 停止标志；信号可能在事件驱动就绪前到达 */
+    volatile sig_atomic_t *running; /* 停止标志；信号可能在事件驱动就绪前到达 */
     void (*signal_handler)(int);
     void (*log_toggle)(int);
     void (*print_usage)(const char *);

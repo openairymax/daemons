@@ -448,7 +448,7 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     /* 信号可能在事件驱动创建之前到达：此时 signal_handler 只置了停止标
      * 志、没有可唤醒的驱动，若照常进入 run 会永久阻塞。启动完成前再查
      * 一次停止标志，已请求停止则跳过事件循环直接走清理链。 */
-    if (boot->running && !atomic_load_explicit(boot->running, memory_order_seq_cst)) {
+    if (boot->running && *boot->running == 0) {
         SVC_LOG_WARN("Stop requested during startup; skipping the event loop");
     } else {
         SVC_LOG_INFO("%s service running (event-driven mode)", boot->cname);
