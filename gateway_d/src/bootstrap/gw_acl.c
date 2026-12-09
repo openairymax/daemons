@@ -24,7 +24,7 @@
  *        requires explicit authorization)
  *
  * External protocol requests use the unified identity "external" (see
- * gateway_business_handler.c). 只读/低风险能力默认放行，写文件与执行命令
+ * gateway_dispatch_handler.c). 只读/低风险能力默认放行，写文件与执行命令
  * 默认拒绝：external 身份未经认证，默认授予 fs_write/shell_run 等于把
  * 任意远端请求提升为宿主写入与命令执行。需要时由部署方显式打开：
  *   - AIRY_GATEWAY_ACL_ALLOW_WRITE=true|1

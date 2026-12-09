@@ -32,7 +32,7 @@ extern "C" {
 #define NOTIFY_D_MAX_CLIENTS 128
 #define NOTIFY_D_MAX_SUBSCRIPTIONS 512
 /* SSE 心跳间隔（秒）：须显著小于 gateway PEP epoch watch 的 60s 空闲
- * 超时（gateway_pep_cache.c idle>=12 × 5s poll），否则 watch 每 60s
+ * 超时（gateway_dispatch_pep_cache.c idle>=12 × 5s poll），否则 watch 每 60s
  * 必断线重连一次（v0.1.12 实机日志 203 次断线的根因）。 */
 #define NOTIFY_D_SSE_PING_INTERVAL 25
 

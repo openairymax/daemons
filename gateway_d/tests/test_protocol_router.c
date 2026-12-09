@@ -265,7 +265,7 @@ static void test_detect_llm_api_by_path(void)
  *
  * The HTTP transport wraps the body in gateway_http_request_t. Verify the
  * magic byte pattern is distinct from plain JSON bodies (which start with
- * '{'/'['), so gateway_protocol_entry can disambiguate the two shapes.
+ * '{'/'['), so gateway_dispatch_protocol_entry can disambiguate the two shapes.
  */
 static void test_http_request_magic(void)
 {

@@ -40,7 +40,7 @@
 extern "C" {
 #endif
 
-/* ---- 会话注册表（原 gateway_biz_agent_session.c gw_active_* 迁移） ---- */
+/* ---- 会话注册表（原 gateway_dispatch_agent_session.c gw_active_* 迁移） ---- */
 
 #define AGENT_RUN_SESSION_ID_LEN 64
 /* 工具环轮次策略（N-7）见 agent_run_loop.h：AGENT_RUN_ROUNDS_AUTO 随循环域。 */

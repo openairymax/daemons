@@ -14,7 +14,7 @@
 #include "atomic_compat.h"
 
 #include "gateway_service.h"
-#include "gateway_business_handler.h"
+#include "gateway_dispatch_handler.h"
 #include "gateway_d_internal.h"
 #include "logging.h"
 #include "daemon_platform_ext.h"
@@ -30,8 +30,8 @@
 
 static gateway_service_t g_service = NULL;
 static atomic_int g_running = 1;
-static gateway_business_ctx_t *g_biz_ctx = NULL;
-static gateway_entry_ctx_t g_entry_ctx;
+static gateway_dispatch_ctx_t *g_biz_ctx = NULL;
+static gateway_dispatch_entry_ctx_t g_entry_ctx;
 static gw_proto_router_t *g_proto_router = NULL;
 
 /* 主循环：服务意外停止即退出；否则按秒心跳。 */

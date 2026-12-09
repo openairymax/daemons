@@ -79,7 +79,7 @@ int agent_read_line_timeout_ex(int fd, char *buf, size_t buf_size, int timeout_s
 /* 0.1.21 D1：exec 前关闭 3 号以上的全部描述符。守护的 RPC 连接/监听 fd
  * 已置 FD_CLOEXEC，这里再兜底扫一遍，确保任何来源的 fd 都不会泄漏给 agent
  * 子进程——否则守护关闭本端后对端永远等不到 EOF，以 EOF 判完成的客户端
- * （gateway gw_svc_call）会在 agent.spawn/invoke 上挂到子进程退出。
+ * （gateway gateway_dispatch_svc_call）会在 agent.spawn/invoke 上挂到子进程退出。
  * 0/1/2 此时已分别 dup2 为子进程的 stdin/stdout/stderr。
  * max_fd 由父进程在 fork 前用 sysconf 取得：sysconf 不是 async-signal-safe，
  * 不能在 fork 后的子进程里调用。 */

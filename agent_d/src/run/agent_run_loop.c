@@ -5,7 +5,7 @@
  * @file agent_run_loop.c
  * @brief Agent run 工具循环（ReAct，M1-1a 引擎下沉）。
  *
- * 自 gateway_biz_llm.c 迁移：LLM complete_stream -> 增量正文即时上屏 +
+ * 自 gateway_dispatch_llm.c 迁移：LLM complete_stream -> 增量正文即时上屏 +
  * tool_calls -> tool_d 执行 -> 回填上下文 -> 继续。工具 schema 单一权威经
  * commons 契约层（airy_tool_schema.h）获取；llm_d/tool_d 经
  * daemon_rpc_client 直连；RS 分帧解析由 agent_run_stream.c 承担。
