@@ -280,15 +280,18 @@ int mem_service_write(mem_service_t *svc, const mem_write_request_t *req, char *
     /* Persist before publishing the record: if the JSONL store cannot take
      * it, the caller must see the failure instead of a write that only
      * exists in volatile memory (O-61). */
-    int rc = mem_persist_append_record(svc, rec);
+    int rc = hindex_put(&svc->record_index, rec->record_id, idx);
     if (rc != AIRY_SUCCESS) {
+        mem_df_remove_doc(&svc->df_table, &rec->vec);
         mem_rec_release(rec);
         airy_mtx_unlock(&svc->lock);
         return rc;
     }
 
-    rc = hindex_put(&svc->record_index, rec->record_id, idx);
+    rc = mem_persist_append_record(svc, rec);
     if (rc != AIRY_SUCCESS) {
+        hindex_del(&svc->record_index, rec->record_id);
+        mem_df_remove_doc(&svc->df_table, &rec->vec);
         mem_rec_release(rec);
         airy_mtx_unlock(&svc->lock);
         return rc;
