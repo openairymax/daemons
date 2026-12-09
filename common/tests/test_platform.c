@@ -18,17 +18,22 @@ static void test_platform_detection(void)
 {
     printf("  test_platform_detection...\n");
 
+    int detected = 0;
 #if defined(AIRY_PLATFORM_WINDOWS)
     printf("    Running on Windows\n");
-#elif defined(AIRY_PLATFORM_LINUX)
+    detected++;
+#endif
+#if defined(AIRY_PLATFORM_LINUX)
     printf("    Running on Linux\n");
-#elif defined(AIRY_PLATFORM_MACOS)
+    detected++;
+#endif
+#if defined(AIRY_PLATFORM_MACOS)
     printf("    Running on macOS\n");
-#else
-    printf("    Unknown platform\n");
+    detected++;
 #endif
 
-    assert(1);
+    /* 契约：平台判定宏必须恰好命中一个，否则无法确定平台专属路径。 */
+    assert(detected == 1);
     printf("    PASSED\n");
 }
 

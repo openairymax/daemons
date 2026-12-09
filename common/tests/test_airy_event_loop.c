@@ -103,11 +103,11 @@ static void test_create_default(void)
 
 static void test_create_zero_events(void)
 {
-    TEST("Create with zero max_events");
+    TEST("Create with zero max_events falls back to default");
     airy_event_loop_t *loop = airy_event_loop_create(0);
-    ASSERT(loop != NULL || loop == NULL, "create with 0 should not crash");
-    if (loop)
-        airy_event_loop_destroy(loop);
+    ASSERT(loop != NULL, "max_events<=0 falls back to default capacity");
+    ASSERT(airy_event_loop_get_fd_count(loop) == 0, "fresh loop watches no fds");
+    airy_event_loop_destroy(loop);
     PASS();
 }
 

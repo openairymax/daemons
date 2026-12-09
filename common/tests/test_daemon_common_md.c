@@ -66,7 +66,7 @@ void test_md_not_found(void)
     cJSON_AddNumberToObject(req, "id", 99);
 
     int ret = method_dispatcher_dispatch(disp, req, NULL, NULL);
-    TEST_ASSERT(ret != 0 || ret == 0, "未注册方法返回错误或使用error_fn");
+    TEST_ASSERT_EQ(ret, AIRY_ERR_NOT_FOUND, "未注册方法返回 AIRY_ERR_NOT_FOUND");
 
     TEST_ASSERT_EQ(g_dispatch_called, 0, "未注册方法的handler未被调用");
 
@@ -98,8 +98,8 @@ void test_md_multiple_methods(void)
     method_dispatcher_dispatch(disp, req_a, NULL, NULL);
     method_dispatcher_dispatch(disp, req_b, NULL, NULL);
 
-    TEST_ASSERT(g_md_call_a >= 0 && g_md_call_a <= 1, "handler_a 调用次数合理");
-    TEST_ASSERT(g_md_call_b >= 0 && g_md_call_b <= 1, "handler_b 调用次数合理");
+    TEST_ASSERT_EQ(g_md_call_a, 1, "handler_a 恰好被调用1次");
+    TEST_ASSERT_EQ(g_md_call_b, 1, "handler_b 恰好被调用1次");
 
     cJSON_Delete(req_a);
     cJSON_Delete(req_b);
