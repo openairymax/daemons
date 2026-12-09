@@ -21,7 +21,7 @@
 #include "gateway_dispatch_cap_registry.h"
 
 #include "gateway_dispatch_internal.h"
-#include "gateway_policy.h"
+#include "gateway_dispatch_policy.h"
 
 #include <stdio.h>
 #include <stdlib.h>
