@@ -276,6 +276,11 @@ int daemon_audit_log_event(const char *service_name, const char *operation, cons
  *
  * @ownership All parameters: caller retains ownership, function copies internally
  *
+ * @note Actions semantics: rules registered through this convenience API
+ *       always grant ALL operations on the resource. The same default
+ *       applies to YAML rules without an "actions" section; the parser
+ *       logs a warning there so the broad grant stays auditable.
+ *
  * @example
  * @code
  * // Grant agent-001 permission to execute file_read

@@ -46,6 +46,56 @@ static void log_if_slow(const char *op, uint64_t t0, const char *agent_id)
                      (unsigned long long)elapsed, (long long)slow_us, agent_id ? agent_id : "-");
 }
 
+/* 从 spec 取 role，缺省回落 agent_id/unknown。 */
+static void sched_role(const char *spec_str, const char *agent_id, char *role, size_t cap)
+{
+    role[0] = '\0';
+    cJSON *spec = cJSON_Parse(spec_str);
+    if (spec) {
+        cJSON *r = cJSON_GetObjectItem(spec, "role");
+        if (cJSON_IsString(r) && r->valuestring && *r->valuestring)
+            snprintf(role, cap, "%s", r->valuestring);
+        cJSON_Delete(spec);
+    }
+    if (role[0] == '\0')
+        snprintf(role, cap, "%s", agent_id ? agent_id : "unknown");
+}
+
+/* 组装 register_agent 参数 JSON（已序列化，调用方 free）。 */
+static char *sched_build_params(const char *role)
+{
+    cJSON *params = cJSON_CreateObject();
+    cJSON *agent = cJSON_CreateObject();
+    if (!params || !agent) {
+        if (params)
+            cJSON_Delete(params);
+        if (agent)
+            cJSON_Delete(agent);
+        return NULL;
+    }
+    cJSON_AddStringToObject(agent, "agent_id", role);
+    cJSON_AddStringToObject(agent, "agent_name", role);
+    cJSON_AddBoolToObject(agent, "is_available", true);
+    cJSON_AddNumberToObject(agent, "weight", 1.0);
+    cJSON_AddItemToObject(params, "agent", agent);
+
+    char *str = cJSON_PrintUnformatted(params);
+    cJSON_Delete(params);
+    return str;
+}
+
+/* 登记结果只告警不阻断 spawn。 */
+static void sched_report(int rc, char *result, const char *role, const char *agent_id)
+{
+    if (rc != AIRY_SUCCESS || !result) {
+        SVC_LOG_WARN("sched_d register_agent failed (role=%s, agent_id=%s, rc=%d)", role,
+                     agent_id ? agent_id : "?", rc);
+        return;
+    }
+    SVC_LOG_INFO("sched_d registered (role=%s, agent_id=%s)", role, agent_id ? agent_id : "?");
+    AIRY_FREE(result);
+}
+
 /*
  * After agent.spawn succeeds, register the role with sched_d, solving the
  * "sched_d registry always empty" problem (historically no component called
@@ -63,36 +113,10 @@ static void log_if_slow(const char *op, uint64_t t0, const char *agent_id)
  */
 static void sched_d_register_spawned_agent(const char *agent_id, const char *spec_str)
 {
-
     char role[128] = {0};
-    cJSON *spec = cJSON_Parse(spec_str);
-    if (spec) {
-        cJSON *r = cJSON_GetObjectItem(spec, "role");
-        if (cJSON_IsString(r) && r->valuestring && *r->valuestring) {
-            snprintf(role, sizeof(role), "%s", r->valuestring);
-        }
-        cJSON_Delete(spec);
-    }
-    if (role[0] == '\0')
-        snprintf(role, sizeof(role), "%s", agent_id ? agent_id : "unknown");
+    sched_role(spec_str, agent_id, role, sizeof(role));
 
-    cJSON *params = cJSON_CreateObject();
-    cJSON *agent = cJSON_CreateObject();
-    if (!params || !agent) {
-        if (params)
-            cJSON_Delete(params);
-        if (agent)
-            cJSON_Delete(agent);
-        return;
-    }
-    cJSON_AddStringToObject(agent, "agent_id", role);
-    cJSON_AddStringToObject(agent, "agent_name", role);
-    cJSON_AddBoolToObject(agent, "is_available", true);
-    cJSON_AddNumberToObject(agent, "weight", 1.0);
-    cJSON_AddItemToObject(params, "agent", agent);
-
-    char *params_str = cJSON_PrintUnformatted(params);
-    cJSON_Delete(params);
+    char *params_str = sched_build_params(role);
     if (!params_str)
         return;
 
@@ -101,13 +125,7 @@ static void sched_d_register_spawned_agent(const char *agent_id, const char *spe
     char *result = NULL;
     int rc = daemon_rpc_call(sock_buf, "register_agent", params_str, &result, 5000);
     AIRY_FREE(params_str);
-    if (rc != AIRY_SUCCESS || !result) {
-        SVC_LOG_WARN("sched_d register_agent failed (role=%s, agent_id=%s, rc=%d)", role,
-                     agent_id ? agent_id : "?", rc);
-    } else {
-        SVC_LOG_INFO("sched_d registered (role=%s, agent_id=%s)", role, agent_id ? agent_id : "?");
-        AIRY_FREE(result);
-    }
+    sched_report(rc, result, role, agent_id);
 }
 
 DAEMON_RPC_SHELL(spawn, handle_spawn)
@@ -138,7 +156,10 @@ static void handle_spawn(cJSON *params, int id, airy_sock_t client_fd)
     log_if_slow("agent.spawn", perf_t0, out_agent_id);
 
     if (ret != AIRY_SUCCESS || !out_agent_id) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Agent spawn failed", id);
+        char why[128];
+        snprintf(why, sizeof(why), "Agent spawn failed: %s (%d)",
+                 airy_err_code_name((airy_err_t)ret), ret);
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, why, id);
         SVC_LOG_ERROR("agent.spawn failed: error=%d", ret);
         AIRY_FREE(spec_str);
         AIRY_FREE(out_agent_id);
@@ -162,13 +183,76 @@ static void handle_terminate(cJSON *params, int id, airy_sock_t client_fd)
 
     int ret = agent_service_terminate(g_service, agent_id->valuestring);
     if (ret != AIRY_SUCCESS) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_METHOD_NOT_FOUND, "Agent not found", id);
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_NOT_FOUND, "Agent not found", id);
         return;
     }
 
     cJSON *result = cJSON_CreateObject();
     cJSON_AddBoolToObject(result, "terminated", true);
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
+}
+
+/* 取 request_id；缺省生成进程内唯一的 auto-<seq>，保证每次 invoke 可取消。 */
+static const char *invoke_request_id(cJSON *params, char *auto_buf, size_t cap)
+{
+    cJSON *item = cJSON_GetObjectItem(params, "request_id");
+    const char *rid = (item && cJSON_IsString(item) && item->valuestring && item->valuestring[0]) ?
+                          item->valuestring :
+                          NULL;
+    if (!rid) {
+        static airy_atomic_int_t auto_seq;
+        long seq = (long)airy_atomic_fetch_add(&auto_seq, 1) + 1;
+        snprintf(auto_buf, cap, "auto-%ld", seq);
+        rid = auto_buf;
+    }
+    return rid;
+}
+
+/* 可选工作目录参数；未提供返回 NULL。 */
+static const char *invoke_workspace(cJSON *params)
+{
+    cJSON *ws = cJSON_GetObjectItem(params, "workspace_dir");
+    if (ws && cJSON_IsString(ws) && ws->valuestring && ws->valuestring[0])
+        return ws->valuestring;
+    return NULL;
+}
+
+/* 失败载荷里的 error 文本（无则空串），供 JSON-RPC error 消息回传；
+ * 否则客户端只看到笼统的 "Agent invoke failed"，无法区分鉴权、超时或
+ * 模型不可用。 */
+static void invoke_reason(const char *out, char *buf, size_t cap)
+{
+    buf[0] = '\0';
+    cJSON *root = out ? cJSON_Parse(out) : NULL;
+    cJSON *err = root ? cJSON_GetObjectItemCaseSensitive(root, "error") : NULL;
+    if (err && cJSON_IsString(err) && err->valuestring)
+        snprintf(buf, cap, "%s", err->valuestring);
+    cJSON_Delete(root);
+}
+
+static void invoke_reply(airy_sock_t client_fd, int id, int ret, char *out_output)
+{
+    if (ret == AIRY_SUCCESS && out_output) {
+        cJSON *result = cJSON_CreateObject();
+        cJSON_AddStringToObject(result, "output", out_output);
+        JSONRPC_SEND_SUCCESS(client_fd, result, id);
+        AIRY_FREE(out_output);
+        return;
+    }
+
+    char reason[256];
+    invoke_reason(out_output, reason, sizeof(reason));
+    AIRY_FREE(out_output);
+    if (ret == AIRY_ERR_NOT_FOUND) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_NOT_FOUND, "Agent not found", id);
+    } else if (ret == AIRY_ERR_CANCELED) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Agent invoke canceled", id);
+    } else if (reason[0]) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, reason, id);
+    } else {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Agent invoke failed", id);
+    }
+    SVC_LOG_ERROR("agent.invoke failed: error=%d %s", ret, reason);
 }
 
 static void handle_invoke(cJSON *params, int id, airy_sock_t client_fd)
@@ -184,25 +268,15 @@ static void handle_invoke(cJSON *params, int id, airy_sock_t client_fd)
     /* Improvement 1 (cancellation drill-down): an optional request_id param
      * enables a cross-process cancellation session. The caller (wh_agent_invoke
      * etc.) passes a unique request_id; while invoke blocks, the agent.cancel
-     * RPC can terminate the child by request_id (SIGTERM->SIGKILL). */
-    cJSON *request_id_item = cJSON_GetObjectItem(params, "request_id");
-    const char *request_id = (request_id_item && cJSON_IsString(request_id_item) &&
-                              request_id_item->valuestring && request_id_item->valuestring[0]) ?
-                                 request_id_item->valuestring :
-                                 NULL;
-
-    /* Server-side fallback: every invoke gets a session. Without one the
+     * RPC can terminate the child by request_id (SIGTERM->SIGKILL).
+     *
+     * Server-side fallback: every invoke gets a session. Without one the
      * request has no cancel token, can never be cancelled, and on daemon
      * shutdown holds a thread-pool worker for the full read timeout (the
      * SIGTERM-hang half of incident 0.1.16). A monotonically increasing
      * sequence keeps the id unique within this daemon process. */
     char auto_request_id[64];
-    if (!request_id) {
-        static airy_atomic_int_t auto_seq;
-        long seq = (long)airy_atomic_fetch_add(&auto_seq, 1) + 1;
-        snprintf(auto_request_id, sizeof(auto_request_id), "auto-%ld", seq);
-        request_id = auto_request_id;
-    }
+    const char *request_id = invoke_request_id(params, auto_request_id, sizeof(auto_request_id));
 
     /* Request-scoped read budget (optional): deadline-aware callers (CLI
      * review) keep the inner invoke timeout below their own outer deadline;
@@ -216,38 +290,33 @@ static void handle_invoke(cJSON *params, int id, airy_sock_t client_fd)
         return;
     }
 
+    /* Conversation identity and history are optional per-request fields
+     * (S-P1-19): the runner rebuilds its execution context from them and
+     * never reuses the previous request's context. */
+    cJSON *sess = cJSON_GetObjectItem(params, "session_id");
+    const char *session_id = (sess && cJSON_IsString(sess)) ? sess->valuestring : NULL;
+    cJSON *hist = cJSON_GetObjectItem(params, "history");
+    char *history_json = (hist && cJSON_IsArray(hist) && cJSON_GetArraySize(hist) > 0)
+                             ? cJSON_PrintUnformatted(hist)
+                             : NULL;
+    /* Subagent lineage (§25.6): optional per-request parent task identity,
+     * forwarded to the runner so child tasks stay correlated with the task
+     * that spawned them. Absent for top-level invokes. */
+    cJSON *parent = cJSON_GetObjectItem(params, "parent_task_id");
+    const char *parent_task_id = (parent && cJSON_IsString(parent)) ? parent->valuestring : NULL;
+
     uint64_t perf_t0 = perf_now_us();
     char *out_output = NULL;
-    cJSON *ws_item = cJSON_GetObjectItem(params, "workspace_dir");
-    const char *workspace_dir = (ws_item && cJSON_IsString(ws_item) && ws_item->valuestring &&
-                                 ws_item->valuestring[0]) ?
-                                    ws_item->valuestring :
-                                    NULL;
+    const char *workspace_dir = invoke_workspace(params);
     int ret = agent_service_invoke(g_service, agent_id->valuestring, input_str, input_len,
-                                   workspace_dir, timeout_s, token, &out_output);
+                                   workspace_dir, session_id, history_json, parent_task_id,
+                                   timeout_s, token, &out_output);
+    AIRY_FREE(history_json);
 
     log_if_slow("agent.invoke", perf_t0, agent_id->valuestring);
 
     agent_service_invoke_end(g_service, request_id);
-
-    if (ret == AIRY_SUCCESS && out_output) {
-        cJSON *result = cJSON_CreateObject();
-        cJSON_AddStringToObject(result, "output", out_output);
-        JSONRPC_SEND_SUCCESS(client_fd, result, id);
-        AIRY_FREE(out_output);
-        return;
-    }
-
-    AIRY_FREE(out_output);
-    if (ret == AIRY_ERR_NOT_FOUND) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_METHOD_NOT_FOUND, "Agent not found", id);
-    } else if (ret == AIRY_ERR_CANCELED) {
-
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Agent invoke canceled", id);
-    } else {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Agent invoke failed", id);
-    }
-    SVC_LOG_ERROR("agent.invoke failed: error=%d", ret);
+    invoke_reply(client_fd, id, ret, out_output);
 }
 
 /* Improvement 1 (cancellation drill-down): agent.cancel — cancel the active
@@ -264,7 +333,7 @@ static void handle_cancel(cJSON *params, int id, airy_sock_t client_fd)
 
     int ret = agent_service_invoke_cancel(g_service, request_id->valuestring);
     if (ret != AIRY_SUCCESS) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_METHOD_NOT_FOUND, "No active invoke for request_id",
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_NOT_FOUND, "No active invoke for request_id",
                            id);
         return;
     }

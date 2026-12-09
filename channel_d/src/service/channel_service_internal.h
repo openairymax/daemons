@@ -20,11 +20,16 @@
 
 #include "airy_abi.h"
 
+#include <stdint.h>
+
 AIRY_ABI_BEGIN
 
 typedef struct {
     channel_info_t info;
     int socket_fd;
+    uint64_t ep_dev;  /* 0.1.21 手册 D：endpoint 绑定时的节点身份 */
+    uint64_t ep_ino;
+    int ep_ident;     /* 身份记录成功标记；0 时按旧行为删除 */
     void *shm_ptr;
     size_t shm_size;
     char shm_name[128];
@@ -68,9 +73,10 @@ static inline channel_entry_t *ping_target(channel_service_t *svc,
 void channel_entry_free(channel_entry_t *entry);
 
 /* 后端钩子（平台文件实现，channel_book.c 经此注入平台策略）：
- * 平台运行目录自举，非 0 表示失败；平台启动前准备；条目平台资源回收。 */
+ * 平台运行目录自举，非 0 表示失败；平台启动前准备，非 0 表示失败；
+ * 条目平台资源回收。 */
 int backend_svc_init(channel_service_t *svc);
-void backend_svc_start(channel_service_t *svc);
+int backend_svc_start(channel_service_t *svc);
 void backend_entry_free(channel_entry_t *entry);
 
 AIRY_ABI_END

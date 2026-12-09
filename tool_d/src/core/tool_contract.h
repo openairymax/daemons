@@ -40,6 +40,8 @@ typedef struct tool_contract_env {
 
 /* 启动期绑定一次，必须先于任何 list_tools 调用。 */
 void tool_contract_bind(const tool_contract_t *tab, size_t n);
+/* 契约表遍历访问器：仅单测用于校验绑定完整性，生产路径按 id 走
+ * tool_contract_of()，不遍历全表。 */
 size_t tool_contract_n(void);
 const tool_contract_t *tool_contract_at(size_t idx);
 const tool_contract_t *tool_contract_of(const char *tool_id);

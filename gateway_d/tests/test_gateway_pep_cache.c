@@ -16,10 +16,11 @@
  * 不依赖真实 daemon（测试保持确定性）。
  */
 
-#include "gateway_dispatch_pep_cache.h"
-#include "gateway_dispatch_internal.h"
+#include "gateway_pep_cache.h"
+#include "gateway_biz_internal.h"
 #include "daemon_security.h"
 #include "daemon_security_dome.h"
+#include "daemon_platform_ext.h"
 #include "platform.h"
 
 #include <assert.h>
@@ -32,7 +33,6 @@
 
 #ifndef _WIN32
 #include <sys/socket.h>
-#include <sys/un.h>
 #include <unistd.h>
 #endif
 
@@ -63,18 +63,9 @@ static _Atomic int g_stop;
 static void *fake_pdp(void *arg)
 {
     (void)arg;
-    int srv = socket(AF_UNIX, SOCK_STREAM, 0);
+    int srv = airy_sock_bind_unix(g_sock_path, 4, 0);
     if (srv < 0)
         return NULL;
-    struct sockaddr_un a;
-    memset(&a, 0, sizeof(a));
-    a.sun_family = AF_UNIX;
-    strcpy(a.sun_path, g_sock_path);
-    unlink(g_sock_path);
-    if (bind(srv, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(srv, 4) != 0) {
-        close(srv);
-        return NULL;
-    }
     for (;;) {
         int c = accept(srv, NULL, NULL);
         if (c < 0)
@@ -111,17 +102,11 @@ static void fake_start(void)
     pthread_create(&g_srv, NULL, fake_pdp, NULL);
     /* 等待服务端就绪 */
     for (int i = 0; i < 50; i++) {
-        struct sockaddr_un a;
-        memset(&a, 0, sizeof(a));
-        a.sun_family = AF_UNIX;
-        strcpy(a.sun_path, g_sock_path);
-        int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-        if (fd >= 0 && connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0) {
+        int fd = airy_sock_conn_unix(g_sock_path, 0);
+        if (fd >= 0) {
             close(fd);
             break;
         }
-        if (fd >= 0)
-            close(fd);
         airy_sleep_ms(20);
     }
     /* 就绪探测的连接会触发一次 accept，不计入 RPC 计数 */
@@ -132,15 +117,9 @@ static void fake_stop(void)
 {
     g_stop = 1;
     /* 触碰 socket 让 accept 返回（未监听时失败无害） */
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd >= 0) {
-        struct sockaddr_un a;
-        memset(&a, 0, sizeof(a));
-        a.sun_family = AF_UNIX;
-        strcpy(a.sun_path, g_sock_path);
-        (void)connect(fd, (struct sockaddr *)&a, sizeof(a));
+    int fd = airy_sock_conn_unix(g_sock_path, 0);
+    if (fd >= 0)
         close(fd);
-    }
     pthread_join(g_srv, NULL);
     unlink(g_sock_path);
 }
@@ -149,27 +128,27 @@ static void fake_stop(void)
 static void t_failclosed(void)
 {
     /* 空参数：fail-closed 拒绝 */
-    CHECK(gateway_dispatch_pep_check(NULL, NULL, "t", "x") != 0);
-    CHECK(gateway_dispatch_pep_check(NULL, "a", NULL, "x") != 0);
-    CHECK(gateway_dispatch_pep_check(NULL, "a", "t", NULL) != 0);
-    CHECK(gateway_dispatch_pep_check(NULL, "", "t", "x") != 0);
+    CHECK(gw_pep_check(NULL, NULL, "t", "x") != 0);
+    CHECK(gw_pep_check(NULL, "a", NULL, "x") != 0);
+    CHECK(gw_pep_check(NULL, "a", "t", NULL) != 0);
+    CHECK(gw_pep_check(NULL, "", "t", "x") != 0);
     TEST_PASS("fail_closed");
 }
 
 static void t_epoch_parse(void)
 {
     /* 订阅帧解析（notify_d 广播 message 内层 JSON 未转义） */
-    CHECK(gateway_dispatch_pep_epoch_parse(NULL) == 0);
-    CHECK(gateway_dispatch_pep_epoch_parse("") == 0);
+    CHECK(gw_pep_epoch_parse(NULL) == 0);
+    CHECK(gw_pep_epoch_parse("") == 0);
     /* 非目标 topic：即使含 epoch 键也不解析 */
-    CHECK(gateway_dispatch_pep_epoch_parse("{\"topic\":\"airy.hall\",\"message\":\"{\"epoch\":7}\"}") == 0);
+    CHECK(gw_pep_epoch_parse("{\"topic\":\"airy.hall\",\"message\":\"{\"epoch\":7}\"}") == 0);
     /* 目标 topic 广播帧 → 权威 epoch */
-    CHECK(gateway_dispatch_pep_epoch_parse("{\"event\":\"epoch_change\",\"topic\":\"airy.cupolas.epoch\","
+    CHECK(gw_pep_epoch_parse("{\"event\":\"epoch_change\",\"topic\":\"airy.cupolas.epoch\","
                              "\"message\":\"{\"epoch\":3}\"}") == 3);
     /* 目标 topic 但缺 epoch 键 → 0 */
-    CHECK(gateway_dispatch_pep_epoch_parse("{\"topic\":\"airy.cupolas.epoch\",\"message\":\"n/a\"}") == 0);
+    CHECK(gw_pep_epoch_parse("{\"topic\":\"airy.cupolas.epoch\",\"message\":\"n/a\"}") == 0);
     /* 大位数（单调推进不截断） */
-    CHECK(gateway_dispatch_pep_epoch_parse("{\"topic\":\"airy.cupolas.epoch\","
+    CHECK(gw_pep_epoch_parse("{\"topic\":\"airy.cupolas.epoch\","
                              "\"message\":\"{\"epoch\":18446744073709551615}\"}") ==
           UINT64_MAX);
     TEST_PASS("epoch_parse");
@@ -187,16 +166,16 @@ static void t_fallback_acl(void)
 
     /* PDP 不可达（无 socket 路径）→ 降级本地 ACL */
     assert(daemon_dome_init_pep("pep_test") == AIRY_OK);
-    daemon_security_add_acl_rule(GATEWAY_DISPATCH_EXTERNAL_AGENT_ID, "fs_read", true);
-    daemon_security_add_acl_rule(GATEWAY_DISPATCH_EXTERNAL_AGENT_ID, "fs_write", false);
+    daemon_security_add_acl_rule(GW_EXTERNAL_AGENT_ID, "fs_read", true);
+    daemon_security_add_acl_rule(GW_EXTERNAL_AGENT_ID, "fs_write", false);
 
-    gateway_dispatch_ctx_t ctx;
+    gateway_business_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     ctx.cupolas_sock_path[0] = '\0'; /* 无 PDP 端点 */
 
-    CHECK(gateway_dispatch_pep_check(&ctx, GATEWAY_DISPATCH_EXTERNAL_AGENT_ID, "fs_read", "execute") == 0);
-    CHECK(gateway_dispatch_pep_check(&ctx, GATEWAY_DISPATCH_EXTERNAL_AGENT_ID, "fs_write", "execute") != 0);
-    CHECK(gateway_dispatch_pep_check(&ctx, GATEWAY_DISPATCH_EXTERNAL_AGENT_ID, "shell_run", "execute") != 0);
+    CHECK(gw_pep_check(&ctx, GW_EXTERNAL_AGENT_ID, "fs_read", "execute") == 0);
+    CHECK(gw_pep_check(&ctx, GW_EXTERNAL_AGENT_ID, "fs_write", "execute") != 0);
+    CHECK(gw_pep_check(&ctx, GW_EXTERNAL_AGENT_ID, "shell_run", "execute") != 0);
     TEST_PASS("fallback_acl");
 }
 
@@ -204,16 +183,16 @@ static void t_fallback_acl(void)
 static void t_cache_hit(void)
 {
     fake_start();
-    gateway_dispatch_ctx_t ctx;
+    gateway_business_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     strcpy(ctx.cupolas_sock_path, g_sock_path);
 
     /* 第一次：miss → RPC（探测连接产生的计数为 baseline） */
     int base = g_conns;
-    CHECK(gateway_dispatch_pep_check(&ctx, "agent-1", "tool.a", "execute") == 0);
+    CHECK(gw_pep_check(&ctx, "agent-1", "tool.a", "execute") == 0);
     CHECK(g_conns == base + 1);
     /* 第二次：命中缓存，零 RPC */
-    CHECK(gateway_dispatch_pep_check(&ctx, "agent-1", "tool.a", "execute") == 0);
+    CHECK(gw_pep_check(&ctx, "agent-1", "tool.a", "execute") == 0);
     CHECK(g_conns == base + 1);
     fake_stop();
     TEST_PASS("cache_hit");
@@ -224,21 +203,21 @@ static void t_epoch_invalidate(void)
     /* 用例隔离不依赖清缓存接口：换用独立 key，避免与
      * t_cache_hit 预填的 (agent-1, tool.a) 条目串扰 */
     fake_start();
-    gateway_dispatch_ctx_t ctx;
+    gateway_business_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     strcpy(ctx.cupolas_sock_path, g_sock_path);
 
     int base = g_conns;
-    CHECK(gateway_dispatch_pep_check(&ctx, "agent-3", "tool.c", "execute") == 0);
+    CHECK(gw_pep_check(&ctx, "agent-3", "tool.c", "execute") == 0);
     int conns_after_first = g_conns;
     CHECK(conns_after_first == base + 1);
 
     /* 权威 epoch 变更（策略热更新生效）→ 缓存整体失效 */
     g_epoch = 2;
-    CHECK(gateway_dispatch_pep_check(&ctx, "agent-4", "tool.d", "execute") == 0); /* 新 key miss */
+    CHECK(gw_pep_check(&ctx, "agent-4", "tool.d", "execute") == 0); /* 新 key miss */
     CHECK(g_conns == conns_after_first + 1);
     /* 旧 key 已失效 → 重新 RPC */
-    CHECK(gateway_dispatch_pep_check(&ctx, "agent-3", "tool.c", "execute") == 0);
+    CHECK(gw_pep_check(&ctx, "agent-3", "tool.c", "execute") == 0);
     CHECK(g_conns == conns_after_first + 2);
     fake_stop();
     TEST_PASS("epoch_invalidate");
@@ -248,15 +227,15 @@ static void t_deny_cached(void)
 {
     fake_start();
     g_allowed = 0;
-    gateway_dispatch_ctx_t ctx;
+    gateway_business_ctx_t ctx;
     memset(&ctx, 0, sizeof(ctx));
     strcpy(ctx.cupolas_sock_path, g_sock_path);
 
     int base = g_conns;
-    CHECK(gateway_dispatch_pep_check(&ctx, "agent-1", "tool.deny", "execute") != 0);
+    CHECK(gw_pep_check(&ctx, "agent-1", "tool.deny", "execute") != 0);
     CHECK(g_conns == base + 1);
     /* deny 结果同样缓存 */
-    CHECK(gateway_dispatch_pep_check(&ctx, "agent-1", "tool.deny", "execute") != 0);
+    CHECK(gw_pep_check(&ctx, "agent-1", "tool.deny", "execute") != 0);
     CHECK(g_conns == base + 1);
     fake_stop();
     TEST_PASS("deny_cached");
@@ -265,7 +244,7 @@ static void t_deny_cached(void)
 
 int main(void)
 {
-    gateway_dispatch_pep_init();
+    gw_pep_init();
     t_failclosed();
     t_epoch_parse();
     t_fallback_acl();

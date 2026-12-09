@@ -29,6 +29,8 @@ AIRY_ABI_BEGIN
 #define MAX_TRACE_SPANS 64
 #define MAX_REPORT_SIZE 65536
 #define MAX_METRICS 256
+/* 活跃 Agent 轨迹表容量：RPC 会话按 trace_id 索引已 start 未 end 的句柄。 */
+#define MAX_ACTIVE_AGENT_TRACES 64
 
 typedef struct {
     char *alert_id;
@@ -76,9 +78,18 @@ struct monitor_service {
     size_t trace_count;
     airy_mtx_t trace_lock;
 
+    /* 活跃 Agent 执行轨迹句柄表（trace_id -> 句柄），由 trace_lock 保护；
+     * 空槽为 NULL。RPC 侧只经 monit_trace_add / monit_trace_apply 访问。 */
+    agent_execution_trace_t *active_agent_traces[MAX_ACTIVE_AGENT_TRACES];
+
     metric_info_t *metric_cache[MAX_METRICS];
     size_t metric_cache_count;
     airy_mtx_t metric_lock;
+
+    /* 最近一次周期子系统执行时间（monit_svc_tick 按 config 周期门控）。 */
+    uint64_t last_health_ms;
+    uint64_t last_log_flush_ms;
+    uint64_t last_alert_ms;
 
     int initialized;
     int running;

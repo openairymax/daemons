@@ -7,7 +7,7 @@
  *
  * 覆盖三条判据：
  *   1. 字段映射：learning.{patterns,detected,preemptive,effectiveness} 与
- *      顶层 records 各归位，evolve 转发计数透传。
+ *      顶层 records 各归位，noop 计数透传。
  *   2. 容错：缺 learning/缺字段/非数字一律归零，不产生负值或崩溃；
  *      非法 JSON 与空指针显式报错（不返回空快照）。
  *   3. 差分：单调递增取差；源重启（cur < last）回退为 cur 保证 counter
@@ -52,7 +52,8 @@ static void test_map_full(void)
         return;
     }
     if (!NEAR(snap.patterns, 7) || !NEAR(snap.detections, 11) || !NEAR(snap.preemptions, 3) ||
-        !NEAR(snap.effectiveness, 0.75) || !NEAR(snap.records, 42) || !NEAR(snap.evolve_fwd, 5)) {
+        !NEAR(snap.effectiveness, 0.75) || !NEAR(snap.records, 42) ||
+        !NEAR(snap.evolve_forwarded, 5)) {
         TEST_FAIL("map_full", "field mismatch");
         return;
     }

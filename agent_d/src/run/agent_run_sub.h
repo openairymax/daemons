@@ -20,8 +20,8 @@
 
 #include <stdint.h>
 
-/* 只借事件通道（帧归组用）与会话类型；不把引擎域实现拉进委派层 */
-#include "agent_run_engine.h"
+/* 只借事件通道（帧归组用）；会话类型仅作前置声明，不把引擎域头拉进委派层 */
+#include "agent_run_evt.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,6 +41,8 @@ typedef struct {
     uint64_t *seq;                    /* 父事件序号计数器（可 NULL） */
     const char *run_id;               /* 父 run 标识（可 NULL） */
     const char *sess_id;              /* 父会话标识（可 NULL） */
+    const char *agent_id;             /* 父 run 授权主体（命名代理 id，可 NULL） */
+    const char *audit_id;             /* 父 run 审计主体（实例号，可 NULL） */
     uint64_t token_cap;               /* 父 run 生效 token 预算（0 = 未知） */
     int allow_dangerous;              /* 高危工具放行（透传子 run） */
 } agent_sub_req_t;

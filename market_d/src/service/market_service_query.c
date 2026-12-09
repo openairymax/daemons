@@ -15,6 +15,10 @@
 #include "platform.h"
 #include "svc_logger.h"
 
+#include <cjson/cJSON.h>
+
+#include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -191,6 +195,108 @@ int market_service_get_installed_skills(market_service_t *service, skill_info_t 
     return 0;
 }
 
+/* 解析 x.y.z 版本号；允许缺省尾段（如 1.2），缺失段按 0 处理。
+ * strict 合规禁 sscanf（banned_functions.h 毒化），按 %lu.%lu.%lu
+ * 语义手写点分解析：段首非数字即停（seg==0 判失败），段间遇
+ * 非点亦停，多余段忽略。 */
+static int mk_ver_parse(const char *s, unsigned long v[3])
+{
+    v[0] = v[1] = v[2] = 0;
+    if (!s || !s[0])
+        return -1;
+    int seg = 0;
+    const char *p = s;
+    while (seg < 3) {
+        if (*p < '0' || *p > '9')
+            break;
+        unsigned long cur = 0;
+        while (*p >= '0' && *p <= '9') {
+            cur = cur * 10UL + (unsigned long)(*p - '0');
+            p++;
+        }
+        v[seg++] = cur;
+        if (*p == '.')
+            p++;
+        else
+            break;
+    }
+    return seg >= 1 ? 0 : -1;
+}
+
+/* 版本比较：a>b 返回 1，相等 0，a<b 返回 -1。 */
+static int mk_ver_cmp(const unsigned long a[3], const unsigned long b[3])
+{
+    for (int i = 0; i < 3; i++) {
+        if (a[i] != b[i])
+            return a[i] > b[i] ? 1 : -1;
+    }
+    return 0;
+}
+
+/* 读取已安装清单里的 version：present=false 表示尚未落盘安装；
+ * 清单存在但 version 缺失/为空时返回明确错误，绝不回退到占位版本。 */
+static int mk_read_installed_version(const char *base, const char *id, const char *file,
+                                     char **version, bool *present)
+{
+    char path[1200];
+    int n = snprintf(path, sizeof(path), "%s/%s/%s", base, id, file);
+    if (n < 0 || (size_t)n >= sizeof(path)) {
+        SVC_LOG_ERROR("market_service_check_update: install path too long (id=%s)", id);
+        AIRY_ERROR(AIRY_ERR_INVALID_PARAM, "update check: install path too long");
+    }
+
+    FILE *fp = fopen(path, "r");
+    if (!fp) {
+        if (errno == ENOENT) {
+            *present = false;
+            return 0;
+        }
+        SVC_LOG_WARN("market_service_check_update: cannot open %s (errno=%d)", path, errno);
+        AIRY_ERROR(AIRY_ERR_IO, "update check: cannot read installed metadata");
+    }
+
+    fseek(fp, 0, SEEK_END);
+    long fsize = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (fsize <= 0 || fsize > 1024 * 1024) {
+        fclose(fp);
+        SVC_LOG_WARN("market_service_check_update: invalid metadata size %ld (%s)", fsize, path);
+        AIRY_ERROR(AIRY_ERR_IO, "update check: invalid installed metadata");
+    }
+
+    char *data = (char *)AIRY_MALLOC((size_t)fsize + 1);
+    if (!data) {
+        fclose(fp);
+        AIRY_ERROR(AIRY_ERR_OUT_OF_MEMORY, "failed to allocate metadata buffer");
+    }
+    size_t nread = fread(data, 1, (size_t)fsize, fp);
+    fclose(fp);
+    if (nread != (size_t)fsize) {
+        AIRY_FREE(data);
+        AIRY_ERROR(AIRY_ERR_IO, "update check: read installed metadata failed");
+    }
+    data[nread] = '\0';
+
+    cJSON *root = cJSON_Parse(data);
+    AIRY_FREE(data);
+    if (!root) {
+        SVC_LOG_WARN("market_service_check_update: invalid metadata JSON (%s)", path);
+        AIRY_ERROR(AIRY_ERR_IO, "update check: invalid installed metadata");
+    }
+
+    const cJSON *ver = cJSON_GetObjectItemCaseSensitive(root, "version");
+    if (!cJSON_IsString(ver) || !ver->valuestring || !ver->valuestring[0]) {
+        cJSON_Delete(root);
+        AIRY_ERROR(AIRY_ERR_INVALID_PARAM, "update check: installed version missing");
+    }
+    *version = AIRY_STRDUP(ver->valuestring);
+    cJSON_Delete(root);
+    if (!*version)
+        AIRY_ERROR(AIRY_ERR_OUT_OF_MEMORY, "failed to duplicate installed version");
+    *present = true;
+    return 0;
+}
+
 int market_service_check_update(market_service_t *service, const char *id, bool *has_update,
                                 char **latest_version)
 {
@@ -198,25 +304,85 @@ int market_service_check_update(market_service_t *service, const char *id, bool 
         return AIRY_ERR_INVALID_PARAM;
 
     *has_update = false;
+    *latest_version = NULL;
+
+    char *latest = NULL;
+    char *storage = NULL;
+    const char *file = "agent.json";
+    bool found = false;
 
     airy_mtx_lock(&service->lock);
     for (size_t i = 0; i < service->agent_count; i++) {
         if (strcmp(service->agents[i]->agent_id, id) == 0) {
-            *latest_version = AIRY_STRDUP(service->agents[i]->version);
-            airy_mtx_unlock(&service->lock);
-            return 0;
+            latest = service->agents[i]->version ? AIRY_STRDUP(service->agents[i]->version) : NULL;
+            storage = service->config.storage_path ? AIRY_STRDUP(service->config.storage_path) :
+                                                     AIRY_STRDUP(market_default_storage("agents"));
+            found = true;
+            break;
         }
     }
-
-    for (size_t i = 0; i < service->skill_count; i++) {
-        if (strcmp(service->skills[i]->skill_id, id) == 0) {
-            *latest_version = AIRY_STRDUP(service->skills[i]->version);
-            airy_mtx_unlock(&service->lock);
-            return 0;
+    if (!found) {
+        for (size_t i = 0; i < service->skill_count; i++) {
+            if (strcmp(service->skills[i]->skill_id, id) == 0) {
+                latest = service->skills[i]->version ? AIRY_STRDUP(service->skills[i]->version) :
+                                                       NULL;
+                storage = service->config.storage_path ? AIRY_STRDUP(service->config.storage_path) :
+                                                         AIRY_STRDUP(
+                                                             market_default_storage("skills"));
+                file = "skill.json";
+                found = true;
+                break;
+            }
         }
     }
-
-    *latest_version = NULL;
     airy_mtx_unlock(&service->lock);
-    AIRY_ERROR(AIRY_ERR_NOT_FOUND, "update check: id not found");
+
+    if (!found) {
+        AIRY_FREE(latest);
+        AIRY_FREE(storage);
+        AIRY_ERROR(AIRY_ERR_NOT_FOUND, "update check: id not found");
+    }
+    if (!latest || !latest[0]) {
+        AIRY_FREE(latest);
+        AIRY_FREE(storage);
+        AIRY_ERROR(AIRY_ERR_INVALID_PARAM, "update check: latest version missing");
+    }
+    if (!storage) {
+        AIRY_FREE(latest);
+        AIRY_ERROR(AIRY_ERR_OUT_OF_MEMORY, "failed to snapshot storage path");
+    }
+
+    char *installed = NULL;
+    bool present = false;
+    int rc = mk_read_installed_version(storage, id, file, &installed, &present);
+    if (rc != 0) {
+        AIRY_FREE(latest);
+        AIRY_FREE(storage);
+        return rc;
+    }
+    /* 尚无安装清单：以市场登记版本作为当前版本，避免把“未安装”误报为有更新。 */
+    if (!present)
+        installed = AIRY_STRDUP(latest);
+    if (!installed) {
+        AIRY_FREE(latest);
+        AIRY_FREE(storage);
+        AIRY_ERROR(AIRY_ERR_OUT_OF_MEMORY, "failed to duplicate installed version");
+    }
+
+    unsigned long lv[3], iv[3];
+    if (mk_ver_parse(latest, lv) != 0 || mk_ver_parse(installed, iv) != 0) {
+        SVC_LOG_WARN("market_service_check_update: unparsable version (latest=%s, installed=%s)",
+                     latest, installed);
+        AIRY_FREE(latest);
+        AIRY_FREE(installed);
+        AIRY_FREE(storage);
+        AIRY_ERROR(AIRY_ERR_INVALID_PARAM, "update check: invalid version format");
+    }
+
+    *has_update = mk_ver_cmp(lv, iv) > 0;
+    *latest_version = latest;
+
+    AIRY_FREE(installed);
+    AIRY_FREE(storage);
+    return 0;
 }

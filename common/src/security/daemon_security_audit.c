@@ -68,29 +68,39 @@ int daemon_audit_log_event(const char *service_name, const char *operation, cons
         size_t msg_len = strlen(log_msg);
         (void)aud_rot_apply((unsigned long long)msg_len);
         /* P1-4：审计是安全追踪证据（E-6），fflush 只刷到内核页缓存，
-         * 断电/崩溃会丢事件；写后 fsync 保证落盘。 */
-        if (g_security_ctx.audit_fp &&
-            fwrite(log_msg, 1, msg_len, g_security_ctx.audit_fp) == msg_len &&
-            fflush(g_security_ctx.audit_fp) == 0) {
+         * 断电/崩溃会丢事件；写后 fsync 保证落盘。写盘失败必须让调用方
+         * 感知（O-62），不能把未落盘的事件当作成功。 */
+        int write_failed = 0;
+        if (!g_security_ctx.audit_fp ||
+            fwrite(log_msg, 1, msg_len, g_security_ctx.audit_fp) != msg_len ||
+            fflush(g_security_ctx.audit_fp) != 0) {
+            write_failed = 1;
+        } else {
             g_security_ctx.audit_bytes += (unsigned long long)msg_len;
 #ifdef _WIN32
-            _commit(_fileno(g_security_ctx.audit_fp));
+            if (_commit(_fileno(g_security_ctx.audit_fp)) != 0) {
+                write_failed = 1;
+            }
 #else
-            fsync(fileno(g_security_ctx.audit_fp));
+            if (fsync(fileno(g_security_ctx.audit_fp)) != 0) {
+                write_failed = 1;
+            }
 #endif
         }
-    } else {
-        /* P2-4：SVC_LOG 内部取 g_log_file_mutex，移到解锁后再调用，
-         * 消除 security→logger 双锁序耦合（锁内只做文件 I/O）。 */
         airy_mtx_unlock(&g_security_mutex);
-        if (result == 0) {
-            SVC_LOG_INFO("[AUDIT] %s", log_msg);
-        } else {
-            SVC_LOG_WARN("[AUDIT] %s", log_msg);
+        if (write_failed) {
+            SVC_LOG_ERROR("[AUDIT] write failed: service=%s operation=%s", service_name,
+                          operation);
+            return AIRY_ERR_IO;
         }
         return AIRY_OK;
     }
+    /* audit_fp 打开失败时按既有设计降级到 SVC_LOG（非静默）。 */
     airy_mtx_unlock(&g_security_mutex);
-
+    if (result == 0) {
+        SVC_LOG_INFO("[AUDIT] %s", log_msg);
+    } else {
+        SVC_LOG_WARN("[AUDIT] %s", log_msg);
+    }
     return AIRY_OK;
 }

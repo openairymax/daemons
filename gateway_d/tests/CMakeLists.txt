@@ -27,6 +27,8 @@ set(TEST_SOURCES
     test_gateway_pep_cache.c
     bench_gateway_pep.c
     test_svcdispatch_e2e.c
+    test_gw_acl_defaults.c
+    test_mcp_escape.c
 )
 
 foreach(TEST_SRC ${TEST_SOURCES})
@@ -36,6 +38,10 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # 再编译 svc.c 会与之重复定义。
     set(TEST_OWN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../src/svc.c)
     if(${TEST_NAME} STREQUAL "test_svcdispatch_e2e")
+        set(TEST_OWN_SOURCES "")
+    endif()
+    # ACL 默认策略用例直编策略域，不装配 svc.c（避免拉起完整守护面）。
+    if(${TEST_NAME} STREQUAL "test_gw_acl_defaults")
         set(TEST_OWN_SOURCES "")
     endif()
 
@@ -68,12 +74,30 @@ foreach(TEST_SRC ${TEST_SOURCES})
         )
     endif()
 
+    # P0-6：ACL 默认策略用例直编 gw_acl.c（被测面即策略登记本身）。
+    if(${TEST_NAME} STREQUAL "test_gw_acl_defaults")
+        target_sources(${TEST_NAME} PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/../src/bootstrap/gw_acl.c
+        )
+    endif()
+
+    # P1-12：MCP 结果转义用例直编协议实现（仅两个机制件）。
+    if(${TEST_NAME} STREQUAL "test_mcp_escape")
+        target_sources(${TEST_NAME} PRIVATE
+            ${PROTOCOL_ROUTER_DIR}/gateway_mcp_server.c
+            ${PROTOCOL_ROUTER_DIR}/gateway_jsonpick.c
+        )
+        target_include_directories(${TEST_NAME} PRIVATE
+            ${PROTOCOL_ROUTER_DIR}
+        )
+    endif()
+
     # 统一能力网关：注册表测试需编译注册表实现
-    # （含 cJSON 头依赖），网关派发头不参与测试目标。
-    # 0.1.19 刀H：派发面迁出至 products/gateway-dispatch（产品件）。
+    # （含 cJSON 头依赖），网关业务头不参与测试目标。
+    # 0.1.19 刀H：业务面迁出至 products/gateway_biz（产品件）。
     if(${TEST_NAME} STREQUAL "test_gateway_cap_registry")
         target_sources(${TEST_NAME} PRIVATE
-            ${GATEWAY_DISPATCH_SRC_DIR}/src/gateway_dispatch_cap_registry.c
+            ${GATEWAY_BIZ_SRC_DIR}/src/gateway_cap_registry.c
         )
         target_include_directories(${TEST_NAME} PRIVATE
             ${CJSON_INCLUDE_DIRS}
@@ -84,20 +108,20 @@ foreach(TEST_SRC ${TEST_SOURCES})
     endif()
 
     # PEP 裁定缓存测试——编译实现源；
-    # gateway_dispatch_svc_call 符号由 airy_gateway_service（含派发面产品件）提供。
+    # gw_svc_call 符号由 airy_gateway_service（含业务面产品件）提供。
     # 依赖方向自上而下（gateway_service -> syscall），单遍左到右解析完备。
     # bench_gateway_pep（PEP 端到端基准）同一装配。
     if(${TEST_NAME} STREQUAL "test_gateway_pep_cache" OR
        ${TEST_NAME} STREQUAL "bench_gateway_pep")
         target_sources(${TEST_NAME} PRIVATE
-            ${GATEWAY_DISPATCH_SRC_DIR}/src/gateway_dispatch_pep_cache.c
+            ${GATEWAY_BIZ_SRC_DIR}/src/gateway_pep_cache.c
         )
         target_include_directories(${TEST_NAME} PRIVATE
             ${CJSON_INCLUDE_DIRS}
         )
         target_link_libraries(${TEST_NAME} PRIVATE
             airy_gateway_service
-            airy_gateway_dispatch
+            airy_gateway_biz
             airy_syscall
         )
     endif()
@@ -111,14 +135,13 @@ foreach(TEST_SRC ${TEST_SOURCES})
         target_link_libraries(${TEST_NAME} PRIVATE airy_security_dome)
     endif()
 
-    # svcdispatch e2e：SYS_SVC_CALL -> 钩子 -> gateway_dispatch_svc_call
-    # -> mock daemon。被测面（gateway_dispatch_sys_svc_dispatch_* /
-    # gateway_dispatch_svc_call / 派发上下文）在服务库与派发面产品件内，
-    # 二者均直链。
+    # svcdispatch e2e：SYS_SVC_CALL -> 钩子 -> gw_svc_call -> mock daemon。
+    # 被测面（gw_sys_svc_dispatch_* / gw_svc_call / 业务上下文）在服务库与
+    # 业务面产品件内，二者均直链。
     if(${TEST_NAME} STREQUAL "test_svcdispatch_e2e")
         target_link_libraries(${TEST_NAME} PRIVATE
             airy_gateway_service
-            airy_gateway_dispatch
+            airy_gateway_biz
         )
     endif()
 
@@ -129,13 +152,9 @@ foreach(TEST_SRC ${TEST_SOURCES})
         ${CMAKE_CURRENT_SOURCE_DIR}/../../common/include
         ${GATEWAY_INCLUDE_DIR}
         ${GATEWAY_SRC_DIR}
-        ${GATEWAY_SRC_DIR}/gateway
-        # S30 目录原子化后各面（auth/aipc/hall/http1/http2/ws/stdio）的裸名
-        # 头由同一份清单解析；测试目标与 gateway 库、gateway_lib_obj 必须
-        # 挂载同一清单，禁止各自拼目录。
         ${GATEWAY_COMMON_INCLUDE_DIRS}
-        # 0.1.19 刀H：派发面头面随产品件迁出
-        ${GATEWAY_DISPATCH_SRC_DIR}/include
+        # 0.1.19 刀H：业务面头面随产品件迁出
+        ${GATEWAY_BIZ_SRC_DIR}/include
         ${GATEWAY_SRC_DIR}/utils
         ${SYSCALL_INCLUDE_DIR}
         ${COREKERN_INCLUDE_DIR}
@@ -203,6 +222,20 @@ foreach(TEST_SRC ${TEST_SOURCES})
 
     target_compile_options(${TEST_NAME} PRIVATE -Wall -Wextra -g -Wno-unused-function)
 
-    add_test(NAME gateway_d_${TEST_NAME} COMMAND ${TEST_NAME}
-        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    # P0-6 用例的 ctest 名称与 §45.23 施工卡一致，不走统一前缀。
+    if(${TEST_NAME} STREQUAL "test_gw_acl_defaults")
+        add_test(NAME gw_acl_test_defaults COMMAND ${TEST_NAME}
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    else()
+        add_test(NAME gateway_d_${TEST_NAME} COMMAND ${TEST_NAME}
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+    endif()
 endforeach()
+
+# PEP 缓存用例引导安全穹顶（安装 seccomp）。LSan 需要 ptrace 挂起线程，
+# 被过滤器拦截后直接 fatal；该腿只关闭泄漏检测，PEP 裁定/审计路径仍全量
+# 执行，其余用例保持完整 ASan+LSan。
+if(ENABLE_SANITIZERS)
+    set_tests_properties(gateway_d_test_gateway_pep_cache PROPERTIES
+        ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+endif()

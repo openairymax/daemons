@@ -11,7 +11,7 @@
 #include "io.h"
 #include "platform_misc.h"
 
-#include "agent_service_internal.h"
+#include "agent_child_internal.h"
 
 /* Resolve the agent entry under the service lock; NULL when absent. */
 static agent_entry_internal_t *inv_lookup(agent_service_t *svc, const char *agent_id)
@@ -39,11 +39,9 @@ int agent_service_terminate(agent_service_t *svc, const char *agent_id)
         return AIRY_ERR_NOT_FOUND;
 
     airy_mtx_lock(&agent->entry_lock);
-#if AIRY_PLATFORM_POSIX
     if (agent->child_pid > 0) {
         agent_kill_and_reap(&agent->child_pid, &agent->stdin_fd, &agent->stdout_fd);
     }
-#endif
 
     agent->status = AGENT_STATUS_TERMINATED;
     airy_mtx_unlock(&agent->entry_lock);
@@ -70,16 +68,30 @@ static int inv_reject(agent_service_t *svc, char **out_output, const char *json,
     return err;
 }
 
-#if AIRY_PLATFORM_POSIX
 /* Child exchange status codes; INV_FALLBACK keeps the entry lock held so the
  * caller can run the fallback path. */
 enum { INV_OK = 0, INV_FALLBACK = 1, INV_NOBUF = 2, INV_IO = 3 };
+
+/* Attach the caller-supplied conversation history to the child request.
+ * Only a non-empty OpenAI messages array is forwarded; malformed JSON or an
+ * empty array means "no history" and must not block the invocation. */
+static void inv_add_history(cJSON *req, const char *history_json)
+{
+    if (!history_json || !history_json[0])
+        return;
+    cJSON *hist = cJSON_Parse(history_json);
+    if (hist && cJSON_IsArray(hist) && cJSON_GetArraySize(hist) > 0)
+        cJSON_AddItemToObject(req, "history", hist);
+    else
+        cJSON_Delete(hist);
+}
 
 /* Build the request line and push it to the child stdin. The newline is a
  * second write: the entry lock serializes writers, so the child never sees an
  * interleaved line. */
 static int inv_send(agent_entry_internal_t *agent, const char *agent_id, const char *input,
-                    const char *workspace_dir)
+                    const char *workspace_dir, const char *session_id,
+                    const char *history_json, const char *parent_task_id)
 {
     cJSON *req = cJSON_CreateObject();
     cJSON_AddStringToObject(req, "agent_id", agent_id);
@@ -90,6 +102,15 @@ static int inv_send(agent_entry_internal_t *agent, const char *agent_id, const c
      * tree instead of acting on the task (P0-1). */
     if (workspace_dir && workspace_dir[0])
         cJSON_AddStringToObject(req, "workspace_dir", workspace_dir);
+    /* Each request carries its own session identity and history; the runner
+     * rebuilds the execution context per request (S-P1-19). */
+    if (session_id && session_id[0])
+        cJSON_AddStringToObject(req, "session_id", session_id);
+    /* Subagent lineage (§25.6): the parent task identity reaches the runner
+     * so a child task can be correlated with the task that spawned it. */
+    if (parent_task_id && parent_task_id[0])
+        cJSON_AddStringToObject(req, "parent_task_id", parent_task_id);
+    inv_add_history(req, history_json);
     char *req_str = cJSON_PrintUnformatted(req);
     cJSON_Delete(req);
     if (!req_str)
@@ -121,36 +142,42 @@ static void inv_mark_trunc(char *buf, int rrc, const char *agent_id)
 
 /* Extract the runner.py response object. A failure must NOT be flattened to
  * plain text with a SUCCESS return, otherwise upper layers absorb the error
- * string as a valid task result (P0-1 L2 poisoning). */
-static void inv_take(cJSON *resp, const char *raw, char **out_output)
+ * string as a valid task result (P0-1 L2 poisoning). Returns 0 when the
+ * runner reported success, -1 when it reported failure; the failure JSON is
+ * still stored in out_output so the caller can relay the reason. */
+static int inv_take(cJSON *resp, const char *raw, char **out_output)
 {
     cJSON *ok = cJSON_GetObjectItem(resp, "success");
-    cJSON *err = cJSON_GetObjectItem(resp, "error");
     *out_output = NULL;
-    if (!(ok && cJSON_IsFalse(ok) && err && cJSON_IsString(err))) {
+    if (!(ok && cJSON_IsFalse(ok))) {
         cJSON *out = cJSON_GetObjectItem(resp, "output");
         *out_output = (out && cJSON_IsString(out)) ? AIRY_STRDUP(out->valuestring) : AIRY_STRDUP(raw);
-        return;
+        return 0;
     }
+    cJSON *err = cJSON_GetObjectItem(resp, "error");
+    const char *msg = (err && cJSON_IsString(err)) ? err->valuestring : "agent failed";
     cJSON *fobj = cJSON_CreateObject();
     if (fobj) {
         cJSON_AddBoolToObject(fobj, "success", 0);
-        cJSON_AddStringToObject(fobj, "error", err->valuestring);
+        cJSON_AddStringToObject(fobj, "error", msg);
         *out_output = cJSON_PrintUnformatted(fobj);
     }
     cJSON_Delete(fobj);
     if (!*out_output)
         *out_output = AIRY_STRDUP("{\"success\":false,\"error\":\"agent failed\"}");
+    return -1;
 }
 
 /* Child pipe protocol: one JSON request line in, one JSON response line out.
  * Returns INV_FALLBACK with the entry lock still held when the child is
  * unusable. */
 static int inv_child(agent_service_t *svc, agent_entry_internal_t *agent, const char *agent_id,
-                     const char *input, const char *workspace_dir, int read_timeout_s,
+                     const char *input, const char *workspace_dir, const char *session_id,
+                     const char *history_json, const char *parent_task_id, int read_timeout_s,
                      airy_cancel_token_t *cancel_token, char **out_output, uint64_t perf_t0)
 {
-    int src = inv_send(agent, agent_id, input, workspace_dir);
+    int src = inv_send(agent, agent_id, input, workspace_dir, session_id, history_json,
+                       parent_task_id);
     if (src == INV_IO) {
         SVC_LOG_WARN("Agent invoke write failed, child unusable: agent_id=%s errno=%d", agent_id,
                      errno);
@@ -197,8 +224,9 @@ static int inv_child(agent_service_t *svc, agent_entry_internal_t *agent, const 
     inv_mark_trunc(resp_buf, rrc, agent_id);
 
     cJSON *resp = cJSON_Parse(resp_buf);
+    int agent_failed = 0;
     if (resp) {
-        inv_take(resp, resp_buf, out_output);
+        agent_failed = inv_take(resp, resp_buf, out_output) != 0;
         cJSON_Delete(resp);
     } else {
         *out_output = AIRY_STRDUP(resp_buf);
@@ -206,18 +234,23 @@ static int inv_child(agent_service_t *svc, agent_entry_internal_t *agent, const 
     AIRY_FREE(resp_buf);
 
     airy_mtx_unlock(&agent->entry_lock);
-
-    airy_atomic_fetch_add(&svc->m_invoke_ok, 1);
     agent_perf_accumulate(&svc->m_invoke_us_total, &svc->m_invoke_us_max,
                           agent_perf_now_us() - perf_t0);
+    if (agent_failed) {
+        airy_atomic_fetch_add(&svc->m_invoke_fail, 1);
+        SVC_LOG_WARN("Agent invoke reported failure: agent_id=%s", agent_id);
+        return AIRY_ERR_EXEC_FAIL;
+    }
+
+    airy_atomic_fetch_add(&svc->m_invoke_ok, 1);
     SVC_LOG_DEBUG("Agent invoke via child: agent_id=%s", agent_id);
     return AIRY_SUCCESS;
 }
-#endif
 
 int agent_service_invoke(agent_service_t *svc, const char *agent_id, const char *input, size_t len,
-                         const char *workspace_dir, int timeout_s, airy_cancel_token_t *cancel_token,
-                         char **out_output)
+                         const char *workspace_dir, const char *session_id,
+                         const char *history_json, const char *parent_task_id, int timeout_s,
+                         airy_cancel_token_t *cancel_token, char **out_output)
 {
     if (!svc || !svc->initialized || !agent_id || !out_output)
         return AIRY_ERR_INVALID_PARAM;
@@ -243,14 +276,12 @@ int agent_service_invoke(agent_service_t *svc, const char *agent_id, const char 
                           AIRY_ERR_STATE_ERROR);
     }
 
-#if AIRY_PLATFORM_POSIX
     if (agent->child_pid > 0 && agent->stdin_fd >= 0) {
-        int crc = inv_child(svc, agent, agent_id, input, workspace_dir, read_timeout_s,
-                            cancel_token, out_output, perf_t0);
+        int crc = inv_child(svc, agent, agent_id, input, workspace_dir, session_id, history_json,
+                            parent_task_id, read_timeout_s, cancel_token, out_output, perf_t0);
         if (crc != INV_FALLBACK)
             return crc;
     }
-#endif
 
     /* P0-2: no child or communication failure -> return a clear error instead
      * of faking "invocation processed" success. Upper layers (taskflow/SDK)
@@ -330,6 +361,8 @@ int agent_service_invoke_begin(agent_service_t *svc, const char *request_id,
         }
     }
     airy_mtx_unlock(&svc->session_lock);
+    SVC_LOG_WARN("Agent invoke session table full (%d in flight), request rejected",
+                 (int)AGENT_INVOKE_SESSIONS_MAX);
 
     airy_cancel_token_destroy(token);
     AIRY_FREE(token);

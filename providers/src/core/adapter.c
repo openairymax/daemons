@@ -23,6 +23,7 @@
 #include "airy_prov/provider_rec.h"
 #include "airy_prov/prov_diag.h"
 #include "airy_prov/provider_http.h"
+#include "airy_prov/provider_texttool.h"
 #include "airy_prov/secrets.h"
 #include "airy_prov/toolstream.h"
 #include "svc_logger.h"
@@ -45,6 +46,23 @@ int prov_max_conc(const provider_t *prov, const char *model)
             return prov->model_max_concurrent[i];
     }
     return 0;
+}
+
+void prov_model_samp(const provider_t *prov, const char *model, float *temp, float *top_p)
+{
+    *temp = -1.0f;
+    *top_p = -1.0f;
+    if (!prov || !model || !prov->models)
+        return;
+    for (size_t i = 0; prov->models[i]; ++i) {
+        if (strcmp(prov->models[i], model) != 0)
+            continue;
+        if (prov->model_temperature)
+            *temp = prov->model_temperature[i];
+        if (prov->model_top_p)
+            *top_p = prov->model_top_p[i];
+        return;
+    }
 }
 
 /* B1-d：失败 resp 释放前把上游状态码与响应体片段存入线程诊断槽，
@@ -151,6 +169,9 @@ static int complete_parse(const provider_adapter_t *ops, const provider_base_ctx
         return ret;
     }
 
+    /* 本地/自托管模型可能把调用写在 content 文本里（原生 tool_calls 缺席），
+     * 补全后再盖章，避免上层回路把「说话」当最终答案。 */
+    prov_text_tool(*out_response);
     resp_stamp_capacity(*out_response, base);
     SVC_LOG_INFO("C-L02: %s: COMPLETE-OK model=%s tokens=(prompt=%u,completion=%u,total=%u) "
                  "http_code=%ld",
@@ -196,14 +217,21 @@ static int stream_finish(const provider_adapter_t *ops, const provider_base_ctx_
     provider_stream_acc_free(acc);
 
     if (resp) {
+        prov_text_tool(resp);
         resp_stamp_capacity(resp, base);
         SVC_LOG_INFO("C-L02: %s: STREAM-OK model=%s tokens=(prompt=%u,completion=%u,total=%u) "
                      "http_code=%ld",
                      ops->tag, resp->model ? resp->model : model, resp->prompt_tokens,
                      resp->completion_tokens, resp->total_tokens, http_code);
     } else {
+        /* O-45：上游 200 但未产出任何可解析内容（空 SSE/被中间层吞掉）
+         * 不是成功；回 NULL 值 + OK 会让调用方把「无回答」当「回答为空」。
+         * 按 provider 失败收口，诊断原因随日志留证。 */
         SVC_LOG_WARN("C-L02: %s: STREAM-FAIL model=%s http_code=%ld DIAGNOSIS=null_response_built",
                      ops->tag, model, http_code);
+        if (out_response)
+            *out_response = NULL;
+        return AIRY_ERR_LLM_PROVIDER_FAIL;
     }
 
     if (out_response)

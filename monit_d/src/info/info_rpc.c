@@ -58,6 +58,70 @@ static size_t g_info_hist_head;
 static int g_info_ready;
 static int g_info_thread_started;
 
+#ifndef _WIN32
+#ifdef __linux__
+/* O-42：CPU 占用率需两次采样差值。保存上一帧 /proc/stat 的 total/idle，
+ * 首帧只建基线（沿用 0.0），此后按增量给出真实占空比。采集由单一线程
+ * 周期驱动，无并发写者。 */
+static uint64_t g_cpu_prev_total;
+static uint64_t g_cpu_prev_idle;
+static int g_cpu_prev_valid;
+
+/* 解析 /proc/stat 首行的 8 个 CPU 时间片。sscanf 在 AIRY_COMPLIANCE_STRICT
+ * 下被毒化（banned_functions.h），故用 strtoull 逐字段取值。返回非 0 表示
+ * 至少取到 user/nice/sys/idle 四列。 */
+static int cpu_line_parse(const char *line, uint64_t fields[8])
+{
+    if (strncmp(line, "cpu ", 4) != 0)
+        return 0;
+    const char *p = line + 4;
+    int got = 0;
+    for (; got < 8; got++) {
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p < '0' || *p > '9')
+            break;
+        char *end = NULL;
+        unsigned long long v = strtoull(p, &end, 10);
+        if (end == p)
+            break;
+        fields[got] = (uint64_t)v;
+        p = end;
+    }
+    return got >= 4;
+}
+
+static void cpu_usage_sample(info_snapshot_t *snap)
+{
+    FILE *fp = fopen("/proc/stat", "r");
+    if (!fp)
+        return;
+    char line[256];
+    char *got = fgets(line, sizeof(line), fp);
+    fclose(fp);
+    if (!got)
+        return;
+
+    uint64_t f[8] = {0};
+    if (!cpu_line_parse(line, f))
+        return;
+
+    uint64_t total = f[0] + f[1] + f[2] + f[3] + f[4] + f[5] + f[6] + f[7];
+    uint64_t idlet = f[3] + f[4];
+    if (g_cpu_prev_valid && total > g_cpu_prev_total) {
+        uint64_t dt = total - g_cpu_prev_total;
+        uint64_t di = idlet > g_cpu_prev_idle ? idlet - g_cpu_prev_idle : 0;
+        if (di > dt)
+            di = dt;
+        snap->cpu_usage_pct = (double)(dt - di) * 100.0 / (double)dt;
+    }
+    g_cpu_prev_total = total;
+    g_cpu_prev_idle = idlet;
+    g_cpu_prev_valid = 1;
+}
+#endif
+#endif
+
 int info_rpc_collect(info_snapshot_t *snap)
 {
     if (!snap)
@@ -146,8 +210,13 @@ int info_rpc_collect(info_snapshot_t *snap)
             snap->disk_usage_pct = (double)snap->disk_used_kb / (double)snap->disk_total_kb * 100.0;
     }
 
-    /* cpu_usage_pct 需两次采样差值，单快照口径固定 0.0（保持既有契约）。 */
+    /* O-42：cpu_usage_pct 由两次 /proc/stat 采样差值计算；首帧无基线保持
+     * 0.0（单快照无法给出占空比），此后 5s 周期采集得到真实占用率。 */
+#ifdef __linux__
+    cpu_usage_sample(snap);
+#else
     snap->cpu_usage_pct = 0.0;
+#endif
 #endif
 
     return 0;
@@ -407,17 +476,19 @@ void info_rpc_cleanup(void)
     SVC_LOG_INFO("info_rpc: cleaned up");
 }
 
-void info_rpc_register(void *disp)
+int info_rpc_register(void *disp)
 {
-    method_dispatcher_t *d = (method_dispatcher_t *)disp;
-    if (!d)
-        return;
     /* info_* 前缀登记：与 monit 既有方法名区分（如 health_check 走 monit
      * 原生）；get_stats/health_check 复用 monit 原生方法，不在此登记。 */
-    method_dispatcher_register(d, "info_system", info_m_system, NULL);
-    method_dispatcher_register(d, "info_history", info_m_history, NULL);
-    method_dispatcher_register(d, "info_health", info_m_health, NULL);
-    method_dispatcher_register(d, "info_hardware", info_m_hardware, NULL);
-    SVC_LOG_INFO("info_rpc: registered info.* methods on monit_d dispatcher "
-                 "(info_system/history/health/hardware)");
+    static const method_desc_t methods[] = {
+        {"info_system", info_m_system},
+        {"info_history", info_m_history},
+        {"info_health", info_m_health},
+        {"info_hardware", info_m_hardware},
+    };
+    int rc = disp_register_all((method_dispatcher_t *)disp, methods,
+                               sizeof(methods) / sizeof(methods[0]));
+    if (rc == 0)
+        SVC_LOG_INFO("info_rpc: registered info.* methods on monit_d dispatcher");
+    return rc;
 }

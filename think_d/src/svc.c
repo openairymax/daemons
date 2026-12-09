@@ -54,6 +54,7 @@ typedef struct {
     char think2_slow_model[128];
     char think1_fast_model[128];
     char think1_prof_model[128];
+    int checkpoint_enabled;
 } think_daemon_config_t;
 
 static think_daemon_config_t g_cfg = {0};
@@ -186,6 +187,16 @@ static void cfg_load(const char *config_path)
                         1;
             g_cfg.think_enabled = b;
         }
+        /* O-48/O-49（0.1.21 P1）：检查点使能开关。缺省关闭（与 loop 引擎
+         * yaml 缺省一致）；显式置真值后引擎阶段检查点落盘 + 启动读回恢复
+         * 在 think_d 生产装配路径生效。 */
+        if ((e = getenv("AIRY_CHECKPOINT_ENABLED")) && *e) {
+            g_cfg.checkpoint_enabled = (strcmp(e, "0") == 0 ||
+                                        strcasecmp(e, "false") == 0 ||
+                                        strcasecmp(e, "no") == 0) ?
+                                           0 :
+                                           1;
+        }
         /* 预算树（0.1.21 C-21）：think 层由 airy_budget 统一解析，
          * 兼容 AIRY_THINK_TIMEOUT_MS 与新的 AIRY_TIMEOUT_THINK_MS；
          * 仅在确实声明了环境变量时覆盖 model.yaml，避免凭空改写 yaml。 */
@@ -223,6 +234,7 @@ int svc_prepare(const char *config_path)
     svc_cfg.think1_prof_model = g_cfg.think1_prof_model[0] ? g_cfg.think1_prof_model : NULL;
     svc_cfg.process_timeout_ms = g_cfg.process_timeout_ms;
     svc_cfg.perf_light = g_cfg.perf_light;
+    svc_cfg.checkpoint_enabled = g_cfg.checkpoint_enabled;
 
 #ifdef AIRY_HAS_COGNITION_STRATEGY
     /* M5-4 C2：注入认知审查 ops（products/cognition 策略载荷），机制核
@@ -265,7 +277,7 @@ int svc_prepare(const char *config_path)
         return -1;
     }
 
-    /* M1-1c：推理语言策略服务面初始化（language-policy 懒创建，此处仅 mutex） */
+    /* M1-1c：推理语言网关服务面初始化（lang_gateway 懒创建，此处仅 mutex） */
     if (lang_svc_init() != 0)
         SVC_LOG_WARN("lang_svc_init failed, think.lang_* unavailable");
 
@@ -302,7 +314,7 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
 
 void svc_destroy(void)
 {
-    /* M1-1c：先释放复核/语言策略服务面对 svc 的引用，再销毁本体 */
+    /* M1-1c：先释放复核/语言网关服务面对 svc 的引用，再销毁本体 */
 #ifdef AIRY_HAS_COGNITION_STRATEGY
     are_ops_set_cpr(NULL);
     are_ops_set_gccp(NULL);

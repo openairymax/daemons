@@ -31,11 +31,11 @@
 客户端 ──HTTP(8080)/WS(8081)/Stdio──▶ gateway_d
                                         │ gateway_service（HTTP/WS/Stdio 网关实例）
                                         ▼
-                                  gateway_dispatch_protocol_entry（协议检测）
+                                  gateway_protocol_entry（协议检测）
                      ┌───────────────┬──────────────┬──────────────┐
                      ▼               ▼              ▼              ▼
                 MCP 处理器       A2A 处理器    OpenAI 兼容      JSON-RPC 业务分发
-             (9 内置工具 +     (tasks/send →  (chat/completions  (gateway_dispatch_handle)
+             (9 内置工具 +     (tasks/send →  (chat/completions  (gateway_business_handle)
               外部 MCP 客户端)   sched_d)       → llm_d.complete,
                                               embeddings → llm_d)
                      │                            │
@@ -91,8 +91,8 @@ SD / IPC bootstrap 与真实监听一致。
 
 ## JSON-RPC 接口
 
-`gateway_d` 不使用 `method_dispatcher_register`，而是统一经 `gateway_dispatch_protocol_entry`
-（协议检测）→ `gateway_dispatch_handle`（JSON-RPC 业务分发）。在网关内直接处理的方法：
+`gateway_d` 不使用 `method_dispatcher_register`，而是统一经 `gateway_protocol_entry`
+（协议检测）→ `gateway_business_handle`（JSON-RPC 业务分发）。在网关内直接处理的方法：
 
 | 方法 | 处理方式 |
 |------|----------|
@@ -105,7 +105,7 @@ SD / IPC bootstrap 与真实监听一致。
 
 ### 命名空间转发白名单
 
-白名单由网关的能力登记表（`gateway_dispatch_cap_registry.c`）集中声明，启动期做 namespace
+白名单由网关的能力登记表（`gateway_cap_registry.c`）集中声明，启动期做 namespace
 独占归属校验；每个命名空间唯一归属一个 daemon，白名单外方法返回 `-32601`。
 
 | 命名空间 | 白名单方法（wire 方法名） | 目标 |
@@ -168,17 +168,20 @@ SD / IPC bootstrap 与真实监听一致。
 
 | 环境变量 | 作用 |
 |----------|------|
-| `AIRY_<NS>_SOCK`（LLM / TOOL / AGENT / MEM / SCHED / THINK / A2A / NOTIFY / MARKET / HOOK / MONIT / CHANNEL / CUPOLAS / MATHS） | 覆盖对应 daemon 端点 |
-| `AIRY_LLM_TCP_ADDR` / `AIRY_LLM_TCP_PORT` | LLM TCP 地址 / 端口 |
+| `AIRY_AGENT_SOCK` / `AIRY_SUPERVISOR_SOCK` / `AIRY_SCHED_AGENT_SOCK` | 覆盖对应 daemon 端点（其余命名空间端点由运行时域推导，无环境变量覆盖） |
 | `AIRY_AGENT_MODEL` | 覆盖默认模型（其次 `$AIRY_CONFIG_DIR/model.yaml` 的 `global.default_model`） |
 | `AIRY_MCP_CLIENTS` | 外部 MCP 服务器 JSON 数组（stdio / http） |
 | `AIRY_GATEWAY_DISABLE_WS` | 非空即禁用 WebSocket 网关 |
-| `AIRY_GATEWAY_ACL_ALLOW_SHELL` | `false` / `0` 时 ACL 拒绝 `shell_run`（默认允许） |
+| `AIRY_GATEWAY_ACL_ALLOW_SHELL` | 设为 `true` / `1` 时 ACL 放行 `shell_run`（默认拒绝） |
+| `AIRY_GATEWAY_ACL_ALLOW_WRITE` | 设为 `true` / `1` 时 ACL 放行 `fs_write`（默认拒绝） |
+| `AIRY_GATEWAY_ACL_ALLOW_EDIT` | 设为 `true` / `1` 时 ACL 放行 `fs_edit`（默认拒绝） |
 | `AIRY_GATEWAY_MEM_PUBLIC` | `false` / `0` 时拒绝外部 `mem.*` 访问（`-32001`） |
 
 - ACL（fail-closed）：外部协议请求统一使用身份 `external`，默认允许
-  `fs_read` `fs_write` `fs_list` `web_fetch` `fs_glob` `fs_grep` `fs_edit` `web_search`；
-  `shell_run` 默认允许，可经 `AIRY_GATEWAY_ACL_ALLOW_SHELL` 拒绝。
+  只读能力 `fs_read` `fs_list` `web_fetch` `fs_glob` `fs_grep` `web_search`；
+  `fs_write` / `fs_edit` / `shell_run` 默认拒绝，分别经
+  `AIRY_GATEWAY_ACL_ALLOW_WRITE` / `AIRY_GATEWAY_ACL_ALLOW_EDIT` /
+  `AIRY_GATEWAY_ACL_ALLOW_SHELL` 显式开启。
 
 ## 用法
 
@@ -202,10 +205,9 @@ daemon 未启动或端点解析失败，检查对应的 `AIRY_*_SOCK` 与运行�
 
 ## 依赖与构建
 
-- 依赖：`airy_gateway_service`（service / gateway_svc_adapter，protocol 下的
-  MCP server / A2A handler / OpenAI 兼容 / 协议路由）、产品件
-  `airy_gateway_dispatch`（gateway_dispatch_handler 及 forward / llm / agent /
-  backend / hall / svcdispatch 派发编排）、`gateway_lib_obj`
+- 依赖：`airy_gateway_service`（service / gateway_svc_adapter / gateway_business_handler
+  及 forward / llm / agent / backend / hall / svcdispatch 业务编排，protocol 下的
+  MCP server / A2A handler / OpenAI 兼容 / 协议路由）、`gateway_lib_obj`
   （[gateway](https://atomgit.com/openairymax/gateway) 模块：http_gateway / ws_gateway /
   stdio_gateway / http2_gateway / jsonrpc / syscall_router）、
   [airy_protocols](https://atomgit.com/openairymax/protocols)、

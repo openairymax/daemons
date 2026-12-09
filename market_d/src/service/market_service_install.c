@@ -141,7 +141,7 @@ static int mkt_meta_write(mkt_inst_t *c)
                        "{\n  \"agent_id\": \"%s\",\n  \"name\": \"%s\",\n"
                        "  \"version\": \"%s\",\n  \"author\": \"%s\",\n"
                        "  \"status\": \"installed\",\n  \"installed_at\": %lld\n}\n",
-                       c->id ? c->id : "", c->name ? c->name : "", c->ver,
+                       c->id ? c->id : "", c->name ? c->name : "", c->ver ? c->ver : "",
                        c->author ? c->author : "", (long long)time(NULL));
     if (len < 0 || len >= (int)sizeof(json) ||
         airy_io_write_file(path, json, (size_t)len) != 0)
@@ -151,18 +151,23 @@ static int mkt_meta_write(mkt_inst_t *c)
 
 #ifdef _WIN32
 /* Windows 等价实现：win_run_command（CreateProcess）替代 fork/execlp/waitpid。
- * 行为对齐：curl 失败仅保留元数据；成功则解包并清理下载文件。 */
-static void mkt_dl_win(mkt_inst_t *c, const char *dl)
+ * O-17：下载或解包失败返回 -1，由调用方转成安装失败——不得只在日志里
+ * 留一句“metadata only install”却对上层报成功。 */
+static int mkt_dl_win(mkt_inst_t *c, const char *dl)
 {
     const char *const curl_args[] = {"-sfL", "-o", dl, c->repo, NULL};
     if (win_run_command("curl", curl_args) != 0) {
-        SVC_LOG_WARN("Download failed for agent %s from %s (curl_ret=%d), metadata only install",
-                     c->req->id, c->repo, 1);
-        return;
+        SVC_LOG_WARN("Download failed for agent %s from %s", c->req->id, c->repo);
+        return -1;
     }
     const char *const tar_args[] = {"-xzf", dl, "-C", c->dir, NULL};
-    win_run_command("tar", tar_args);
+    int xr = win_run_command("tar", tar_args);
     remove(dl);
+    if (xr != 0) {
+        SVC_LOG_WARN("Unpack failed for agent %s from %s (tar_ret=%d)", c->req->id, c->repo, xr);
+        return -1;
+    }
+    return 0;
 }
 #else
 /* 执行外部命令并等待退出：返回退出码；-1 表示 fork 失败或非正常终止。 */
@@ -181,35 +186,44 @@ static int mkt_run(const char *cmd, const char *a1, const char *a2, const char *
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
-static void mkt_dl_posix(mkt_inst_t *c, const char *dl)
+static int mkt_dl_posix(mkt_inst_t *c, const char *dl)
 {
     int ret = mkt_run("curl", "-sfL", "-o", dl, c->repo);
     if (ret < 0) {
         SVC_LOG_WARN("fork failed for agent %s download: %s", c->req->id, strerror(errno));
-        return;
+        return -1;
     }
     if (ret > 0) {
-        SVC_LOG_WARN("Download failed for agent %s from %s (curl_ret=%d), metadata only install",
-                     c->req->id, c->repo, ret);
-        return;
+        SVC_LOG_WARN("Download failed for agent %s from %s (curl_ret=%d)", c->req->id, c->repo,
+                     ret);
+        return -1;
     }
-    mkt_run("tar", "-xzf", dl, "-C", c->dir);
+    int xr = mkt_run("tar", "-xzf", dl, "-C", c->dir);
     remove(dl);
+    if (xr != 0) {
+        SVC_LOG_WARN("Unpack failed for agent %s from %s (tar_ret=%d)", c->req->id, c->repo, xr);
+        return -1;
+    }
+    return 0;
 }
 #endif
 
-static void mkt_fetch_pkg(mkt_inst_t *c)
+/* 拉取并解包：0=成功，1=无包源（仅登记元数据），-1=下载或解包失败。
+ * 返回值决定 install 的 success，不再由日志承担失败语义。 */
+static int mkt_fetch_pkg(mkt_inst_t *c)
 {
     if (!c->repo || !c->repo[0] || !is_valid_url(c->repo))
-        return;
+        return 1;
 
     char dl[sizeof(c->dir) + 32];
-    snprintf(dl, sizeof(dl), "%s/package.tar.gz", c->dir);
+    int n = snprintf(dl, sizeof(dl), "%s/package.tar.gz", c->dir);
+    if (n < 0 || (size_t)n >= sizeof(dl))
+        return -1;
 
 #ifdef _WIN32
-    mkt_dl_win(c, dl);
+    return mkt_dl_win(c, dl);
 #else
-    mkt_dl_posix(c, dl);
+    return mkt_dl_posix(c, dl);
 #endif
 }
 
@@ -265,18 +279,29 @@ int market_service_install_agent(market_service_t *service, const install_reques
         return AIRY_ERR_OUT_OF_MEMORY;
     }
 
-    c.ver = request->version ? request->version : (c.version ? c.version : "0.0.1");
+    /* O-21：显式 "latest" 与缺省同义，必须解析成市场登记的真实版本；
+     * 登记版本也缺失时保持 NULL（未知），不得伪造成 "latest"/"0.0.1"。 */
+    if (request->version && strcmp(request->version, "latest") != 0)
+        c.ver = request->version;
+    else
+        c.ver = c.version;
     if (mkt_dir_prep(&c) != 0)
         return mkt_inst_fail(&c, -4, "Failed to create install directory");
     if (mkt_meta_write(&c) != 0)
         return mkt_inst_fail(&c, -5, "Failed to write install metadata");
 
-    mkt_fetch_pkg(&c);
+    /* O-17：下载/解包失败必须显式失败；只有真正拿到包才置 AVAILABLE。
+     * 无包源（registry 仅登记）保持元数据安装，但文案如实说明。 */
+    int pkg = mkt_fetch_pkg(&c);
+    if (pkg < 0)
+        return mkt_inst_fail(&c, -6, "Package download or unpack failed");
+
     mkt_mark_done(service, request->id);
 
     c.res->success = true;
-    c.res->message = AIRY_STRDUP("Agent installed successfully");
-    c.res->installed_version = AIRY_STRDUP(c.ver);
+    c.res->message = AIRY_STRDUP(pkg == 1 ? "Agent registered (metadata only; no package source)"
+                                          : "Agent installed successfully");
+    c.res->installed_version = c.ver ? AIRY_STRDUP(c.ver) : NULL;
     c.res->install_path = AIRY_STRDUP(c.dir);
     c.res->error_code = 0;
 
@@ -285,28 +310,71 @@ int market_service_install_agent(market_service_t *service, const install_reques
     return 0;
 }
 
+/* O-18：技能安装的元数据落地。与 Agent 同口径原子写，保证 install 不是
+ * 只改计数——skill.json 是技能包在 0.1.x 的落地物。 */
+static int mkt_skill_meta_write(const char *dir, const char *id, const char *name,
+                                const char *version, const char *author)
+{
+    char path[1100];
+    int n = snprintf(path, sizeof(path), "%s/skill.json", dir);
+    if (n < 0 || (size_t)n >= sizeof(path))
+        return -1;
+
+    char json[2048];
+    int len = snprintf(json, sizeof(json),
+                       "{\n  \"skill_id\": \"%s\",\n  \"name\": \"%s\",\n"
+                       "  \"version\": \"%s\",\n  \"author\": \"%s\",\n"
+                       "  \"status\": \"installed\",\n  \"installed_at\": %lld\n}\n",
+                       id ? id : "", name ? name : "", version ? version : "",
+                       author ? author : "", (long long)time(NULL));
+    if (len < 0 || len >= (int)sizeof(json))
+        return -1;
+    return airy_io_write_file(path, json, (size_t)len);
+}
+
 int market_service_install_skill(market_service_t *service, const install_request_t *request,
                                  install_result_t **result)
 {
     int rc = mkt_ready(service, request, result, "market_service_install_skill");
     if (rc != 0)
         return rc;
+    if (!is_safe_path_component(request->id)) {
+        SVC_LOG_ERROR("market_service_install_skill: unsafe path component in install request id "
+                      "(id=%s)",
+                      request->id ? request->id : "NULL");
+        AIRY_ERROR(AIRY_ERR_INVALID_PARAM, "install request id is unsafe");
+    }
 
     install_result_t *res = mkt_res_new("market_service_install_skill", "skill install result");
     if (!res)
         AIRY_ERROR(AIRY_ERR_OUT_OF_MEMORY, "failed to allocate skill install result");
 
+    /* 持锁只做快照拷贝：目录创建与元数据写盘不占用市场锁。 */
+    char *sid = NULL;
+    char *sname = NULL;
+    char *sver = NULL;
+    char *sauth = NULL;
+    int found = 0;
+
     airy_mtx_lock(&service->lock);
-    skill_info_t *target = NULL;
     for (size_t i = 0; i < service->skill_count; i++) {
         if (strcmp(service->skills[i]->skill_id, request->id) == 0) {
-            target = service->skills[i];
+            skill_info_t *target = service->skills[i];
+            found = 1;
+            sid = AIRY_STRDUP(target->skill_id);
+            sname = target->name ? AIRY_STRDUP(target->name) : NULL;
+            sver = AIRY_STRDUP(request->version ? request->version : target->version);
+            sauth = target->author ? AIRY_STRDUP(target->author) : NULL;
             break;
         }
     }
+    airy_mtx_unlock(&service->lock);
 
-    if (!target) {
-        airy_mtx_unlock(&service->lock);
+    if (!found) {
+        AIRY_FREE(sid);
+        AIRY_FREE(sname);
+        AIRY_FREE(sver);
+        AIRY_FREE(sauth);
         res->success = false;
         res->message = AIRY_STRDUP("Skill not found");
         res->error_code = -3;
@@ -314,15 +382,57 @@ int market_service_install_skill(market_service_t *service, const install_reques
         return 0;
     }
 
-    target->download_count++;
+    const char *base = request->install_path ? request->install_path :
+                           (service->config.storage_path ? service->config.storage_path :
+                                                           market_default_storage("skills"));
+    char dir[1024];
+    int dn = snprintf(dir, sizeof(dir), "%s/%s", base, request->id);
+    int ok = sid && sver && dn > 0 && (size_t)dn < sizeof(dir);
+
+    if (ok && airy_mkdir_p(base) != 0) {
+        SVC_LOG_ERROR("market_service_install_skill: mkdir failed for parent (path=%s, errno=%d)",
+                      base, errno);
+        ok = 0;
+    }
+    if (ok && airy_io_ensure_dir(dir) != 0) {
+        SVC_LOG_ERROR("market_service_install_skill: mkdir failed (path=%s, errno=%d)", dir, errno);
+        ok = 0;
+    }
+    if (ok && mkt_skill_meta_write(dir, sid, sname, sver, sauth) != 0) {
+        SVC_LOG_ERROR("market_service_install_skill: write skill.json failed (path=%s)", dir);
+        ok = 0;
+    }
+
+    if (!ok) {
+        AIRY_FREE(sid);
+        AIRY_FREE(sname);
+        AIRY_FREE(sver);
+        AIRY_FREE(sauth);
+        res->success = false;
+        res->message = AIRY_STRDUP("Failed to write skill metadata");
+        res->error_code = -5;
+        *result = res;
+        return 0;
+    }
+
+    /* 落地成功后才累计下载数，失败不得计入统计。 */
+    airy_mtx_lock(&service->lock);
+    for (size_t i = 0; i < service->skill_count; i++) {
+        if (strcmp(service->skills[i]->skill_id, request->id) == 0) {
+            service->skills[i]->download_count++;
+            break;
+        }
+    }
+    airy_mtx_unlock(&service->lock);
 
     res->success = true;
     res->message = AIRY_STRDUP("Skill installed successfully");
-    res->installed_version = AIRY_STRDUP(request->version ? request->version : target->version);
-    res->install_path = AIRY_STRDUP(request->install_path ? request->install_path :
-                                                            market_default_storage("skills"));
+    res->installed_version = sver; /* 所有权转移 */
+    res->install_path = AIRY_STRDUP(dir);
     res->error_code = 0;
-    airy_mtx_unlock(&service->lock);
+    AIRY_FREE(sid);
+    AIRY_FREE(sname);
+    AIRY_FREE(sauth);
 
     *result = res;
     return 0;

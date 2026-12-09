@@ -29,11 +29,16 @@ set(TOOL_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/approval/safety_guard_bridge.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_shell.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_shell_win.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_fs.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_fs_dir.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_fs_glob.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_fs_grep.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_net.c
+    # 网络内置工具按域拆分：抓取 / 搜索 / SSRF 守卫 / 逐跳重定向校验的共用 GET
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_net_fetch.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_net_search.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_net_guard.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_net_http.c
     # 0.1.21 归位：网络通信族随 builtin_net 迁入 tool_d
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/net/network_common.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/net/network_http.c
@@ -102,6 +107,10 @@ set(TOOL_TEST_SOURCES
     test_verify.c
     # 网络通信（连接/HTTP/连接池/DNS）：随实现迁入 tool_d
     test_net.c
+    # S-P1-07: SSRF 主机策略（私网/链路本地/元数据/非规范数字形态）
+    test_net_guard.c
+    # S-P1-06: 可配置 provider 配置读取与 JSON 结果解析
+    test_web_search.c
 )
 # os_sandbox 测试依赖 Landlock/seccomp/unshare/mount 等 Linux-only 能力，
 # macOS/BSD 上 os_sandbox.c 为空实现（OS_SANDBOX_MODE_OFF），该测试不适用。
@@ -115,6 +124,8 @@ if(UNIX)
     list(APPEND TOOL_TEST_SOURCES test_pool_e2e.c)
     # C-11: 作业句柄端到端（真实 shell_run 子进程 + 落盘/超时/取消）
     list(APPEND TOOL_TEST_SOURCES test_job_e2e.c)
+    # S-P2-02: 插件发现容量自检——需 130 级目录树夹具，Windows 腿不适用
+    list(APPEND TOOL_TEST_SOURCES test_plugin_discovery.c)
 endif()
 
 set(TOOL_COMMON_INCLUDES

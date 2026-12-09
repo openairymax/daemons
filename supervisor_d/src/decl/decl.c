@@ -100,6 +100,11 @@ void ensure_dirs(const sup_ctx_t *ctx)
     mkdir_p(d);
 }
 
+/* 安装根优先取启动器导出的 AIRY_HOME（agentrt-bootstrap 解析 install.env
+ * 后导出，跨前缀安装以此为准）。supervisor 是零项目内库的常驻层（V13.5
+ * 链接白名单为空），不能链 platform_paths；仅在缺失时按 OS 用户数据库
+ * 回落缺省根。不读 HOME 环境变量：sudo/systemd 下它常被改写或清空，
+ * pw_dir 才能与启动器落在同一用户根。 */
 static void home_default(char *out, size_t sz)
 {
     const char *env = getenv("AIRY_HOME");
@@ -111,11 +116,8 @@ static void home_default(char *out, size_t sz)
     const char *up = getenv("USERPROFILE");
     snprintf(out, sz, "%s\\.airymaxrt", up ? up : "C:");
 #else
-    const char *up = getenv("HOME");
-    if (!up) {
-        struct passwd *pw = getpwuid(getuid());
-        up = pw ? pw->pw_dir : ".";
-    }
+    struct passwd *pw = getpwuid(getuid());
+    const char *up = (pw && pw->pw_dir) ? pw->pw_dir : ".";
     snprintf(out, sz, "%s/.airymaxrt", up);
 #endif
 }
@@ -319,13 +321,30 @@ static void apply_mem_line(sup_ctx_t *ctx, const char *key, const char *val)
         sup_log("WARN", "%s mem declaration unreadable: '%s'", key + pl, val);
 }
 
+static void apply_ready_line(sup_ctx_t *ctx, const char *key, const char *val)
+{
+    /* AIRYRT_LAUNCH_READY_<NAME> -> 启动宽限（秒），覆盖全局缺省。
+     * 只对「启动后需长时间预热才监听端口」的进程有意义（自托管模型）。 */
+    static const char pfx[] = "AIRYRT_LAUNCH_READY_";
+    size_t pl = sizeof(pfx) - 1;
+    if (strncmp(key, pfx, pl) != 0)
+        return;
+    int i = sup_proc_find(ctx, key + pl);
+    if (i < 0)
+        return; /* 未登记的 ready 声明拒绝（fail-closed） */
+    long sec = env_long(val, 0);
+    if (sec > 0)
+        ctx->procs[i].ready_ms = (long long)sec * 1000;
+}
+
 /* 内置缺省表：仅 profile.env 无 launch 段时兜底（升级兼容） */
 int sup_decl_defaults(sup_ctx_t *ctx)
 {
     ctx->count = 0;
     static const char *core[] = {"gateway_d", "llm_d", "think_d", "agent_d", "tool_d"};
-    static const char *aux[] = {"monit_d",  "sched_d", "channel_d",
-                                "market_d", "cupolas_d", "mem_d", "a2a_d", "notify_d"};
+    static const char *aux[] = {"monit_d",  "sched_d", "channel_d", "market_d",
+                                "cupolas_d", "mem_d",  "a2a_d",     "notify_d",
+                                "maths_d"};
     for (size_t i = 0; i < sizeof(core) / sizeof(core[0]); i++)
         add_proc(ctx, core[i], SUP_ROLE_CORE);
     for (size_t i = 0; i < sizeof(aux) / sizeof(aux[0]); i++)
@@ -359,6 +378,7 @@ int sup_decl_load(sup_ctx_t *ctx)
     ctx->backoff_max_ms = env_long("AIRYRT_SUP_BACKOFF_MAX_MS", SUP_DEFAULT_BACKOFF_MAX_MS);
     ctx->max_attempts = (int)env_long("AIRYRT_SUP_MAX_ATTEMPTS", SUP_DEFAULT_MAX_ATTEMPTS);
     ctx->liveness_ticks = (int)env_long("AIRYRT_SUP_LIVENESS_TICKS", SUP_DEFAULT_LIVENESS_TICKS);
+    ctx->startup_grace_ms = env_long("AIRYRT_SUP_READY_MS", SUP_DEFAULT_READY_MS);
     ctx->admit_retry_ms = env_long("AIRYRT_SUP_ADMIT_RETRY_MS", SUP_DEFAULT_ADMIT_RETRY_MS);
     /* A-9 回退开关：显式置 1 关闭 CORE 自动重建（排障/维护用），
      * 死因仍入 last_death，显式 sup_activate 可手工复活。 */
@@ -399,6 +419,7 @@ int sup_decl_load(sup_ctx_t *ctx)
                 apply_ep_line(ctx, key, val);
                 apply_keep_line(ctx, key, val);
                 apply_mem_line(ctx, key, val);
+                apply_ready_line(ctx, key, val);
             }
         }
     }

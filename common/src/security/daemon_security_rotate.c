@@ -539,9 +539,14 @@ int aud_rot_init(void)
         }
         unsigned char probe[ROT_KEY_LEN];
         if (rot_key_load(rot_key_path(), probe) != 0) {
-            g_security_ctx.audit_rot.encrypt = 0;
-            g_security_ctx.audit_key_path[0] = '\0';
-            SVC_LOG_WARN("audit encryption unavailable (key load failed) — rotating without it");
+            /* 安全断言（O-63）：请求加密但密钥不可用，禁止静默降级为
+             * 明文轮转。保持 encrypt 位——rot_file 的加密分支随之失败，
+             * 原日志继续追加（不丢审计、不产出明文备份），由运维补齐
+             * 密钥后自动恢复；此处返回错误让启动面可观测。 */
+            SVC_LOG_ERROR("audit encryption requested but key unavailable (%s) — "
+                          "refusing plaintext downgrade, rotation fails closed",
+                          rot_key_path() ? rot_key_path() : "(unset)");
+            return -1;
         }
     }
 

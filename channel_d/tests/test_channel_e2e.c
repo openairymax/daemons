@@ -18,6 +18,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <arpa/inet.h>
 
 #include "airy_memory.h"
 #include <time.h>
@@ -59,6 +61,42 @@ static void cleanup_test_dir(void)
         while (waitpid(pid, &wstatus, 0) < 0 && errno == EINTR) {
         }
     }
+}
+
+/* P1-3：帧头声明的长度大于实际载荷时，接收侧必须报 IO 错误，
+ * 不能把半截数据交给上层。截断帧固化在常规文件里（头 100 字节 +
+ * 10 字节即 EOF），读端非阻塞也能确定性读到 EOF，不依赖写入时序。 */
+static void test_receive_truncated_frame(void **state)
+{
+    (void)state;
+    channel_config_t config = CHANNEL_CONFIG_DEFAULTS;
+    AIRY_STRNCPY_TERM(config.socket_dir, TEST_SOCKET_DIR, sizeof(config.socket_dir));
+    config.max_channels = 16;
+    channel_service_t *svc = channel_service_create(&config);
+    assert_non_null(svc);
+    assert_int_equal(channel_service_start(svc), 0);
+
+    char frame[256];
+    snprintf(frame, sizeof(frame), "%s/trunc.frame", TEST_SOCKET_DIR);
+    unlink(frame);
+    FILE *f = fopen(frame, "wb");
+    assert_non_null(f);
+    uint32_t net_len = htonl(100);
+    const char part[10] = {'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'};
+    assert_int_equal(fwrite(&net_len, 1, sizeof(net_len), f), sizeof(net_len));
+    assert_int_equal(fwrite(part, 1, sizeof(part), f), sizeof(part));
+    assert_int_equal(fclose(f), 0);
+
+    assert_int_equal(channel_service_open(svc, "trunc", "Trunc", CHANNEL_TYPE_PIPE, frame), 0);
+
+    void *buf = NULL;
+    size_t len = 0;
+    int rc = channel_service_receive(svc, "trunc", &buf, &len);
+    assert_int_equal(rc, AIRY_ERR_IO);
+    assert_null(buf);
+
+    channel_service_destroy(svc);
+    unlink(frame);
 }
 
 /* ========================================================================
@@ -243,6 +281,54 @@ static void test_channel_open_close_shm(void **state)
     channel_service_close(svc, "shm_e2e_test");
     channel_service_stop(svc);
     channel_service_destroy(svc);
+}
+
+static void test_shm_header_overflow(void **state)
+{
+    (void)state;
+    cleanup_test_dir();
+
+    /* buffer_size < 2*sizeof(uint32_t)：连长度/标志头都放不下，发送必须
+     * 返回溢出而不是按旧实现写入越界。 */
+    channel_config_t config = CHANNEL_CONFIG_DEFAULTS;
+    config.max_channels = 8;
+    config.default_buffer_size = 4;
+
+    channel_service_t *svc = channel_service_create(&config);
+    assert_int_equal(channel_service_start(svc), 0);
+    assert_int_equal(channel_service_open(svc, "shm_tiny", "Tiny", CHANNEL_TYPE_SHM, NULL), 0);
+
+    assert_int_equal(channel_service_send(svc, "shm_tiny", "x", 1), AIRY_ERR_OVERFLOW);
+
+    channel_service_close(svc, "shm_tiny");
+    channel_service_stop(svc);
+    channel_service_destroy(svc);
+    cleanup_test_dir();
+}
+
+static void test_shm_payload_overflow(void **state)
+{
+    (void)state;
+    cleanup_test_dir();
+
+    /* buffer 恰好等于头部长度：任意 payload 都应判溢出；传 SIZE_MAX 校验
+     * data_len + header_size 的回绕已被减法判据消除。 */
+    channel_config_t config = CHANNEL_CONFIG_DEFAULTS;
+    config.max_channels = 8;
+    config.default_buffer_size = sizeof(uint32_t) * 2;
+
+    channel_service_t *svc = channel_service_create(&config);
+    assert_int_equal(channel_service_start(svc), 0);
+    assert_int_equal(channel_service_open(svc, "shm_exact", "Exact", CHANNEL_TYPE_SHM, NULL), 0);
+
+    assert_int_equal(channel_service_send(svc, "shm_exact", "x", 1), AIRY_ERR_OVERFLOW);
+    assert_int_equal(channel_service_send(svc, "shm_exact", "x", (size_t)-1),
+                     AIRY_ERR_OVERFLOW);
+
+    channel_service_close(svc, "shm_exact");
+    channel_service_stop(svc);
+    channel_service_destroy(svc);
+    cleanup_test_dir();
 }
 
 static void test_channel_duplicate_id(void **state)
@@ -533,10 +619,13 @@ int main(void)
         cmocka_unit_test(test_channel_open_close_socket),
         cmocka_unit_test(test_close_middle_keeps_others),
         cmocka_unit_test(test_channel_open_close_shm),
+        cmocka_unit_test(test_shm_header_overflow),
+        cmocka_unit_test(test_shm_payload_overflow),
         cmocka_unit_test(test_channel_duplicate_id),
 
         cmocka_unit_test(test_send_receive_socket_roundtrip),
         cmocka_unit_test(test_send_receive_shm_roundtrip),
+        cmocka_unit_test(test_receive_truncated_frame),
         cmocka_unit_test(test_latency_stress),
 
         cmocka_unit_test(test_callback_on_send),

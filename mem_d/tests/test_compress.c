@@ -6,7 +6,9 @@
  * @brief 提示词压缩单元测试（14-prompt-compression.md §6 测试要点）
  *
  * 覆盖：L1 确定性、保护规则（system/tool_def/当前请求）、超长 tool_result
- * 截断、精确去重、超轮数丢弃、L2 抽取触发与预算收敛、台账联动回放。
+ * 截断、精确去重、超轮数丢弃、L2 抽取触发与预算收敛、L3 注入式摘要器
+ * 级联与 fail-closed 关断面（门禁/开关/摘要器缺失/失败/不省 token 回滚）、
+ * 台账联动回放。
  */
 
 #include "engine/compress.h"
@@ -103,6 +105,73 @@ static void test_truncate_determinism(void)
 
     mem_compress_plan_free(ctx1, a1, n1);
     mem_compress_plan_free(ctx2, a2, n2);
+    printf("    PASSED\n");
+}
+
+/* CJK-R（0.1.21 P2）：截断切点吸附 UTF-8 字符边界，压缩产物整体合法 UTF-8 */
+static int utf8_valid(const char *s)
+{
+    const unsigned char *p = (const unsigned char *)s;
+    while (*p) {
+        unsigned char c = *p;
+        size_t n;
+        if (c < 0x80) {
+            p++;
+            continue;
+        }
+        if ((c & 0xE0) == 0xC0 && c >= 0xC2)
+            n = 1;
+        else if ((c & 0xF0) == 0xE0)
+            n = 2;
+        else if ((c & 0xF8) == 0xF0 && c <= 0xF4)
+            n = 3;
+        else
+            return 0;
+        for (size_t i = 0; i < n; i++) {
+            p++;
+            if ((*p & 0xC0) != 0x80)
+                return 0;
+        }
+        p++;
+    }
+    return 1;
+}
+
+static void test_truncate_cjk_boundary(void)
+{
+    printf("  test_truncate_cjk_boundary...\n");
+    /* 510 字节纯 CJK（170 个三字节字符），token_in 显式超阈值触发截断 */
+    char tool_out[512];
+    size_t off = 0;
+    while (off + 3 <= sizeof(tool_out) - 1) {
+        tool_out[off++] = (char)0xE4;
+        tool_out[off++] = (char)0xBD;
+        tool_out[off++] = (char)0xA0;
+    }
+    tool_out[off] = '\0';
+
+    compress_entry_in_t entries[3] = {
+        {.entry_id = "c0", .entry_type = LEDGER_ENTRY_SYSTEM, .text = "system prompt"},
+        {.entry_id = "c1", .entry_type = LEDGER_ENTRY_USER, .text = "分析这份输出"},
+        {.entry_id = "c2", .entry_type = LEDGER_ENTRY_TOOL_RESULT, .text = tool_out,
+         .token_in = 5000},
+    };
+
+    char *ctx = NULL;
+    size_t saved = 0;
+    compress_plan_item_t *acts = NULL;
+    size_t n = 0;
+    assert(mem_compress_plan(NULL, NULL, entries, 3, NULL, &ctx, &saved, &acts, &n) ==
+           AIRY_SUCCESS);
+    assert(find_entry_action(acts, n, "c2") == COMPRESS_ACTION_TRUNCATE);
+    assert(ctx != NULL);
+    /* 头段 + 占位符 + 尾段整体必须是合法 UTF-8：纯字节比例切割会把多字
+     * 节字符拦腰截断（修复前此断言必然失败） */
+    assert(utf8_valid(ctx));
+    /* CJK 头段确实进入产物（截断不是整段丢弃） */
+    assert(strchr(ctx, (char)0xE4) != NULL);
+
+    mem_compress_plan_free(ctx, acts, n);
     printf("    PASSED\n");
 }
 
@@ -394,16 +463,238 @@ static void test_l2_gate_fail_closed(void)
     printf("    PASSED\n");
 }
 
+/* ── L3（LLM 摘要）测试：假摘要器注入（不触网） ─────────────────────────── */
+
+static int g_sum_calls;
+static char *g_sum_text; /* 最近一次摘要调用收到的拼接文本 */
+
+static void sum_reset(void)
+{
+    g_sum_calls = 0;
+    AIRY_FREE(g_sum_text);
+    g_sum_text = NULL;
+}
+
+static char *fake_summarize_capture(const char *text, void *ud)
+{
+    (void)ud;
+    g_sum_calls++;
+    AIRY_FREE(g_sum_text);
+    g_sum_text = AIRY_STRDUP(text);
+    return AIRY_STRDUP("goal: fix the bug; done: analysis; open: review");
+}
+
+static char *fake_summarize_null(const char *text, void *ud)
+{
+    (void)text;
+    (void)ud;
+    g_sum_calls++;
+    return NULL;
+}
+
+/* 返回远超候选 token 量的"摘要"→ 触发不省 token 回滚 */
+static char *fake_summarize_bloat(const char *text, void *ud)
+{
+    (void)text;
+    (void)ud;
+    g_sum_calls++;
+    size_t n = 9000;
+    char *s = AIRY_MALLOC(n + 1);
+    if (!s)
+        return NULL;
+    for (size_t i = 0; i < n; i++)
+        s[i] = (i % 8 == 7) ? ' ' : 'a';
+    s[n] = '\0';
+    return s;
+}
+
+/* 固定装置：小预算台账 + 两条长历史 assistant（显式 token_in=300）。
+ * 候选窗口 = h3/h4（首轮 user 与当前请求受保护，system/tool_def 永不压缩）。 */
+static void l3_fixture(mem_ledger_t **l, compress_entry_in_t *entries)
+{
+    static char m1[300], m2[300];
+    snprintf(m1, sizeof(m1),
+             "MARKER-ALPHA analysis of the first finding. We verified the pipeline "
+             "carefully and documented the intermediate conclusion for review.");
+    snprintf(m2, sizeof(m2),
+             "MARKER-BETA second round of work. The constraint requires reproducible "
+             "results and the team must confirm the deployment checklist again.");
+
+    *l = mem_ledger_create(20, 0.8); /* 预算 20，warn_at=16 → 必超 */
+    assert(*l != NULL);
+    ledger_entry_in_t app[4] = {
+        {.entry_type = LEDGER_ENTRY_SYSTEM, .text = "system prompt"},
+        {.entry_type = LEDGER_ENTRY_USER, .text = "first user message"},
+        {.entry_type = LEDGER_ENTRY_ASSISTANT, .text = m1},
+        {.entry_type = LEDGER_ENTRY_ASSISTANT, .text = m2},
+    };
+    assert(mem_ledger_append(*l, "sess-l3", app, 4, NULL) == AIRY_SUCCESS);
+    ledger_entry_in_t cur = {.entry_type = LEDGER_ENTRY_USER, .text = "continue please"};
+    assert(mem_ledger_append(*l, "sess-l3", &cur, 1, NULL) == AIRY_SUCCESS);
+
+    memset(entries, 0, sizeof(compress_entry_in_t) * 5);
+    entries[0].entry_id = "h1";
+    entries[0].entry_type = LEDGER_ENTRY_SYSTEM;
+    entries[0].text = "system prompt";
+    entries[1].entry_id = "h2";
+    entries[1].entry_type = LEDGER_ENTRY_USER;
+    entries[1].text = "first user message";
+    entries[2].entry_id = "h3";
+    entries[2].entry_type = LEDGER_ENTRY_ASSISTANT;
+    entries[2].text = m1;
+    entries[2].token_in = 300;
+    entries[3].entry_id = "h4";
+    entries[3].entry_type = LEDGER_ENTRY_ASSISTANT;
+    entries[3].text = m2;
+    entries[3].token_in = 300;
+    entries[4].entry_id = "h5";
+    entries[4].entry_type = LEDGER_ENTRY_USER;
+    entries[4].text = "continue please";
+}
+
+/* L3 触发：门禁通过 + 摘要器就位 + 仍超预算 → 压缩块替换候选窗口 */
+static void test_l3_summarize_cascade(void)
+{
+    printf("  test_l3_summarize_cascade...\n");
+    mem_ledger_t *l = NULL;
+    compress_entry_in_t entries[5];
+    l3_fixture(&l, entries);
+
+    compress_config_t cfg = {
+        .max_tool_tokens = COMPRESS_DEFAULT_MAX_TOOL_TOKENS,
+        .max_turns = COMPRESS_DEFAULT_MAX_TURNS,
+        .l1_enabled = 1,
+        .l2_enabled = 0, /* L3 兜底：L2 关闭时仍可独立生效 */
+        .dedup = 1,
+        .gate = {.grayscale_enabled = 1, .acr = 0.99, .ttft_ms = 100.0},
+        .l3_enabled = 1,
+        .summarize_fn = fake_summarize_capture,
+    };
+    char *ctx = NULL;
+    size_t saved = 0;
+    compress_plan_item_t *acts = NULL;
+    size_t n = 0;
+    sum_reset();
+    assert(mem_compress_plan(l, "sess-l3", entries, 5, &cfg, &ctx, &saved, &acts, &n) == AIRY_SUCCESS);
+
+    /* 摘要器收到候选窗口拼接文本（含两条历史消息与分隔符） */
+    assert(g_sum_calls == 1);
+    assert(g_sum_text != NULL);
+    assert(strstr(g_sum_text, "MARKER-ALPHA") != NULL);
+    assert(strstr(g_sum_text, "MARKER-BETA") != NULL);
+    assert(strstr(g_sum_text, "\n\n") != NULL);
+
+    /* 候选 h3/h4 均 SUMMARIZE；保护条目不受影响 */
+    assert(find_entry_action(acts, n, "h3") == COMPRESS_ACTION_SUMMARIZE);
+    assert(find_entry_action(acts, n, "h4") == COMPRESS_ACTION_SUMMARIZE);
+    assert(find_entry_action(acts, n, "h1") == COMPRESS_ACTION_NONE);
+    assert(find_entry_action(acts, n, "h2") == COMPRESS_ACTION_NONE);
+    assert(find_entry_action(acts, n, "h5") == COMPRESS_ACTION_NONE);
+    assert(saved > 0);
+
+    /* 重组上下文：压缩块替换原文；保护/首轮原文保留 */
+    assert(strstr(ctx, "[compressed] goal: fix the bug") != NULL);
+    assert(strstr(ctx, "MARKER-ALPHA") == NULL);
+    assert(strstr(ctx, "MARKER-BETA") == NULL);
+    assert(strstr(ctx, "system prompt") != NULL);
+    assert(strstr(ctx, "first user message") != NULL);
+    assert(strstr(ctx, "continue please") != NULL);
+
+    mem_compress_plan_free(ctx, acts, n);
+    sum_reset();
+    mem_ledger_destroy(l);
+    printf("    PASSED\n");
+}
+
+/* L3 关断面：门禁未过 / 开关关 / 摘要器缺失 / 摘要失败 / 不省 token 一律回滚 */
+static void test_l3_fail_closed(void)
+{
+    printf("  test_l3_fail_closed...\n");
+    mem_ledger_t *l = NULL;
+    compress_entry_in_t entries[5];
+    char *ctx = NULL;
+    size_t saved = 0;
+    compress_plan_item_t *acts = NULL;
+    size_t n = 0;
+    compress_config_t cfg = {
+        .max_tool_tokens = COMPRESS_DEFAULT_MAX_TOOL_TOKENS,
+        .max_turns = COMPRESS_DEFAULT_MAX_TURNS,
+        .l1_enabled = 1,
+        .l2_enabled = 0,
+        .dedup = 1,
+    };
+    compress_gate_t ok = {.grayscale_enabled = 1, .acr = 0.99, .ttft_ms = 100.0};
+
+    /* 默认配置（cfg=NULL）：L3 关 + 摘要器缺 → 不触发、不调摘要器 */
+    l3_fixture(&l, entries);
+    assert(mem_compress_plan(l, "sess-l3", entries, 5, NULL, &ctx, &saved, &acts, &n) == AIRY_SUCCESS);
+    assert(!find_action(acts, n, COMPRESS_ACTION_SUMMARIZE));
+    mem_compress_plan_free(ctx, acts, n);
+    mem_ledger_destroy(l);
+
+    /* 开关开但门禁未过（fail-closed）：不触发、摘要器零调用 */
+    l3_fixture(&l, entries);
+    cfg.gate.grayscale_enabled = 0;
+    cfg.gate.acr = 0.99;
+    cfg.gate.ttft_ms = 100.0;
+    cfg.l3_enabled = 1;
+    cfg.summarize_fn = fake_summarize_capture;
+    sum_reset();
+    assert(mem_compress_plan(l, "sess-l3", entries, 5, &cfg, &ctx, &saved, &acts, &n) == AIRY_SUCCESS);
+    assert(!find_action(acts, n, COMPRESS_ACTION_SUMMARIZE));
+    assert(g_sum_calls == 0);
+    mem_compress_plan_free(ctx, acts, n);
+    mem_ledger_destroy(l);
+
+    /* 门禁过但开关关：不触发 */
+    l3_fixture(&l, entries);
+    cfg.l3_enabled = 0;
+    cfg.gate = ok;
+    sum_reset();
+    assert(mem_compress_plan(l, "sess-l3", entries, 5, &cfg, &ctx, &saved, &acts, &n) == AIRY_SUCCESS);
+    assert(!find_action(acts, n, COMPRESS_ACTION_SUMMARIZE));
+    assert(g_sum_calls == 0);
+    mem_compress_plan_free(ctx, acts, n);
+    mem_ledger_destroy(l);
+
+    /* 全部就位但摘要器失败（NULL）：不触发，无 L3 动作落盘 */
+    l3_fixture(&l, entries);
+    cfg.l3_enabled = 1;
+    cfg.summarize_fn = fake_summarize_null;
+    sum_reset();
+    assert(mem_compress_plan(l, "sess-l3", entries, 5, &cfg, &ctx, &saved, &acts, &n) == AIRY_SUCCESS);
+    assert(!find_action(acts, n, COMPRESS_ACTION_SUMMARIZE));
+    assert(g_sum_calls == 1);
+    mem_compress_plan_free(ctx, acts, n);
+    mem_ledger_destroy(l);
+
+    /* 摘要不省 token（超长输出）：回滚，无 L3 动作 */
+    l3_fixture(&l, entries);
+    cfg.summarize_fn = fake_summarize_bloat;
+    sum_reset();
+    assert(mem_compress_plan(l, "sess-l3", entries, 5, &cfg, &ctx, &saved, &acts, &n) == AIRY_SUCCESS);
+    assert(!find_action(acts, n, COMPRESS_ACTION_SUMMARIZE));
+    assert(g_sum_calls == 1);
+    mem_compress_plan_free(ctx, acts, n);
+    mem_ledger_destroy(l);
+
+    sum_reset();
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=== Prompt Compression Unit Tests ===\n");
     test_short_window_noop();
     test_truncate_determinism();
+    test_truncate_cjk_boundary();
     test_protected_entries();
     test_dedup();
     test_max_turns_drop();
     test_l2_extract_and_budget();
     test_l2_gate_fail_closed();
+    test_l3_summarize_cascade();
+    test_l3_fail_closed();
     printf("=== All compress tests PASSED ===\n");
     return 0;
 }

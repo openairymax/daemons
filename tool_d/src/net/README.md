@@ -11,8 +11,8 @@
 ## 概述
 
 - **统一 Socket 抽象**：连接生命周期、收发、超时与非阻塞设置经一套 `network_*` API 屏蔽平台差异；Windows 上由 `network_init()`（或首次 `network_connect()`）惰性完成 `WSAStartup`。
-- **HTTP/1.1 客户端**：在已建立连接上构造并发送请求、解析状态码与响应体，`network_http_get` / `network_http_post` 为便捷封装。
-- **连接池**：按需惰性创建连接并缓存复用，`network_pool_health_check` 清理失效条目。
+- **HTTP/1.1 客户端**：在已建立连接上构造并发送请求、解析状态码与响应体，`network_http_get` 为便捷封装。
+- **连接池**：按需惰性创建连接并缓存复用，`network_pool_health_check` 清理失效条目（当前生产路径未接线，仅由测试覆盖）。
 - **DNS 与地址工具**：`getaddrinfo` 封装的多地址解析（IPv4/IPv6）、主机可达性探测、本机 IP 查询、地址转字符串。
 - **统计与事件**：每连接字节/包/连接/错误/重试计数；连接建立、断开与数据收发时同步触发事件回调。
 
@@ -93,7 +93,6 @@ daemons/tool_d/src/net/
 |---|---|
 | `network_http_request(conn, req, resp)` | 在已连接句柄上发送 HTTP/1.1 请求（请求行、`Host`、`Content-Type`、`Content-Length`、自定义头），读回响应并解析 |
 | `network_http_get(conn, path, resp)` | GET 便捷封装 |
-| `network_http_post(conn, path, content_type, body, len, resp)` | POST 便捷封装（`content_type` 为空默认 `application/json`） |
 | `network_http_response_free(resp)` | 释放响应内部分配并把结构清零 |
 
 ### 连接池

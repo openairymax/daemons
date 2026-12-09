@@ -23,7 +23,6 @@
 #include "thread_pool.h"
 
 #include <stdlib.h>
-#include <string.h>
 
 #if AIRY_PLATFORM_POSIX
 /* P0-3: idle agent child reaping.
@@ -197,3 +196,8 @@ void perf_monitor_stop(void)
     g_perf_driver = NULL;
 }
 #endif /* AIRY_PLATFORM_POSIX */
+
+/* O-51 轨迹上报（agent_trace_start/update/end）独立于本文件：
+ * 见 src/monitor/agent_trace.c 的头注释（引擎被单测白盒编译，测试
+ * 目标不链接监控线程域依赖，轨迹面需独立成编译单元）。 */
+

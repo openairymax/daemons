@@ -282,11 +282,6 @@ void reg_each_name(tool_registry_t *reg, tool_name_fn fn, void *ud)
     airy_mtx_unlock(&reg->lock);
 }
 
-char *tool_reg_json(tool_registry_t *reg)
-{
-    return tool_catalog_json(reg, 0);
-}
-
 /* C-16：可执行体可达性。POSIX 用 access(X_OK) 判定；Windows 不做该判定，
  * 避免把平台路径差异误报为 missing_binary（该分支在 Windows 构建上恒真）。 */
 static int meta_exec_ok(const char *exe)

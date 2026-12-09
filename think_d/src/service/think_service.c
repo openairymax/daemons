@@ -29,6 +29,7 @@
 /* §271：规划策略工厂经契约分发——reactive/reflective 载荷已迁出机制核，
  * ops 由 svc_prepare 期 are_ops_set_plan() 注入（payload_registry）。 */
 #include "airy_plan_ops.h"
+#include "checkpoint.h" /* O-48/O-49：检查点存储 init（airy_checkpoint_init） */
 
 #include "config_attest.h"
 #include "svc_model_defaults.h"
@@ -307,6 +308,28 @@ static void think_eng_bind(think_service_t *svc, const think_service_config_t *c
     if (config && config->enabled == 0) {
         airy_cognition_set_grad_enabled(svc->engine, 0);
         SVC_LOG_WARN("ThinkDual: dual-thinking disabled (enabled=0), GRAD off");
+    }
+
+    /* O-48/O-49（0.1.21 P1）：检查点使能接入 think_d 生产装配。此前
+     * enable+读回恢复只接在 loop 引擎装配路径（loop.c），而 loop 引擎
+     * 在本仓无生产驱动方，检查点能力实际不可达。启用语义与 loop 对齐：
+     * 存储就绪 → 引擎阶段检查点使能 → 读回最近快照恢复计数器/序号；
+     * 任一步失败按冷启动降级，不阻断服务创建。 */
+    if (config && config->checkpoint_enabled) {
+        char cp_path[1024];
+        const char *data_dir = airy_data_dir();
+        if (data_dir &&
+            snprintf(cp_path, sizeof(cp_path), "%s/checkpoints", data_dir) > 0 &&
+            airy_checkpoint_init(cp_path) == AIRY_SUCCESS) {
+            airy_cognition_enable_checkpoint(svc->engine, 1, "think_d");
+            airy_err_t re = airy_cognition_restore_checkpoint(svc->engine);
+            SVC_LOG_INFO("ThinkChk: checkpoint auto-save on (session=think_d, "
+                         "restore=%s)",
+                         re == AIRY_SUCCESS ? "restored" : "cold-start");
+        } else {
+            SVC_LOG_WARN("ThinkChk: checkpoint storage unavailable, "
+                         "persistence disabled");
+        }
     }
 }
 

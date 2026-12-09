@@ -37,7 +37,8 @@ typedef struct {
 /**
  * @brief Initialize the embedding client (reads env vars; stays disabled
  *        when unconfigured).
- * @return AIRY_SUCCESS or error code (unconfigured is not an error)
+ * @return AIRY_SUCCESS or error code (unconfigured is not an error;
+ *         built without libcurl returns AIRY_ERR_NOT_SUPPORTED)
  */
 int mem_emb_client_init(mem_emb_client_t *client);
 

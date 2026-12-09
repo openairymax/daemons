@@ -28,18 +28,18 @@ typedef struct {
     double preemptions;
     double effectiveness;
     double records;
-    double evolve_fwd;
+    double evolve_forwarded;
 } think_evo_snapshot_t;
 
 /**
  * @brief 将 mc.stats JSON 归一为标量快照（缺字段按 0 计）。
  *
  * @param mc_json [in] airy_mc_stats 输出（BORROW）。
- * @param fwd [in] provider evolve 转发至 mem_d 的累计计数。
+ * @param forwarded [in] provider evolve 转发累计计数。
  * @param out [out] 快照（TRANSFER - 调用方持有，函数整体覆写）。
  * @return 0 成功；-1 JSON 非法或参数为空。
  */
-int think_evo_map(const char *mc_json, uint64_t fwd, think_evo_snapshot_t *out);
+int think_evo_map(const char *mc_json, uint64_t forwarded, think_evo_snapshot_t *out);
 
 /**
  * @brief 累计量差值（纯函数，不改基线）。

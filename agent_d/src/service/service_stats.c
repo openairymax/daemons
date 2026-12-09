@@ -54,53 +54,61 @@ int agent_service_list(agent_service_t *svc, char ***out_agent_ids, size_t *out_
     return AIRY_SUCCESS;
 }
 
+/* 0.1.21 D5：返回在册运行中的 agent 数，与 agent.list 逐条一致。
+ * 旧实现返回槽位高水位（只增不减），terminate 后仍报旧值。 */
 size_t agent_service_count(agent_service_t *svc)
 {
     if (!svc || !svc->initialized)
         return 0;
     agent_lock_svc(svc);
-    size_t c = svc->agent_count;
+    size_t running = 0;
+    for (size_t i = 0; i < svc->agent_count; i++) {
+        if (svc->agents[i].status == AGENT_STATUS_RUNNING)
+            running++;
+    }
     airy_mtx_unlock(&svc->lock);
-    return c;
+    return running;
 }
 
-int agent_service_reap_idle(agent_service_t *svc, uint64_t max_idle_s)
+/* 持锁收集空闲槽位下标（快路径）；成功返回 0，OOM 返回错误码。 */
+static int reap_collect(agent_service_t *svc, uint64_t now, uint64_t max_idle_s,
+                        size_t **out_arr, size_t *out_count)
 {
-    if (!svc || !svc->initialized)
-        return AIRY_ERR_INVALID_PARAM;
-
-    uint64_t now = (uint64_t)time(NULL);
-    size_t reaped = 0;
-
-#if AIRY_PLATFORM_POSIX
-    /* Under the global lock only collect idle slot indexes (fast path); kill
-     * runs outside the lock to avoid blocking other agent operations */
+    *out_arr = NULL;
+    *out_count = 0;
     size_t *candidates = NULL;
-    size_t candidate_count = 0;
-    {
-        agent_lock_svc(svc);
-        if (svc->agent_count > 0) {
 
-            if (svc->agent_count > SIZE_MAX / sizeof(size_t)) {
-                airy_mtx_unlock(&svc->lock);
-                return AIRY_ERR_OUT_OF_MEMORY;
-            }
-            candidates = (size_t *)AIRY_MALLOC(svc->agent_count * sizeof(size_t));
-            if (candidates) {
-                for (size_t i = 0; i < svc->agent_count; i++) {
-                    agent_entry_internal_t *a = &svc->agents[i];
-                    if (a->status != AGENT_STATUS_RUNNING || a->child_pid <= 0)
-                        continue;
-                    if (now <= a->last_active || (now - a->last_active) < max_idle_s)
-                        continue;
-                    candidates[candidate_count++] = i;
-                }
+    agent_lock_svc(svc);
+    if (svc->agent_count > SIZE_MAX / sizeof(size_t)) {
+        airy_mtx_unlock(&svc->lock);
+        return AIRY_ERR_OUT_OF_MEMORY;
+    }
+    if (svc->agent_count > 0) {
+        candidates = (size_t *)AIRY_MALLOC(svc->agent_count * sizeof(size_t));
+        if (candidates) {
+            for (size_t i = 0; i < svc->agent_count; i++) {
+                agent_entry_internal_t *a = &svc->agents[i];
+                if (a->status != AGENT_STATUS_RUNNING || a->child_pid <= 0)
+                    continue;
+                if (now <= a->last_active || (now - a->last_active) < max_idle_s)
+                    continue;
+                candidates[(*out_count)++] = i;
             }
         }
-        airy_mtx_unlock(&svc->lock);
     }
+    airy_mtx_unlock(&svc->lock);
 
-    for (size_t j = 0; j < candidate_count; j++) {
+    *out_arr = candidates;
+    return 0;
+}
+
+/* 锁外逐槽位复核并回收；返回实际回收数量。 */
+static size_t reap_kill(agent_service_t *svc, const size_t *candidates, size_t count,
+                        uint64_t now)
+{
+    size_t reaped = 0;
+
+    for (size_t j = 0; j < count; j++) {
         agent_entry_internal_t *a = &svc->agents[candidates[j]];
         airy_mtx_lock(&a->entry_lock);
         if (a->status == AGENT_STATUS_RUNNING && a->child_pid > 0) {
@@ -112,14 +120,26 @@ int agent_service_reap_idle(agent_service_t *svc, uint64_t max_idle_s)
         }
         airy_mtx_unlock(&a->entry_lock);
     }
+    return reaped;
+}
+
+int agent_service_reap_idle(agent_service_t *svc, uint64_t max_idle_s)
+{
+    if (!svc || !svc->initialized)
+        return AIRY_ERR_INVALID_PARAM;
+
+    uint64_t now = (uint64_t)time(NULL);
+    size_t reaped = 0;
+
+    /* Under the global lock only collect idle slot indexes (fast path); kill
+     * runs outside the lock to avoid blocking other agent operations */
+    size_t *candidates = NULL;
+    size_t candidate_count = 0;
+    int rc = reap_collect(svc, now, max_idle_s, &candidates, &candidate_count);
+    if (rc != 0)
+        return rc;
+    reaped = reap_kill(svc, candidates, candidate_count, now);
     AIRY_FREE(candidates);
-#else
-    /* Windows：child_pid/stdin_fd 等子进程域字段为 AIRY_PLATFORM_POSIX 专属
-     * （service.h），agent 子进程的 CreateProcess 映射尚未落地（G1 后续窗口）；
-     * 无 fork 子进程可回收，这里为空操作，避免引用不存在的成员（#124 C2039）。 */
-    (void)now;
-    (void)max_idle_s;
-#endif
 
     if (reaped > 0)
         SVC_LOG_INFO("Agent idle reclaim done: reaped=%zu", reaped);

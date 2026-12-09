@@ -4,7 +4,7 @@
 # gen5 装配（L3 SSoT）：daemon 源清单由 modules/sources.cmake 声明
 # （自 .manifest 生成）；机制层（main.c/svc_think_d.h）生成、策略层
 # 手写。四业务域：rpc/（RPC 方法域）、service/（think 服务与编排域，
-# 静态库 airy_think_service 本体）、lang/（语言策略服务域，可降级）、
+# 静态库 airy_think_service 本体）、lang/（语言网关服务域，可降级）、
 # review/（认知审查服务域）。src/ 顶层仅存私有头 think_d_internal.h。
 # think_d 承载 CoreLoopThree 认知引擎（Thinkdual: t2/t1-f/t1-p +
 # dual_coordinate），LLM 调用经 llm_svc_adapter 直连 llm_d Unix socket。
@@ -81,13 +81,13 @@ target_include_directories(airy_think_service PRIVATE
 # 核心依赖：CoreLoopThree 认知引擎（含 LLM 适配器、双思考、GCCP、WorkHall）
 target_link_libraries(airy_think_service PUBLIC airy_coreloopthree svc_common)
 
-# M5-2 C3：语言策略库（products/language-policy）已不再经机制核桥接传递，
+# M5-2 C3：语言网关策略库（products/lang_gateway）已不再经机制核桥接传递，
 # 由消费端（本 daemon 的 lang_svc.c）直接链接——符号解析 + 契约头传播
-# （language_policy.h / airy_language_policy_ops.h）同源。产品库未挂载时不链接，
+# （lang_gateway.h / airy_lang_gw_ops.h）同源。产品库未挂载时不链接，
 # 同时以 feature 宏切换 lang_svc.c 到降级域（服务面可链接，RPC 显式
 # 报错——fail-open，不阻断 daemon）。
-if(TARGET airy_language_policy)
-    target_link_libraries(airy_think_service PUBLIC airy_language_policy)
+if(TARGET airy_lang_gateway)
+    target_link_libraries(airy_think_service PUBLIC airy_lang_gateway)
 endif()
 
 # M5-4 C3：认知审查策略库（products/cognition）由消费端（本 daemon 的
@@ -173,8 +173,8 @@ target_link_libraries(think_d PRIVATE airy_security_dome)
 if(TARGET airy_cognition_strategy)
     target_compile_definitions(think_d PRIVATE AIRY_HAS_COGNITION_STRATEGY=1)
 endif()
-if(TARGET airy_language_policy)
-    target_compile_definitions(think_d PRIVATE AIRY_HAS_LANGUAGE_POLICY=1)
+if(TARGET airy_lang_gateway)
+    target_compile_definitions(think_d PRIVATE AIRY_HAS_LANG_GATEWAY=1)
 endif()
 
 if(NOT MSVC)

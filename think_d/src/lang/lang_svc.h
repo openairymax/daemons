@@ -3,7 +3,7 @@
 
 /*
  * @file lang_svc.h
- * @brief think.* 推理语言策略服务面声明（M1-1c，实现见 lang_svc.c）。
+ * @brief think.* 推理语言网关服务面声明（M1-1c，实现见 lang_svc.c）。
  */
 
 #ifndef THINK_D_LANG_SVC_H

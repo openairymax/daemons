@@ -27,6 +27,7 @@ function(think_add_test TEST_SRC)
     target_include_directories(test_think_${TEST_NAME} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/../include
         ${CMAKE_CURRENT_SOURCE_DIR}/../src
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/review
         ${DAEMON_COMMON_INCLUDE_DIR}
         ${COMMONS_INCLUDE_DIR}
         ${COMMONS_INCLUDE_DIR}/platform/include
@@ -75,6 +76,10 @@ endfunction()
 if(TARGET airy_cognition_strategy)
     # 与 svc.c 同判据：测试 harness 扮演 daemon 挂载 GCCP 策略注表面
     think_add_test(test_think_gccp_twopass.c AIRY_HAS_COGNITION_STRATEGY=1)
+
+    # 0.1.21 O-48/O-49（P1）：think_d 生产装配路径的检查点使能 + 读回
+    # 恢复回归——TC/MC/plan 挂载判据与上同。
+    think_add_test(test_checkpoint.c AIRY_HAS_COGNITION_STRATEGY=1)
 endif()
 
 # 0.1.20 W4：演化观测面纯函数测试，不依赖策略库挂载。
@@ -82,5 +87,17 @@ think_add_test(test_think_evolve_map.c)
 
 # 0.1.21 C-4：双思考 B 侧 schema 校验与正文读取黄金集。
 think_add_test(test_review_schema.c)
+
+# 0.1.21 R16：执行中复核整链由本 daemon 承载（pipeline 档回归）。
+# review_svc.c 属生成的装配清单（modules/sources.cmake，编入 think_d），
+# 测试直接编入同一源复现 daemon 内整链；仅此处补其私有头路径。
+think_add_test(test_review_pipe.c)
+target_sources(test_think_test_review_pipe PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/review/review_svc.c
+)
+target_include_directories(test_think_test_review_pipe PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../llm_d/include
+    ${CJSON_INCLUDE_DIRS}
+)
 
 enable_testing()

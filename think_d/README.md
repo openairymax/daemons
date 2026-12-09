@@ -8,7 +8,7 @@
 ## 这是什么
 
 `think_d` 承载 AgentRT 的**双思考系统（ThinkDual）认知引擎**（CoreLoopThree）：
-把一条提示词转换为行动计划与思考事件流，同时对外提供推理语言策略与执行复核两类
+把一条提示词转换为行动计划与思考事件流，同时对外提供推理语言网关与执行复核两类
 语义判断能力。它是认知层的唯一长驻服务，LLM 调用一律经 `llm_svc_adapter`
 转发到 `llm_d`。
 
@@ -37,8 +37,8 @@
   缺省或空串归入 `default` 会话。
 - **流程编排** — `orchestrate` 走 orchestrator 管线（分解 → 规划 → 生成 → 批判 →
   验证 → 审计 → 对齐），与 `process`（单次认知引擎调用）双管线并存。
-- **推理语言策略** — `lang_process` 做输入标准化，`lang_postprocess` 做输出后处理，
-  `lang_stats` 暴露策略统计。策略句柄懒创建，LLM 不可用时降级为启发式判定。
+- **推理语言网关** — `lang_process` 做输入标准化，`lang_postprocess` 做输出后处理，
+  `lang_stats` 暴露网关统计。网关句柄懒创建，LLM 不可用时降级为启发式判定。
 - **执行复核** — `review` 对执行产物做 t2 语义偏离判定与 t1-f 接受 / 拒绝终裁；
   对应角色模型未配置时返回 `verdict: -1`，由调用方走既定降级，避免同模型自审自签。
 
@@ -52,7 +52,7 @@ CLI / SDK ──▶ gateway_d ──(think.process / orchestrate / lang_* / revi
                                                                            │   ├─ GCCP 事实锁（意图确认）
                                                                            │   ├─ GRAD 批判循环（t2 → t1-p → t1-f）
                                                                            │   └─ plan / feedback / stats
-                                                                           ├─ language-policy 服务面
+                                                                           ├─ lang_gateway 服务面
                                                                            └─ orchestrator 管线
 ```
 
@@ -61,7 +61,7 @@ CLI / SDK ──▶ gateway_d ──(think.process / orchestrate / lang_* / revi
   `src/svc.c` 为装配锚点（手写）。src/ 顶层仅存私有头 `think_d_internal.h`，
   业务源按四域组织：`src/rpc/`（RPC 方法域）、`src/service/`（think 服务与
   编排域，静态库本体，`think_service.h` 域私有契约不对外安装）、`src/lang/`
-  （语言策略服务域，可降级）、`src/review/`（认知审查服务域）；域依赖
+  （语言网关服务域，可降级）、`src/review/`（认知审查服务域）；域依赖
   单向 rpc/lang/review → service 契约，svc 与 rpc 经 `think_d_internal.h`
   单点消费。
 - 服务层 `src/service/think_service.c` + `src/service/think_orch.c` 抽为
@@ -86,9 +86,9 @@ CLI / SDK ──▶ gateway_d ──(think.process / orchestrate / lang_* / revi
 | `orchestrate` | `{input: string, timeout_ms?: int}` | `{run_id, phases: [{phase, status, error_code, duration_ms, output}], success}` | 编排管线执行；`phase` 取 `decomposition`/`planning`/`generation`/`critique`/`verification`/`audit`/`alignment`，`status` 取 `pending`/`running`/`completed`/`failed`/`cancelled`/`timeout`；任一阶段未 `completed` 则 `success: false` |
 | `get_stats` | `{}` | 引擎健康 JSON + `{dual_invocations, dual_corrections, llm_adapter_connected}` | 认知引擎健康与双思考统计 |
 | `health_check` | `{}` | `{service: "think_d", healthy, timestamp}` | 服务健康检查（引擎与 LLM 适配器就绪） |
-| `lang_process` | `{text: string, model_id?: string, history_tokens?: int}` | `{raw_input, system_prompt, transformed_input, reasoning_lang, output_lang, decision_reason, decision_chain, telemetry_json}` | 推理语言策略输入标准化 |
+| `lang_process` | `{text: string, model_id?: string, history_tokens?: int}` | `{raw_input, system_prompt, transformed_input, reasoning_lang, output_lang, decision_reason, decision_chain, telemetry_json}` | 推理语言网关输入标准化 |
 | `lang_postprocess` | `{text: string, expected_lang?: int}` | `{text}` | 模型输出后处理 |
-| `lang_stats` | `{}` | 策略统计 JSON | 语言策略可观测性数据 |
+| `lang_stats` | `{}` | 网关统计 JSON | 语言网关可观测性数据 |
 | `review` | `{stage: "t2" \| "t1f", node_goal?, output_json?, output_signatures?: array (t2), gate_reason?: string (t1f), drift?: int (t1f)}` | `{verdict: -1 \| 0 \| 1, reason}` | 执行复核。`t2`：`1` 偏离 / `0` 满足；`t1f`：`1` 拒绝 / `0` 接受；`-1` 表示角色模型未配置或判定不可用，调用方走降级。未知 `stage` 返回 `-32602` |
 | `shutdown` | `{}` | — | 优雅退出 |
 
@@ -188,7 +188,7 @@ ctest --test-dir ../daemons-build -R think_d_ --output-on-failure
 
 | 依赖 | 用途 |
 |------|------|
-| [atoms](https://atomgit.com/openairymax/atoms) | `airy_coreloopthree`（认知引擎、GCCP、GRAD、language-policy、orchestrator）、`airy_cognition` |
+| [atoms](https://atomgit.com/openairymax/atoms) | `airy_coreloopthree`（认知引擎、GCCP、GRAD、lang_gateway、orchestrator）、`airy_cognition` |
 | [llm_d](../llm_d/README.md) | 所有 LLM 调用的下游，含策略级回退路由 |
 | [tool_d](../tool_d/README.md) | 引擎内工具调用 ops 表的落地端 |
 | [`svc_common`](../common/README.md) | 守护进程样板、事件驱动、JSON-RPC dispatcher、`svc_model_defaults` |

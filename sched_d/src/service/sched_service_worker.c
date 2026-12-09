@@ -132,12 +132,16 @@ static void *sched_worker_thread(void *arg)
                              sel->selected_agent_id);
                 /* 执行链事件（2.8b）：任务开始执行 → progress 事件。 */
                 sched_hall_progress(rec->task_id, "task_started", (int)rec->priority);
-                sret = svc->executor(sel->selected_agent_id, rec->task_description, NULL, &output);
+                sret = svc->executor(sel->selected_agent_id, rec->task_description, NULL,
+                                     rec->timeout_ms, &output);
                 if (sret != AIRY_SUCCESS || !output) {
                     SVC_LOG_ERROR("sched: executor returned failure for task %s "
                                   "(rc=%d, output=%p)",
                                   rec->task_id, sret, (const void *)output);
-                    error = AIRY_STRDUP("agent dispatch failed");
+                    error = AIRY_STRDUP(sret == AIRY_ERR_TIMEOUT ||
+                                                sret == AIRY_ERR_EXEC_TIMEOUT ?
+                                            "agent dispatch timed out" :
+                                            "agent dispatch failed");
                 }
             }
         }
@@ -168,6 +172,7 @@ static void *sched_worker_thread(void *arg)
                 rec->status = SCHED_TASK_STATUS_COMPLETED;
                 rec->output = output;
                 output = NULL;
+                svc->total_success++; /* O-66：仅终态 COMPLETED 计入成功 */
                 SVC_LOG_INFO("Task completed: %s (agent=%s, output_len=%zu)", rec->task_id,
                              rec->selected_agent_id ? rec->selected_agent_id : "?",
                              rec->output ? strlen(rec->output) : 0);

@@ -9,7 +9,15 @@
 
 #include "../src/run/agent_run_loop.c"
 
+#include "daemon_platform_ext.h"
+
+#include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 /* engine.c 引用的 daemon 全局服务句柄：产品侧由 main.c 定义，测试环境
  * 无 daemon 生命周期，NULL 即未就绪语义（与 main.c 初始值一致）。 */
@@ -17,10 +25,6 @@
 agent_service_t *g_service = NULL;
 
 static int g_fail = 0;
-
-/* N-7 起轮次预算由请求与策略给出、缺省不设上限，机制不再导出缺省/上限
- * 常量；令牌用例只需一个非零轮次账，取值本身不参与断言。 */
-#define TEST_ROUNDS_BUDGET 32
 
 #define CHECK(cond, name)                \
     do {                                 \
@@ -42,6 +46,216 @@ static void test_fail_streak(void)
     CHECK(run_fail_streak_bump(&s, -1) && s == 4, "bump: stays tripped");
     CHECK(!run_fail_streak_bump(&s, 0) && s == 0, "bump: success clears tripped state");
     CHECK(AGENT_RUN_TOOL_FAIL_LIMIT == 3, "bump: K constant is 3");
+}
+
+/* run_tool_params：身份两分账（V-05）。agent_id 是授权主体、audit_id 是
+ * 审计主体，各自非空才下发；只有实例号时不得冒名为授权主体，否则 ACL
+ * 无对应条目会 fail-closed。 */
+static void test_tool_params_agent(void)
+{
+    char *p =
+        run_tool_params("fs_read", "{\"path\":\"/tmp\"}", true, "coding_v1", "sess_1", NULL);
+    CHECK(p != NULL, "params: build with agent id");
+    cJSON *params = p ? cJSON_Parse(p) : NULL;
+    CHECK(params != NULL, "params: parseable JSON");
+    cJSON *aid = params ? cJSON_GetObjectItem(params, "agent_id") : NULL;
+    CHECK(cJSON_IsString(aid) && strcmp(aid->valuestring, "coding_v1") == 0,
+          "params: agent id verbatim");
+    cJSON *uid = params ? cJSON_GetObjectItem(params, "audit_id") : NULL;
+    CHECK(cJSON_IsString(uid) && strcmp(uid->valuestring, "sess_1") == 0,
+          "params: audit id verbatim");
+    cJSON *dg = params ? cJSON_GetObjectItem(params, "allow_dangerous") : NULL;
+    CHECK(cJSON_IsBool(dg) && cJSON_IsTrue(dg), "params: allow_dangerous preserved");
+    AIRY_FREE(p);
+    cJSON_Delete(params);
+
+    p = run_tool_params("fs_read", "{\"path\":\"/tmp\"}", false, NULL, NULL, NULL);
+    params = p ? cJSON_Parse(p) : NULL;
+    CHECK(params != NULL && cJSON_GetObjectItem(params, "agent_id") == NULL,
+          "params: missing id sends no key");
+    CHECK(params != NULL && cJSON_GetObjectItem(params, "audit_id") == NULL,
+          "params: missing audit id sends no key");
+    AIRY_FREE(p);
+    cJSON_Delete(params);
+
+    p = run_tool_params("fs_read", "{\"path\":\"/tmp\"}", false, "", "", NULL);
+    params = p ? cJSON_Parse(p) : NULL;
+    CHECK(params != NULL && cJSON_GetObjectItem(params, "agent_id") == NULL,
+          "params: empty id sends no key");
+    CHECK(params != NULL && cJSON_GetObjectItem(params, "audit_id") == NULL,
+          "params: empty audit id sends no key");
+    AIRY_FREE(p);
+    cJSON_Delete(params);
+
+    /* 未署名运行：只有实例号进审计位，授权位缺省交给 tool_d 回落。 */
+    p = run_tool_params("fs_read", "{\"path\":\"/tmp\"}", false, NULL, "sess_2", NULL);
+    params = p ? cJSON_Parse(p) : NULL;
+    CHECK(params != NULL && cJSON_GetObjectItem(params, "agent_id") == NULL,
+          "params: instance id never claims principal slot");
+    cJSON *au = params ? cJSON_GetObjectItem(params, "audit_id") : NULL;
+    CHECK(cJSON_IsString(au) && strcmp(au->valuestring, "sess_2") == 0,
+          "params: instance id goes to audit slot");
+    AIRY_FREE(p);
+    cJSON_Delete(params);
+
+    /* N-9：凭据缺位（NULL/空串）不下发 approval_request_id；非空原样下发，
+     * tool_d 以它作交互审批 pending 键，裁决回帧据此对上本次执行。 */
+    p = run_tool_params("fs_read", "{\"path\":\"/tmp\"}", false, NULL, NULL, NULL);
+    params = p ? cJSON_Parse(p) : NULL;
+    CHECK(params != NULL && cJSON_GetObjectItem(params, "approval_request_id") == NULL,
+          "params: missing approval id sends no key");
+    AIRY_FREE(p);
+    cJSON_Delete(params);
+
+    p = run_tool_params("fs_read", "{\"path\":\"/tmp\"}", false, NULL, NULL, "a7");
+    params = p ? cJSON_Parse(p) : NULL;
+    cJSON *rid = params ? cJSON_GetObjectItem(params, "approval_request_id") : NULL;
+    CHECK(cJSON_IsString(rid) && strcmp(rid->valuestring, "a7") == 0,
+          "params: approval id verbatim");
+    AIRY_FREE(p);
+    cJSON_Delete(params);
+}
+
+/* N-9：审批预检的 mock tool_d。逐连接回 canned 响应（单请求单响应即关，
+ * 与守护的真实形态一致），stop 置位并收到唤醒连接后退出。 */
+typedef struct {
+    const char *path;
+    const char *resp;
+    volatile int stop;
+} probe_srv_t;
+
+static void *probe_srv_run(void *ud)
+{
+    probe_srv_t *s = (probe_srv_t *)ud;
+    int lfd = airy_sock_bind_unix(s->path, 4, 0);
+    if (lfd < 0)
+        return NULL;
+    while (!s->stop) {
+        int c = accept(lfd, NULL, NULL);
+        if (c < 0)
+            break;
+        char b[1024];
+        /* 单请求单响应：读到请求即回包。读等待 EOF 会让客户端等响应的同时
+         * 服务端等关闭，5s 预算后客户端先关连接，服务端再写即 SIGPIPE；
+         * 唤醒连接不带请求（读到 0），同样不得回包。 */
+        ssize_t got = read(c, b, sizeof(b));
+        if (s->resp && got > 0) {
+            ssize_t w = write(c, s->resp, strlen(s->resp));
+            (void)w;
+        }
+        close(c);
+    }
+    close(lfd);
+    unlink(s->path);
+    return NULL;
+}
+
+/* control_request 帧捕获：只取 data 段的平铺四键（TUI ctl.rs 契约）。 */
+typedef struct {
+    int calls;
+    char type[48];
+    char rid[64];
+    char tool[64];
+    char input[256];
+    long long tmo;
+} appr_cap_t;
+
+static void appr_emit(const char *type, cJSON *env, void *ud)
+{
+    appr_cap_t *c = (appr_cap_t *)ud;
+    c->calls++;
+    AIRY_STRNCPY_TERM(c->type, type ? type : "", sizeof(c->type));
+    cJSON *data = env ? cJSON_GetObjectItem(env, AIRY_RS_K_DATA) : NULL;
+    cJSON *rid = data ? cJSON_GetObjectItem(data, AIRY_RS_K_REQUEST_ID) : NULL;
+    cJSON *tool = data ? cJSON_GetObjectItem(data, AIRY_RS_K_TOOL) : NULL;
+    cJSON *input = data ? cJSON_GetObjectItem(data, AIRY_RS_K_INPUT) : NULL;
+    cJSON *tmo = data ? cJSON_GetObjectItem(data, AIRY_RS_K_TIMEOUT_MS) : NULL;
+    if (cJSON_IsString(rid))
+        AIRY_STRNCPY_TERM(c->rid, rid->valuestring, sizeof(c->rid));
+    if (cJSON_IsString(tool))
+        AIRY_STRNCPY_TERM(c->tool, tool->valuestring, sizeof(c->tool));
+    if (cJSON_IsString(input))
+        AIRY_STRNCPY_TERM(c->input, input->valuestring, sizeof(c->input));
+    if (cJSON_IsNumber(tmo))
+        c->tmo = tmo->valuedouble;
+}
+
+/* N-9 预检契约：需要交互审批时凭据生成、帧载荷平铺四键、等待窗口透传；
+ * 探测不可达与无 UI 时回退「无需审批」（fail-open 继续，真实执行仍
+ * fail-closed）。 */
+static void test_appr_probe(void)
+{
+    char tmpl[] = "/tmp/airy-probe-XXXXXX";
+    char *home = mkdtemp(tmpl);
+    CHECK(home != NULL, "probe: temp home created");
+    if (!home)
+        return;
+    char sockpath[256];
+    snprintf(sockpath, sizeof(sockpath), "%s/probe.sock", home);
+
+    probe_srv_t srv = {sockpath,
+                       "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"needed\":true,"
+                       "\"timeout_ms\":45000}}",
+                       0};
+    pthread_t st;
+    CHECK(pthread_create(&st, NULL, probe_srv_run, &srv) == 0, "probe: server thread");
+    /* 只等文件出现不够：bind 已建文件而 listen 尚未执行时 connect 会被拒
+     * （负载高时服务线程可能正好停在这里）。用真实连接探活，探活连接读到
+     * EOF 即关，服务端按「无请求」忽略，不影响后续断言。 */
+    for (int i = 0; i < 200; i++) {
+        int pfd = airy_sock_conn_unix(sockpath, 0);
+        if (pfd >= 0) {
+            close(pfd);
+            break;
+        }
+        usleep(5000);
+    }
+
+    appr_cap_t cap;
+    AIRY_MEMSET(&cap, 0, sizeof(cap));
+    agent_run_event_sink_t sink = {appr_emit, &cap};
+    uint64_t seq = 0;
+    run_appr_ui_t ui = {&sink, &seq, "run-9", "sess-9"};
+
+    char rid[32];
+    uint64_t wait_ms = 0;
+    run_appr_probe(sockpath, "shell_run", "{\"cmd\":\"ls\"}", false, "coding_v1", &ui, rid,
+                   sizeof(rid), &wait_ms);
+    CHECK(rid[0] == 'a' && strlen(rid) >= 2, "probe: agent-side rid minted");
+    CHECK(wait_ms == 45000, "probe: wait window forwarded");
+    CHECK(cap.calls == 1 && strcmp(cap.type, AIRY_RS_TYPE_CONTROL_REQUEST) == 0,
+          "probe: one control_request frame");
+    CHECK(cap.rid[0] != '\0' && strcmp(cap.rid, rid) == 0, "probe: frame carries same rid");
+    CHECK(strcmp(cap.tool, "shell_run") == 0, "probe: frame names the tool");
+    CHECK(strcmp(cap.input, "{\"cmd\":\"ls\"}") == 0, "probe: frame carries escaped input");
+    CHECK(cap.tmo == 45000, "probe: frame carries the window");
+
+    /* 同一 ui 再次预检：凭据不重号（帧与 execute 一一对应的前提）。 */
+    char rid2[32];
+    uint64_t wait2 = 0;
+    run_appr_probe(sockpath, "shell_run", "{}", false, NULL, &ui, rid2, sizeof(rid2), &wait2);
+    CHECK(rid2[0] == 'a' && strcmp(rid2, rid) != 0, "probe: rids never repeat");
+
+    /* 探测不可达：按「无需审批」继续，真实执行仍 fail-closed。 */
+    char rid3[32];
+    uint64_t wait3 = 1;
+    run_appr_probe("/nonexistent/airy-probe.sock", "shell_run", "{}", false, NULL, &ui, rid3,
+                   sizeof(rid3), &wait3);
+    CHECK(rid3[0] == '\0' && wait3 == 0, "probe: unreachable falls back to no-approval");
+
+    /* 无 UI：不探测、不发帧（纯执行路径与旧版时序一致）。 */
+    char rid4[32];
+    uint64_t wait4 = 1;
+    run_appr_probe(sockpath, "shell_run", "{}", false, NULL, NULL, rid4, sizeof(rid4), &wait4);
+    CHECK(rid4[0] == '\0' && wait4 == 0, "probe: NULL ui skips probing entirely");
+
+    srv.stop = 1;
+    int wfd = airy_sock_conn_unix(sockpath, 0);
+    if (wfd >= 0) {
+        shutdown(wfd, SHUT_RDWR);
+        close(wfd);
+    }
+    pthread_join(st, NULL);
 }
 
 /* run_emit_delta：真实增量即时上屏（B2 流式契约）。
@@ -243,16 +457,21 @@ static void test_fail_desc(void)
           "desc: unknown failure defaults to agent inspect");
 }
 
-/* D-10：审批拒绝在熔断路径上留痕，失败载荷据此与普通工具故障区分。 */
+/* D-10：审批拒绝在熔断路径上留痕，失败载荷据此与普通工具故障区分。
+ * R10：拒绝属于「不可原样重发、需人工放行」，与预算（可续跑）分属两条
+ * 策略，客户端只按 retryable/next_action 分流。 */
 static void test_denied_flag(void)
 {
-    run_ctx_t r;
+    loop_ctx_t r;
+    agent_fail_desc_t d;
     AIRY_MEMSET(&r, 0, sizeof(r));
     CHECK(r.denied == 0, "denied: initial state clear");
     r.denied = 1;
-    CHECK(strcmp(agent_fail_desc(AGENT_RUN_RC_TOOL_FUSE, r.denied).reason,
-                 AIRY_RS_REASON_DENIED) == 0,
-          "denied: fuse carries denial attribution");
+    d = agent_fail_desc(AGENT_RUN_RC_TOOL_FUSE, r.denied);
+    CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_TOOL) == 0, "denied: attributed to tool origin");
+    CHECK(strcmp(d.reason, AIRY_RS_REASON_DENIED) == 0, "denied: fuse carries denial attribution");
+    CHECK(d.retryable == 0, "denied: not safe to resend unchanged");
+    CHECK(strcmp(d.next_action, AIRY_RS_NEXT_INSPECT) == 0, "denied: needs human approval");
 }
 
 /* C-14：同工具同参数连败达到阈值即强制换路——闸门必须在第二次相同失败后
@@ -280,9 +499,8 @@ static void test_switch_gate(void)
     CHECK(!run_repeat_blocked(last, repeat, other), "gate: success reopens");
 }
 
-/* C-14：续跑令牌必须 URL 安全、无填充，且无论诉求与步骤多长都收敛到硬上限；
- * 上限内放不下时只裁剪步骤摘要，不得丢弃令牌本身。 */
-static void test_resume_token(void)
+/* base64url 编码：无填充、URL 安全字母表。 */
+static void resume_check_b64(void)
 {
     char *a = run_b64url((const unsigned char *)"f", 1);
     char *b = run_b64url((const unsigned char *)"fo", 2);
@@ -296,40 +514,63 @@ static void test_resume_token(void)
     AIRY_FREE(b);
     AIRY_FREE(c);
     AIRY_FREE(d);
+}
 
-    char *prompt = (char *)AIRY_CALLOC(1, 4096);
-    CHECK(prompt != NULL, "resume: prompt alloc");
-    if (!prompt)
-        return;
+/* 令牌仅含 URL 安全字母表。 */
+static int resume_url_safe(const char *tok)
+{
+    static const char k_url_safe[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    if (!tok)
+        return 0;
+    for (const char *p = tok; *p; p++) {
+        if (!strchr(k_url_safe, *p))
+            return 0;
+    }
+    return 1;
+}
+
+/* 构造 20 条工具 trace 的满预算 run 上下文。 */
+static void resume_fill_ctx(loop_ctx_t *r, agent_run_loop_args_t *args,
+                            agent_run_loop_result_t *out, char *prompt)
+{
     AIRY_MEMSET(prompt, 'x', 4095);
-
-    agent_run_loop_args_t args = {.prompt = prompt};
-    agent_run_loop_result_t out = {0};
-    run_ctx_t r = {.args = &args, .out = &out, .sess = "sess_test"};
-    r.trace = cJSON_CreateArray();
+    args->prompt = prompt;
+    r->args = args;
+    r->out = out;
+    r->sess = "sess_test";
+    r->trace = cJSON_CreateArray();
     for (int i = 0; i < 20; i++) {
         cJSON *it = cJSON_CreateObject();
         cJSON_AddStringToObject(it, "tool", "shell_run");
         cJSON_AddStringToObject(it, "result", "permission denied on /var/log/app.log");
         cJSON_AddNumberToObject(it, "ok", i % 2);
-        cJSON_AddItemToArray(r.trace, it);
+        cJSON_AddItemToArray(r->trace, it);
     }
-    r.text = AIRY_STRDUP("halfway there");
-    out.rounds_limit = TEST_ROUNDS_BUDGET;
-    out.rounds_used = TEST_ROUNDS_BUDGET;
+    r->text = AIRY_STRDUP("halfway there");
+    out->rounds_limit = 32;
+    out->rounds_used = 32;
+}
+
+/* C-14：续跑令牌必须 URL 安全、无填充，且无论诉求与步骤多长都收敛到硬上限；
+ * 上限内放不下时只裁剪步骤摘要，不得丢弃令牌本身。 */
+static void test_resume_token(void)
+{
+    resume_check_b64();
+
+    char *prompt = (char *)AIRY_CALLOC(1, 4096);
+    CHECK(prompt != NULL, "resume: prompt alloc");
+    if (!prompt)
+        return;
+
+    agent_run_loop_args_t args = {0};
+    agent_run_loop_result_t out = {0};
+    loop_ctx_t r = {0};
+    resume_fill_ctx(&r, &args, &out, prompt);
 
     char *tok = run_resume_emit(&r);
     CHECK(tok != NULL, "resume: token emitted");
     CHECK(tok && strlen(tok) <= AGENT_RUN_RESUME_TOKEN_MAX, "resume: token within cap");
-    int safe = tok != NULL;
-    for (const char *p = tok; p && *p; p++) {
-        if (!((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
-              (*p >= '0' && *p <= '9') || *p == '-' || *p == '_')) {
-            safe = 0;
-            break;
-        }
-    }
-    CHECK(safe, "resume: url-safe alphabet only");
+    CHECK(resume_url_safe(tok), "resume: url-safe alphabet only");
     AIRY_FREE(tok);
     cJSON_Delete(r.trace);
     AIRY_FREE(r.text);
@@ -346,7 +587,7 @@ static void test_resume_roundtrip(void)
         return;
     agent_run_loop_args_t args = {.prompt = prompt};
     agent_run_loop_result_t out = {0};
-    run_ctx_t r = {.args = &args, .out = &out, .sess = "sess_rt"};
+    loop_ctx_t r = {.args = &args, .out = &out, .sess = "sess_rt"};
     r.trace = cJSON_CreateArray();
     cJSON *it = cJSON_CreateObject();
     cJSON_AddStringToObject(it, "tool", "shell_run");
@@ -354,8 +595,8 @@ static void test_resume_roundtrip(void)
     cJSON_AddNumberToObject(it, "ok", 0);
     cJSON_AddItemToArray(r.trace, it);
     r.text = AIRY_STRDUP("next: retry via the mirror endpoint");
-    out.rounds_limit = TEST_ROUNDS_BUDGET;
-    out.rounds_used = TEST_ROUNDS_BUDGET;
+    out.rounds_limit = 16;
+    out.rounds_used = 16;
 
     char *tok = run_resume_emit(&r);
     CHECK(tok != NULL, "roundtrip: token emitted");
@@ -445,9 +686,15 @@ static struct {
     int rc;
 } g_fake;
 
-static int fake_exec(const char *name, const char *args, char **out, int *code, bool allow_dangerous)
+static int fake_exec(const char *name, const char *args, char **out, int *code, bool allow_dangerous,
+                     airy_cancel_token_t *tok, const char *agent_id, const char *audit_id,
+                     const run_appr_ui_t *ui)
 {
     (void)allow_dangerous;
+    (void)tok;
+    (void)agent_id;
+    (void)audit_id;
+    (void)ui;
     g_fake.calls++;
     AIRY_STRNCPY_TERM(g_fake.tool, name, sizeof(g_fake.tool));
     AIRY_STRNCPY_TERM(g_fake.args, args, sizeof(g_fake.args));
@@ -514,7 +761,7 @@ static void test_alt_switch(void)
 static void test_alt_retry(void)
 {
     cJSON *cat = cJSON_Parse("[{\"function\":{\"name\":\"priv_exec\"}}]");
-    run_ctx_t r;
+    loop_ctx_t r;
     agent_run_loop_result_t out;
     agent_run_loop_args_t la;
     alt_ev_t ev;
@@ -561,10 +808,161 @@ static void test_alt_retry(void)
     cJSON_Delete(cat);
 }
 
+/* N-7：轮次策略与停止原因。轮次默认不设机制上限（不再夹取 32），
+ * 请求值原样生效；停止原因在 done/cancelled/rounds_limit/budget 之间可判。 */
+static void test_round_policy(void)
+{
+    CHECK(rounds_resolve(7) == 7, "policy: explicit rounds honored");
+    CHECK(rounds_resolve(1000) == 1000, "policy: no mechanism hard cap");
+    CHECK(rounds_resolve(0) >= 0, "policy: auto resolves non-negative");
+    CHECK(tokens_resolve(500) == 500, "policy: explicit token budget honored");
+    CHECK(tokens_resolve(0) > 0, "policy: default token valve is finite");
+
+    CHECK(strcmp(run_stop_reason(0, 0, 0, 0), AIRY_RS_STOP_DONE) == 0,
+          "stop: success is done");
+    CHECK(strcmp(run_stop_reason(1, 1, 0, 0), AIRY_RS_STOP_CANCELLED) == 0,
+          "stop: cancel is cancelled");
+    CHECK(strcmp(run_stop_reason(AIRY_EBUDGET, 0, 0, 0), AIRY_RS_STOP_ROUNDS) == 0,
+          "stop: explicit round cap is rounds_limit");
+    CHECK(strcmp(run_stop_reason(AIRY_EBUDGET, 0, 1, 0), AIRY_RS_REASON_BUDGET) == 0,
+          "stop: token valve is budget");
+    CHECK(strcmp(run_stop_reason(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 1), AIRY_RS_REASON_DENIED) == 0,
+          "stop: denied fuse is denied");
+
+    /* O-2：provider 不回 usage 时 token 阀永不触发，轮次必须有界；即便
+     * tokens>0，AUTO 也有 512 轮绝对上限（token 预算是更早触发的第一阀）。 */
+    CHECK(rounds_guard_initial(0, 0) == AGENT_RUN_ROUNDS_SAFE,
+          "O-2: tokens=0 auto uses safety cap");
+    CHECK(rounds_guard_initial(0, 1000000ULL) == AGENT_RUN_ROUNDS_SAFE,
+          "O-2: tokens>0 auto still has absolute round cap");
+    CHECK(rounds_guard_initial(7, 0) == 7, "O-2: explicit rounds win");
+    int stall = 0;
+    uint64_t last = 0;
+    for (int i = 0; i < AGENT_RUN_ROUNDS_USAGE_GRACE - 1; i++)
+        CHECK(!rounds_usage_stalled(&stall, &last, 0), "O-2: grace rounds not capped yet");
+    CHECK(rounds_usage_stalled(&stall, &last, 0),
+          "O-2: N rounds without usage growth applies safety cap");
+    CHECK(!rounds_usage_stalled(&stall, &last, 120) && stall == 0,
+          "O-2: usage growth resets the stall counter");
+}
+
+/* P1-7：并行批次必须是真并发而非「计数式并发」。4 个工作项各睡 120ms，
+ * 串行至少 480ms；真并行应接近 120ms。上限取 350ms，既留调度余量，又能
+ * 明确区分串行与并行。 */
+static void *test_sleep_job(void *arg)
+{
+    run_par_job_t *j = (run_par_job_t *)arg;
+
+    airy_sleep_ms(120);
+    j->rc = j->depth_base; /* 回填可断言：每个工作项都真的跑过 */
+    return NULL;
+}
+
+static void test_parallel_batch(void)
+{
+    enum { N = 4 };
+    run_par_job_t jobs[N];
+    airy_thread_t th[N];
+    uint64_t t0, elapsed;
+
+    AIRY_MEMSET(jobs, 0, sizeof(jobs));
+    AIRY_MEMSET(th, 0, sizeof(th));
+    for (int i = 0; i < N; i++) {
+        jobs[i].fn = test_sleep_job;
+        jobs[i].depth_base = i;
+        jobs[i].q.args = "{}"; /* 已派发标记 */
+    }
+    t0 = airy_time_ms();
+    run_par_run_all(jobs, th, N);
+    elapsed = airy_time_ms() - t0;
+    CHECK(elapsed < 350, "parallel: 4x120ms jobs overlap");
+    CHECK(jobs[0].rc == 0 && jobs[3].rc == 3, "parallel: every job ran");
+    CHECK(jobs[0].ran && jobs[3].ran, "parallel: all workers joined");
+}
+
+/* P1-7：并行批次共用一条事件通道时，帧必须完整、序号必须单调。4 个线程
+ * 各发 50 帧，全部经 sink 上的批次互斥量；断言总数、序号不重不漏且按序
+ * 到达（id 在持锁期间分配并写帧，接收侧看到的顺序应与 id 一致）。 */
+#define EMIT_THREADS 4
+#define EMIT_PER 50
+
+typedef struct {
+    agent_run_event_sink_t sink;
+    airy_mtx_t seq_mu;
+    airy_mtx_t probe;
+    uint64_t seq;
+    int seen;
+    int bad;
+} emit_seq_ctx_t;
+
+typedef struct {
+    emit_seq_ctx_t *ctx;
+} emit_seq_arg_t;
+
+static void emit_probe(const char *type, cJSON *data, void *ud)
+{
+    emit_seq_ctx_t *c = (emit_seq_ctx_t *)ud;
+    cJSON *id = cJSON_GetObjectItem(data, AIRY_RS_K_ID);
+    (void)type;
+    airy_mtx_lock(&c->probe);
+    if (!cJSON_IsNumber(id) || (uint64_t)id->valuedouble != (uint64_t)c->seen)
+        c->bad++;
+    c->seen++;
+    airy_mtx_unlock(&c->probe);
+}
+
+static void *emit_job(void *arg)
+{
+    emit_seq_arg_t *a = (emit_seq_arg_t *)arg;
+
+    for (int i = 0; i < EMIT_PER; i++) {
+        cJSON *d = cJSON_CreateObject();
+        if (!d)
+            continue;
+        cJSON_AddStringToObject(d, "k", "v");
+        agent_run_emit_event(&a->ctx->sink, &a->ctx->seq, "r", "s", "delta", d);
+    }
+    return NULL;
+}
+
+static void test_parallel_emit_seq(void)
+{
+    emit_seq_ctx_t ctx;
+    emit_seq_arg_t args[EMIT_THREADS];
+    airy_thread_t th[EMIT_THREADS];
+
+    AIRY_MEMSET(&ctx, 0, sizeof(ctx));
+    AIRY_MEMSET(th, 0, sizeof(th));
+    airy_mtx_init(&ctx.seq_mu);
+    airy_mtx_init(&ctx.probe);
+    ctx.sink.emit = emit_probe;
+    ctx.sink.ud = &ctx;
+    ctx.sink.lock = &ctx.seq_mu;
+    for (int i = 0; i < EMIT_THREADS; i++)
+        args[i].ctx = &ctx;
+
+    for (int i = 0; i < EMIT_THREADS; i++)
+        airy_platform_thread_create(&th[i], emit_job, &args[i]);
+    for (int i = 0; i < EMIT_THREADS; i++)
+        airy_platform_thread_join(th[i], NULL);
+
+    CHECK(ctx.seen == EMIT_THREADS * EMIT_PER, "emit: all frames delivered");
+    CHECK(ctx.bad == 0, "emit: seq unique and ordered");
+    CHECK(ctx.seq == EMIT_THREADS * EMIT_PER, "emit: seq counter exact");
+    airy_mtx_destroy(&ctx.probe);
+    airy_mtx_destroy(&ctx.seq_mu);
+}
+
 int main(void)
 {
+    /* mock 与真实守护同为单请求单响应；对端在响应前关闭时写会收到 SIGPIPE，
+     * 默认动作会直接终止进程并把用例记为 SIGPIPE 失败。写失败本身可忽略。 */
+    signal(SIGPIPE, SIG_IGN);
     test_fail_streak();
+    test_round_policy();
     test_emit_delta();
+    test_tool_params_agent();
+    test_appr_probe();
     test_stream_result_free();
     test_orch_contract();
     test_run_state();
@@ -579,6 +977,8 @@ int main(void)
     test_alt_table();
     test_alt_switch();
     test_alt_retry();
+    test_parallel_batch();
+    test_parallel_emit_seq();
     if (g_fail)
         printf("FAILURES: %d\n", g_fail);
     else

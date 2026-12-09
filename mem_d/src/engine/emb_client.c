@@ -15,6 +15,8 @@
  *   (default 60s, adjustable via AIRY_MEM_EMB_RETRY_SECONDS) no network
  *   requests are made and the caller degrades to TF-IDF search; after the
  *   cooldown it auto-retries to recover
+ * - Build guard: without libcurl the client initializes disabled and returns
+ *   AIRY_ERR_NOT_SUPPORTED; callers never silently assume semantic recall.
  */
 
 #include "emb_client.h"
@@ -94,13 +96,17 @@ int mem_emb_client_init(mem_emb_client_t *client)
     client->retry_after_ms = MEM_EMB_RETRY_AFTER_MS;
 
 #ifndef AIRY_HAS_CURL
-    SVC_LOG_DEBUG("mem_d embedding backend disabled (libcurl unavailable)");
-    return AIRY_SUCCESS;
+    /* O-14：构建期缺少 libcurl 时语义检索不可用；必须显式告警并返回错误，
+     * 禁止静默降级为纯文本匹配误导调用方。 */
+    SVC_LOG_ERROR("mem_d embedding backend unavailable: libcurl not built in — "
+                  "semantic recall is disabled, not silently degraded");
+    return AIRY_ERR_NOT_SUPPORTED;
 #else
     const char *url = getenv("AIRY_MEM_EMBEDDING_URL");
     const char *key = getenv("AIRY_MEM_EMBEDDING_KEY");
     if (!url || !url[0]) {
-        SVC_LOG_DEBUG("mem_d embedding backend disabled (AIRY_MEM_EMBEDDING_URL unset)");
+        SVC_LOG_WARN("mem_d embedding backend disabled (AIRY_MEM_EMBEDDING_URL unset) — "
+                     "semantic recall degraded to lexical matching");
         return AIRY_SUCCESS;
     }
 

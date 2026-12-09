@@ -11,6 +11,7 @@
  */
 
 #include "core/tool_avail.h"
+#include "daemon_platform_ext.h"
 #include "platform_paths.h"
 
 #include <assert.h>
@@ -19,9 +20,7 @@
 #include <string.h>
 
 #ifndef _WIN32
-#include <sys/socket.h>
 #include <sys/stat.h>
-#include <sys/un.h>
 #include <unistd.h>
 #endif
 
@@ -64,22 +63,7 @@ static int listener_up(const char *name)
     char path[AIRY_PATH_MAX];
     snprintf(path, sizeof(path), "%s", airy_runtime_dir_socket(name));
 
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0)
-        return -1;
-
-    struct sockaddr_un addr;
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", path);
-
-    unlink(path);
-    if (bind(fd, (const struct sockaddr *)&addr, sizeof(addr)) != 0 ||
-        listen(fd, 4) != 0) {
-        close(fd);
-        return -1;
-    }
-    return fd;
+    return airy_sock_bind_unix(path, 4, 0);
 }
 
 static void listener_down(int fd, const char *name)

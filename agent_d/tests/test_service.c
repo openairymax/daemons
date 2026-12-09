@@ -7,6 +7,7 @@
  */
 
 #include "service/agent_service.h"
+#include "service/agent_child_internal.h" /* 0.1.21 P2: binary_path 白盒 */
 #include "service/service.h"
 
 #include "airy_memory.h"
@@ -17,7 +18,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h> /* fork/pipe/dup2 */
+#include <sys/stat.h> /* chmod/mkdir（§45.19 A1 binary_path 受控根测试） */
+#include <unistd.h>   /* fork/pipe/dup2 */
 
 static void test_create_destroy(void)
 {
@@ -80,10 +82,11 @@ static void test_terminate(void)
     ret = agent_service_terminate(svc, agent_id);
     assert(ret == AIRY_SUCCESS);
 
-    assert(agent_service_count(svc) == 1);
+    /* 0.1.21 D5：count 与 list 同为「在册 RUNNING」，terminate 后归零 */
+    assert(agent_service_count(svc) == 0);
 
     char *out_output = NULL;
-    ret = agent_service_invoke(svc, agent_id, "ping", 4, NULL, 0, NULL, &out_output);
+    ret = agent_service_invoke(svc, agent_id, "ping", 4, NULL, NULL, NULL, NULL, 0, NULL, &out_output);
     assert(ret != AIRY_SUCCESS);
     assert(out_output != NULL);
     assert(strstr(out_output, "error") != NULL);
@@ -111,7 +114,8 @@ static void test_invoke(void)
     /* P0-2: in AIRY_AGENT_NO_SPAWN mode there is no child process; invoke
      * must return a clear error rather than an "invocation processed" fake
      * success */
-    ret = agent_service_invoke(svc, agent_id, "hello", 5, NULL, 0, NULL, &out_output);
+    ret = agent_service_invoke(svc, agent_id, "hello", 5, NULL, NULL, NULL, NULL, 0, NULL,
+                               &out_output);
     assert(ret != AIRY_SUCCESS);
     assert(out_output != NULL);
     assert(strstr(out_output, "error") != NULL);
@@ -131,7 +135,7 @@ static void test_invoke_nonexistent(void)
     assert(svc != NULL);
 
     char *out_output = NULL;
-    int ret = agent_service_invoke(svc, "nonexistent_agent_id", "hi", 2, NULL, 0, NULL,
+    int ret = agent_service_invoke(svc, "nonexistent_agent_id", "hi", 2, NULL, NULL, NULL, NULL, 0, NULL,
                                    &out_output);
     assert(ret == AIRY_ERR_NOT_FOUND);
     assert(out_output != NULL);
@@ -189,8 +193,8 @@ static void test_spawn_after_terminate(void)
 
     /* The implementation does not compact the array (terminate only sets
      * status=3), so max_agents=3 allows spawning again after termination:
-     * spawn 2 (count=2), terminate 1 (count=2), spawn 1 (count=3) must
-     * succeed */
+     * spawn 2 (running=2), terminate 1 (running=1), spawn 1 (running=2) must
+     * succeed。0.1.21 D5 起 count 只统计 RUNNING。 */
     agent_service_t *svc = agent_service_create(3);
     assert(svc != NULL);
 
@@ -200,16 +204,16 @@ static void test_spawn_after_terminate(void)
     assert(agent_service_count(svc) == 2);
 
     assert(agent_service_terminate(svc, r1) == AIRY_SUCCESS);
-    assert(agent_service_count(svc) == 2);
+    assert(agent_service_count(svc) == 1);
 
     char *r3 = NULL;
     int ret = agent_service_spawn(svc, "{\"n\":3}", &r3);
     assert(ret == AIRY_SUCCESS);
     assert(r3 != NULL);
-    assert(agent_service_count(svc) == 3);
+    assert(agent_service_count(svc) == 2);
 
     char *out_output = NULL;
-    int irc = agent_service_invoke(svc, r2, "hi", 2, NULL, 0, NULL, &out_output);
+    int irc = agent_service_invoke(svc, r2, "hi", 2, NULL, NULL, NULL, NULL, 0, NULL, &out_output);
     assert(irc != AIRY_SUCCESS);
     AIRY_FREE(out_output);
 
@@ -283,7 +287,7 @@ static void test_invoke_cancel(void)
     assert(tcr == 0);
 
     char *out_output = NULL;
-    ret = agent_service_invoke(svc, agent_id, "ping", 4, NULL, 0, &token, &out_output);
+    ret = agent_service_invoke(svc, agent_id, "ping", 4, NULL, NULL, NULL, NULL, 0, &token, &out_output);
     int jrc = airy_platform_thread_join(th, NULL);
     assert(jrc == 0);
 
@@ -365,7 +369,7 @@ static void test_invoke_session_cancel(void)
     assert(tcr == 0);
 
     char *out_output = NULL;
-    ret = agent_service_invoke(svc, agent_id, "ping", 4, NULL, 0, token, &out_output);
+    ret = agent_service_invoke(svc, agent_id, "ping", 4, NULL, NULL, NULL, NULL, 0, token, &out_output);
     int jrc = airy_platform_thread_join(th, NULL);
     assert(jrc == 0);
 
@@ -419,6 +423,111 @@ static void test_invoke_session_capacity(void)
     printf("    PASSED\n");
 }
 
+/* 0.1.21 P2 + §45.19 A1：远端可控 binary_path 的执行路径约束——绝对路径 +
+ * 常规文件 + 可执行，且 POSIX 下必须落在 AIRY_RUST_AGENT_DIR 内（realpath
+ * 消解 ".." 与符号链接，根后紧跟分隔符边界）；根未配置 fail-closed。 */
+static void test_bin_path_admissible(void)
+{
+    printf("  test_bin_path_admissible...\n");
+
+    unsetenv("AIRY_RUST_AGENT_DIR");
+    assert(!agent_bin_path_admissible(NULL));
+    assert(!agent_bin_path_admissible(""));
+    assert(!agent_bin_path_admissible("relative_agent"));         /* 相对路径拒绝 */
+    assert(!agent_bin_path_admissible("/nonexistent/agent_bin")); /* 不存在拒绝 */
+    assert(!agent_bin_path_admissible("/tmp"));                   /* 目录拒绝 */
+    assert(!agent_bin_path_admissible("/bin/sh"));                /* 根未配置：fail-closed */
+
+    /* 受控根内：mkdtemp 目录 + 可执行常规文件放行；根外可执行文件拒绝 */
+    char root[256];
+    snprintf(root, sizeof(root), "/tmp/airy_bin_root_XXXXXX");
+    assert(mkdtemp(root) != NULL);
+    char inside[512];
+    snprintf(inside, sizeof(inside), "%s/ok_agent", root);
+    FILE *f = fopen(inside, "w");
+    assert(f != NULL);
+    assert(fputs("#!/bin/sh\n", f) >= 0);
+    fclose(f);
+    assert(chmod(inside, 0755) == 0);
+
+    setenv("AIRY_RUST_AGENT_DIR", root, 1);
+    assert(agent_bin_path_admissible(inside));
+    assert(!agent_bin_path_admissible("/bin/sh"));
+
+    /* 词法在根内、realpath 落到根外（符号链接）：拒绝 */
+    char link[512];
+    snprintf(link, sizeof(link), "%s/sh_link", root);
+    assert(symlink("/bin/sh", link) == 0);
+    assert(!agent_bin_path_admissible(link));
+
+    /* 词法带 ".." 但 realpath 仍在根内：放行（按消解后的真实路径判定） */
+    const char *base = strrchr(root, '/');
+    assert(base != NULL);
+    char dotted[600];
+    snprintf(dotted, sizeof(dotted), "%s/../%s/ok_agent", root, base + 1);
+    assert(agent_bin_path_admissible(dotted));
+
+    /* 分隔符边界：<root>_evil/ok_agent 不得冒充根 */
+    char evil_dir[512];
+    snprintf(evil_dir, sizeof(evil_dir), "%s_evil", root);
+    assert(mkdir(evil_dir, 0755) == 0);
+    char evil_bin[600];
+    snprintf(evil_bin, sizeof(evil_bin), "%s/ok_agent", evil_dir);
+    assert(rename(inside, evil_bin) == 0);
+    assert(!agent_bin_path_admissible(evil_bin));
+    assert(rename(evil_bin, inside) == 0);
+
+    unsetenv("AIRY_RUST_AGENT_DIR");
+    remove(inside);
+    remove(link);
+    rmdir(evil_dir);
+    rmdir(root);
+    printf("    PASSED\n");
+}
+
+/* 0.1.21 P2：role 是逻辑角色名，不得携带路径语义（防拼出 agent_dir
+ * 之外的路径再借 binary_path 校验执行任意可执行文件）。 */
+static void test_spec_role_admissible(void)
+{
+    printf("  test_spec_role_admissible...\n");
+
+    setenv("AIRY_RUST_AGENT_DIR", "/opt/agents", 1);
+    char path[256];
+
+    agent_spec_rust_bin("{\"role\":\"worker-01\"}", path, sizeof(path));
+    assert(strcmp(path, "/opt/agents/worker-01_agent") == 0);
+
+    /* 路径穿越/分隔符：回落 unknown，不能拼出 dir 之外 */
+    agent_spec_rust_bin("{\"role\":\"../evil\"}", path, sizeof(path));
+    assert(strcmp(path, "/opt/agents/unknown_agent") == 0);
+    agent_spec_rust_bin("{\"role\":\"a/b\"}", path, sizeof(path));
+    assert(strcmp(path, "/opt/agents/unknown_agent") == 0);
+
+    /* 63 字符合法，64 字符拒绝 */
+    char role[65];
+    char spec[128];
+    char want[256];
+    memset(role, 'a', 63);
+    role[63] = '\0';
+    snprintf(spec, sizeof(spec), "{\"role\":\"%s\"}", role);
+    agent_spec_rust_bin(spec, path, sizeof(path));
+    snprintf(want, sizeof(want), "/opt/agents/%s_agent", role);
+    assert(strcmp(path, want) == 0);
+
+    memset(role, 'a', 64);
+    role[64] = '\0';
+    snprintf(spec, sizeof(spec), "{\"role\":\"%s\"}", role);
+    agent_spec_rust_bin(spec, path, sizeof(path));
+    assert(strcmp(path, "/opt/agents/unknown_agent") == 0);
+
+    /* binary_path 优先，且不因 role 非法被牵连 */
+    agent_spec_rust_bin("{\"binary_path\":\"/bin/sh\",\"role\":\"../evil\"}", path, sizeof(path));
+    assert(strcmp(path, "/bin/sh") == 0);
+
+    unsetenv("AIRY_RUST_AGENT_DIR");
+    printf("    PASSED\n");
+}
+
 /* ========== main ========== */
 int main(void)
 {
@@ -429,6 +538,8 @@ int main(void)
 
     printf("=== Agent Service Unit Tests ===\n");
     test_create_destroy();
+    test_bin_path_admissible();
+    test_spec_role_admissible();
     test_spawn_and_list();
     test_terminate();
     test_invoke();

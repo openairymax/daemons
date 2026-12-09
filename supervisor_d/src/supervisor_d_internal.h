@@ -32,6 +32,7 @@
 #define AIRY_SUPERVISOR_D_INTERNAL_H
 
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h> /* FILE（A-5 输出泵槽位持有落盘句柄） */
 
 #ifdef _WIN32
@@ -63,6 +64,7 @@ extern "C" {
 #define SUP_DEFAULT_BACKOFF_MAX_MS 30000
 #define SUP_DEFAULT_MAX_ATTEMPTS 5
 #define SUP_DEFAULT_LIVENESS_TICKS 3
+#define SUP_DEFAULT_READY_MS 15000
 #define SUP_DEFAULT_ADMIT_RETRY_MS 30000
 #define SUP_TERM_GRACE_MS 5000
 
@@ -99,6 +101,8 @@ typedef struct sup_proc {
     int fail_count;         /* 连续失败次数（RUNNING 稳定后归零由 next 复活清零） */
     long long next_ms;      /* BACKOFF 最早可重启时刻（monotonic ms） */
     int dead_ticks;         /* sock 不可达连续计数（假死判定） */
+    long long ready_ms;     /* 启动宽限（毫秒），0 = 用全局缺省 */
+    long long ready_until;  /* 宽限截止（monotonic ms），0 = 无宽限 */
     long long need;         /* 常驻内存声明（字节），0 = 未声明、派生不设门槛 */
     char last_death[128];   /* 最近死因（收割时记录，V13.1 日志判据） */
 } sup_proc_t;
@@ -127,14 +131,21 @@ typedef struct sup_ctx {
     char runtime_dir[SUP_PATH_MAX];
     char log_dir[SUP_PATH_MAX];
     char ctrl_ep[SUP_PATH_MAX]; /* POSIX: supervisor.sock 路径；WIN: 127.0.0.1:<AIRY_PORT_SUPERVISOR_D> */
+    uint64_t ctrl_dev;          /* 0.1.21 手册 D：ctrl_ep 绑定时的节点身份 */
+    uint64_t ctrl_ino;
+    int ctrl_ident;             /* 身份记录成功标记；0 时按旧行为删除 */
     long tick_ms;
     long backoff_base_ms;
     long backoff_max_ms;
     int max_attempts;
     int liveness_ticks;
+    long long startup_grace_ms; /* 全局启动宽限：探活未就绪不判假死的时长 */
     long admit_retry_ms;        /* WAIT 态重判周期：装不下的进程多久再问一次 */
     int shutdown;               /* 1 = supervisor.shutdown 已受理 */
     int no_respawn;             /* A-9：AIRY_SUPERVISOR_NO_RESPAWN=1 关自动重建 */
+    int ready_said;             /* 就绪边沿已记账（防每拍刷屏） */
+    int unready_said;           /* 未就绪缺口已记账（同上） */
+    long long ready_deadline;   /* 启动宽限截止：此前不就绪不告警 */
 #ifndef _WIN32
     sup_pump_t pump;            /* A-5 POSIX 输出泵（Windows 保持预开） */
 #endif
@@ -150,6 +161,16 @@ void ensure_dirs(const sup_ctx_t *ctx);
  * 返回 1 = 放行（fit/unknown/未声明），0 = 此刻装不下（refuse，short_out 给出
  * 缺口字节），-1 = 本机无判定（工具缺失或输出不可解析，放行并告警）。 */
 long sup_admit_room(const sup_proc_t *p, long long *short_out);
+
+/* ---- svc.c：端到端就绪（依赖 = CORE 子进程端点可达，状态机 RUNNING） ---- */
+typedef struct sup_ready {
+    int core_total;
+    int core_ready;
+} sup_ready_t;
+
+const char *sup_state_str(sup_state_t st);
+sup_ready_t sup_ready_core(const sup_ctx_t *ctx);
+void sup_ready_tick(sup_ctx_t *ctx);
 
 /* ---- proc.c：spawn / reap / 退避 / 假死探测 / 收摊 ---- */
 long long sup_now_ms(void);

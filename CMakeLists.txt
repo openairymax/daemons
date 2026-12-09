@@ -224,7 +224,7 @@ endif()
 # 与 bootstrap AIRY_HOME/bin、agent_build_agents_pypath 的 AIRY_LIB_DIR
 # 回退组成完整生产安装（AIRY_HOME 体系，K8s 节点运行时根类比）。
 # 0.1.19 §254b/§255：cupolas_d 二进制安装由其自身 CMakeLists 自持（产品壳）。
-# 0.1.19 §341：gateway_d 依赖产品件 gateway-dispatch，产品缺席时该目标不生成；
+# 0.1.19 §341：gateway_d 依赖产品件 gateway_biz，产品缺席时该目标不生成；
 # install 目标表按实际 TARGET 动态收集，避免机制核 standalone 装配被产品
 # 缺席击穿（export 块维持全量守卫，缺席即不导出）。
 set(_airy_daemon_bins

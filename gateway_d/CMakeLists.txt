@@ -46,12 +46,12 @@ set(PROTOCOLS_INCLUDE_DIR ${PROTOCOLS_DIR}/include)
 set(PROTOCOLS_MCP_DIR ${PROTOCOLS_DIR}/standards/mcp)
 set(PROTOCOLS_COMMON_INCLUDE_DIR ${PROTOCOLS_DIR}/common/include)
 
-# ==================== 派发面产品件探测 ====================
-# 0.1.19 刀H：gateway/src/biz 已迁出至 products/gateway-dispatch，由 agentrt
-# 顶层三态探测注入 GATEWAY_DISPATCH_SRC_DIR。派发面是 gateway_d 的必需组成，
+# ==================== 业务面产品件探测 ====================
+# 0.1.19 刀H：gateway/src/biz 已迁出至 products/gateway_biz，由 agentrt
+# 顶层三态探测注入 GATEWAY_BIZ_SRC_DIR。业务面是 gateway_d 的必需组成，
 # 缺席即整体不装配：不产生半功能 daemon，也不引入桩实现。
-if(NOT GATEWAY_DISPATCH_SRC_DIR OR NOT EXISTS "${GATEWAY_DISPATCH_SRC_DIR}/CMakeLists.txt")
-    airy_print_warn("[gateway_d] gateway-dispatch product not found; daemon skipped")
+if(NOT GATEWAY_BIZ_SRC_DIR OR NOT EXISTS "${GATEWAY_BIZ_SRC_DIR}/CMakeLists.txt")
+    airy_print_warn("[gateway_d] gateway_biz product not found; daemon skipped")
     return()
 endif()
 
@@ -60,18 +60,18 @@ option(AIRY_ENABLE_PROTOCOLS "Enable MCP/A2A/OpenAI protocol stack" ON)
 
 # ==================== Gateway 服务静态库 ====================
 # service + protocol/* 为独立静态库，供 gateway_d 可执行文件和集成测试共用，
-# 消除桩函数依赖。派发面自 0.1.19 起为 products/gateway-dispatch 产品件，
-# 仅在装配根 gateway_d 可执行目标链接（服务库本身零派发符号依赖）。
+# 消除桩函数依赖。业务面自 0.1.19 起为 products/gateway_biz 产品件，
+# 仅在装配根 gateway_d 可执行目标链接（服务库本身零业务符号依赖）。
 # 排除 main.c（含 main()）。
-# 派发处理器按单一职责拆分（2026-08-11）：
-#   gateway_dispatch_handler.c  主分发 + ctx 生命周期 + 协议入口
-#   gateway_dispatch_forward.c      命名空间转发（L2 协议客户端 + 白名单）
-#   gateway_dispatch_agent.c        agent.run/agent.cancel 转发（M1-1a 引擎下沉后
+# biz 处理器按单一职责拆分（2026-08-11）：
+#   gateway_business_handler.c  主分发 + ctx 生命周期 + 协议入口
+#   gateway_biz_forward.c      命名空间转发（L2 协议客户端 + 白名单）
+#   gateway_biz_agent.c        agent.run/agent.cancel 转发（M1-1a 引擎下沉后
 #                              仅协议转发；引擎见 agent_d agent_run_*）
-#   gateway_dispatch_backend.c      MCP/OpenAI/A2A 协议后端
-#   gateway_dispatch_hall.c         hall.* 任务看板/事件流/决策链（网关内实现）
-#   gateway_dispatch_svcdispatch.c 微核心服务统一派发钩子（2026-08-25 "必须走 syscall"）
-#   gateway_dispatch_cap_registry.c    统一能力注册表（cap_key 单一权威源）
+#   gateway_biz_backend.c      MCP/OpenAI/A2A 协议后端
+#   gateway_biz_hall.c         hall.* 任务看板/事件流/决策链（网关内实现）
+#   gateway_biz_svcdispatch.c 微核心服务统一派发钩子（2026-08-25 "必须走 syscall"）
+#   gateway_cap_registry.c    统一能力注册表（cap_key 单一权威源）
 set(GATEWAY_SRC_BASE ${GATEWAY_DIR})
 include(${GATEWAY_DIR}/cmake/gateway-sources.cmake)
 
@@ -97,11 +97,11 @@ add_custom_target(gateway_policy_gen
     DEPENDS ${GATEWAY_GEN_DIR}/gateway_policy_gen.inc
             ${GATEWAY_GEN_DIR}/gateway_sock_gen.inc)
 
-# 派发面产品件挂载（0.1.19 刀H）：须在 codegen 目标之后（产品库依赖生成表）
+# 业务面产品件挂载（0.1.19 刀H）：须在 codegen 目标之后（产品库依赖生成表）
 # 与 svc_common/airy_protocols 之后（产品库 PUBLIC 链接二者）。
-set(AIRY_GATEWAY_DISPATCH_AGENTRT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
-set(AIRY_GATEWAY_DISPATCH_GEN_DIR "${GATEWAY_GEN_DIR}")
-add_subdirectory("${GATEWAY_DISPATCH_SRC_DIR}" gateway-dispatch)
+set(AIRY_GATEWAY_BIZ_AGENTRT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../..")
+set(AIRY_GATEWAY_BIZ_GEN_DIR "${GATEWAY_GEN_DIR}")
+add_subdirectory("${GATEWAY_BIZ_SRC_DIR}" gateway_biz)
 
 # 本 daemon 自有源装配清单（五件套④）：service/protocol 域入静态库，
 # bootstrap 域入可执行目标（同 llm_d 拆分，服务域重复编译零容忍）。
@@ -157,8 +157,8 @@ target_include_directories(airy_gateway_service PUBLIC
     ${GATEWAY_INCLUDE_DIR}
     # Gateway 内部头文件（gateway_api.c 引用 http_gateway.h 等）
     ${GATEWAY_SRC_DIR}
-    # S30 目录原子化后裸名 include 的唯一清单源；服务库与 gateway_lib_obj
-    # 必须挂同一份，缺 http1 面时 svc.c 的 GATEWAY_HAS_HTTP 分支读不到头。
+    # src/gateway 按协议族分层后的裸名解析面（与 gateway 模块共用同一份
+    # 清单，见 cmake/gateway-sources.cmake）
     ${GATEWAY_COMMON_INCLUDE_DIRS}
     ${GATEWAY_SRC_DIR}/utils
     ${GATEWAY_SRC_DIR}/utils/syscall
@@ -213,6 +213,12 @@ endif()
 
 if(AIRY_HAS_LIBWEBSOCKETS)
     target_compile_definitions(airy_gateway_service PRIVATE GATEWAY_HAS_WS=1)
+    # svc.c 经 ws_gateway_internal.h 把配置写入 ws 后端，需 lws 头文件面。
+    if(libwebsockets_FOUND)
+        target_include_directories(airy_gateway_service PRIVATE ${libwebsockets_INCLUDE_DIRS})
+    elseif(LIBWEBSOCKETS_FOUND)
+        target_include_directories(airy_gateway_service PRIVATE ${LIBWEBSOCKETS_INCLUDE_DIRS})
+    endif()
 else()
     airy_print_warn("libwebsockets not found, WebSocket gateway may not compile.")
 endif()
@@ -312,9 +318,8 @@ endif()
 target_include_directories(gateway_lib_obj PUBLIC
     ${GATEWAY_INCLUDE_DIR}
     ${GATEWAY_SRC_DIR}
-    ${GATEWAY_SRC_DIR}/gateway
-    # S30：目录原子化后各面（auth/aipc/hall/http1/http2/ws/stdio）的头文件
-    # 由同一份清单给出，与 gateway 模块消费完全一致，禁止再手工拼目录。
+    # src/gateway 按协议族分层后的裸名解析面（与 gateway 模块共用同一份
+    # 清单，见 cmake/gateway-sources.cmake）
     ${GATEWAY_COMMON_INCLUDE_DIRS}
     ${GATEWAY_SRC_DIR}/utils
     ${GATEWAY_SRC_DIR}/utils/syscall
@@ -436,9 +441,10 @@ target_include_directories(gateway_d PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/protocol
     ${GATEWAY_INCLUDE_DIR}
     ${GATEWAY_SRC_DIR}
-    ${GATEWAY_SRC_DIR}/gateway
-    # 0.1.19 刀H：派发面头面（gateway_dispatch_handler.h 等）随产品件迁出
-    ${GATEWAY_DISPATCH_SRC_DIR}/include
+    # src/gateway 分层后的裸名解析面（SSoT 清单，禁止此处再拼子目录）
+    ${GATEWAY_COMMON_INCLUDE_DIRS}
+    # 0.1.19 刀H：业务面头面（gateway_business_handler.h 等）随产品件迁出
+    ${GATEWAY_BIZ_SRC_DIR}/include
     ${GATEWAY_SRC_DIR}/utils
     ${SYSCALL_INCLUDE_DIR}
     ${COREKERN_INCLUDE_DIR}
@@ -490,10 +496,9 @@ target_link_libraries(gateway_d PRIVATE
     airy_syscall
     Threads::Threads
 )
-# 派发面产品件只在装配根（本可执行目标）汇入：服务库零派发符号依赖，
-# 机制核可独立链接；装配期 gateway-dispatch 缺席则整个 daemon 不装配
-# （见文件头部探测）。
-target_link_libraries(gateway_d PRIVATE airy_gateway_dispatch)
+# 业务面产品件只在装配根（本可执行目标）汇入：服务库零业务符号依赖，
+# 机制核可独立链接；装配期 biz 缺席则整个 daemon 不装配（见文件头部探测）。
+target_link_libraries(gateway_d PRIVATE airy_gateway_biz)
 # 0.1.19 §254b: boot 接线 vault 策略单元（daemon_dome_init_pep/_cleanup 符号面）
 target_link_libraries(gateway_d PRIVATE airy_security_dome)
 if(AIRY_HAS_CJSON)

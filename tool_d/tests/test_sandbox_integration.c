@@ -52,7 +52,9 @@ static int pass_count = 0;
 
 static tool_execute_args_t *make_echo_args(const char *message, uint32_t timeout_ms)
 {
-    tool_execute_args_t *t = (tool_execute_args_t *)malloc(sizeof(tool_execute_args_t));
+    /* calloc：cancel_token 等未显式赋值的字段必须为 NULL，否则
+     * sys_tool_execute 会把栈垃圾当令牌解引用（ASan 下即 SEGV）。 */
+    tool_execute_args_t *t = (tool_execute_args_t *)calloc(1, sizeof(tool_execute_args_t));
     if (!t)
         return NULL;
 

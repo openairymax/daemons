@@ -48,7 +48,12 @@ typedef struct {
  *   AIRY_TOOL_SANDBOX_WORKSPACE=<absolute path> (default getcwd)
  *   AIRY_TOOL_SANDBOX_NET=0|1                   (overrides net_access)
  *   AIRY_TOOL_SANDBOX_REQUIRE_LANDLOCK=0|1      (fail closed when Landlock
- *       is unavailable instead of degrading to rlimit+seccomp only) */
+ *       is unavailable instead of degrading to rlimit+seccomp only)
+ *   AIRY_TOOL_SANDBOX_MEM_MB=<0..1048576>       (RLIMIT_AS, 0 = unlimited)
+ *   AIRY_TOOL_SANDBOX_NOFILE=<count>            (RLIMIT_NOFILE, 0 = unlimited)
+ *   AIRY_TOOL_SANDBOX_NPROC=<count>             (RLIMIT_NPROC, 0 = unlimited)
+ *   AIRY_TOOL_SANDBOX_CPU_SEC=<seconds>         (RLIMIT_CPU, 0 = unlimited)
+ * Invalid or out-of-range values are logged and treated as 0 (unlimited). */
 void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg);
 
 /* Call after fork, before exec: apply rlimit + seccomp + Landlock.
@@ -60,6 +65,13 @@ void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg);
  * cfg->require_landlock is set, in which case it fails closed. The same
  * knob applies to the non-Linux / no-Landlock-support builds. */
 int os_sandbox_apply(const os_sandbox_cfg_t *cfg);
+
+/* Pure fail-closed gate: with ll_ok describing the Landlock probe, returns
+ * -1 when the requested policy cannot be honoured without Landlock (STRICT
+ * mode or require_landlock set), 0 otherwise. Kept separate from
+ * os_sandbox_apply() so the decision is testable on hosts where Landlock
+ * happens to be available. */
+int osb_precheck(int ll_ok, const os_sandbox_cfg_t *cfg);
 
 /* Resolve a tool-supplied path against the workspace sandbox and write the
  * canonical result into `resolved`. Unlike os_sandbox_apply() (which only

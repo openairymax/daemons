@@ -5,15 +5,17 @@
  * @file compress.c
  * @brief 提示词压缩实现（见 compress.h）。
  *
- * L1 规则裁剪（默认开）→ L2 抽取式摘要（默认关，须过 A/B 门禁再灰度），
- * L3（LLM 摘要）按 14-prompt-compression.md §3 需 A/B 门禁达标后才灰度，
- * 本版不实现。L2 门禁判定见 mem_compress_gate_pass（fail-closed）。
- * 压缩产物与原始条目映射保留于台账（ref_id），可经 ledger.history 回放。
+ * L1 规则裁剪（默认开）→ L2 抽取式摘要（默认关，须过 A/B 门禁再灰度）→
+ * L3 LLM 摘要（默认关，经注入式摘要器接 llm.complete，与 L2 共用 A/B 门禁，
+ * fail-closed；摘要器失败或不省 token 时回滚）。L2/L3 门禁判定见
+ * mem_compress_gate_pass。压缩产物与原始条目映射保留于台账（ref_id），
+ * 可经 ledger.history 回放。
  */
 
 #include "compress.h"
 
 #include "airy_memory.h"
+#include "safe_utf8.h"
 #include "token.h"
 
 #include <stdio.h>
@@ -377,7 +379,7 @@ static void cmp_release(cmp_ctx_t *x)
     airy_token_counter_destroy(x->counter);
 }
 
-/* 默认配置：L2 与灰度门禁默认关（fail-closed，须过 A/B 门禁再灰度）。 */
+/* 默认配置：L2/L3 与灰度门禁默认关（fail-closed，须过 A/B 门禁再灰度）。 */
 static const compress_config_t cmp_defaults = {
     .max_tool_tokens = COMPRESS_DEFAULT_MAX_TOOL_TOKENS,
     .max_turns = COMPRESS_DEFAULT_MAX_TURNS,
@@ -385,6 +387,9 @@ static const compress_config_t cmp_defaults = {
     .l2_enabled = 0, /* 默认关：高风险改写须过 A/B 门禁再灰度 */
     .dedup = 1,
     .gate = { .grayscale_enabled = 0, .acr = -1.0, .ttft_ms = -1.0 },
+    .l3_enabled = 0,      /* 默认关：兜底层同须门禁放行 + 摘要器就位 */
+    .summarize_fn = NULL, /* NULL → L3 不参与 */
+    .summarize_ud = NULL,
 };
 
 static void cmp_cfg(compress_config_t *dc, const compress_config_t *cfg)
@@ -400,6 +405,9 @@ static void cmp_cfg(compress_config_t *dc, const compress_config_t *cfg)
     dc->l2_enabled = cfg->l2_enabled;
     dc->dedup = cfg->dedup;
     dc->gate = cfg->gate;
+    dc->l3_enabled = cfg->l3_enabled;
+    dc->summarize_fn = cfg->summarize_fn;
+    dc->summarize_ud = cfg->summarize_ud;
 }
 
 static int cmp_bufs(cmp_ctx_t *x, mem_ledger_t *ledger)
@@ -485,10 +493,17 @@ static int l1_drop_turn(cmp_ctx_t *x, size_t i)
     return 1;
 }
 
-/* L1-2：tool_result 超长截断（头部 + 尾部，中间占位）。 */
+/* UTF-8 字符边界吸附（CJK-R，0.1.21 P2）：截断头/尾按纯字节比例切割，
+ * 切点落在多字节字符中间会产出非法 UTF-8，而替换文本还要送入上游模型
+ * 上下文。头段终点向前回退、尾段起点向后前进，至多 3 步（UTF-8 序列
+ * 最长 4 字节）；pos 边界保护使非法输入下不会越界。
+ * 边界吸附实现统一委托 commons safe_utf8.h（SSoT），本文件不再私藏副本。 */
+
+/* L1-2：tool_result 超长截断（头部 + 尾部，中间占位），切点吸附 UTF-8
+ * 字符边界（CJK-R）。 */
 static int l1_truncate(cmp_ctx_t *x, size_t i)
 {
-    size_t len, head, tail, nlen;
+    size_t len, head, tail, tail_from, nlen;
     char *buf;
     int m;
 
@@ -498,8 +513,27 @@ static int l1_truncate(cmp_ctx_t *x, size_t i)
     len = strlen(x->ents[i].text);
     if (len <= 32)
         return 0;
-    head = len * 2 / 5;
-    tail = len * 2 / 5;
+
+    /* 截断目标按 token 预算换算成字节预算（用该条自身的 bytes/token 比例），
+     * 并预留 48 字节给中间占位符。此前固定保留 80% 字节，会在“80% 字节仍
+     * 超出 max_tool_tokens”时虚报节省量，使 L2/L3 误判已回到预算而跳过。
+     * 若比例失真（调用方显式 token 数远大于文本可承载量），预算会小到无法
+     * 容纳占位符；此时保留 32 字节正文 + 48 字节占位符的最小截断形态，
+     * 仍会真实缩短文本，不放弃截断。 */
+    uint64_t budget_bytes =
+        ((uint64_t)len * (uint64_t)x->cfg.max_tool_tokens) / (uint64_t)x->tokens[i];
+    if (budget_bytes >= len)
+        return 0;
+    if (budget_bytes < 80)
+        budget_bytes = 80; /* 32 字节正文 + 48 字节占位符 */
+    if (budget_bytes >= len)
+        return 0;
+    budget_bytes -= 48; /* 中间占位符预留 */
+
+    head = utf8_snap_back(x->ents[i].text, (size_t)(budget_bytes / 2));
+    tail_from = utf8_snap_fwd(x->ents[i].text, len,
+                              len - (size_t)(budget_bytes - budget_bytes / 2));
+    tail = len - tail_from;
     if (head + tail >= len)
         return 0;
     nlen = head + tail + 48;
@@ -513,11 +547,17 @@ static int l1_truncate(cmp_ctx_t *x, size_t i)
         AIRY_FREE(buf);
         return 0;
     }
-    AIRY_MEMCPY(buf + head + (size_t)m, x->ents[i].text + (len - tail), tail);
+    AIRY_MEMCPY(buf + head + (size_t)m, x->ents[i].text + tail_from, tail);
     buf[head + (size_t)m + tail] = '\0';
     x->repl[i] = buf;
     x->act[i] = COMPRESS_ACTION_TRUNCATE;
-    x->saved += x->tokens[i] - x->cfg.max_tool_tokens;
+
+    /* 按新文本实际字节数折算 token（向上取整，宁少报不多报）。 */
+    size_t new_len = head + (size_t)m + tail;
+    uint64_t new_tokens =
+        ((uint64_t)x->tokens[i] * (uint64_t)new_len + (uint64_t)len - 1) / (uint64_t)len;
+    if ((uint64_t)x->tokens[i] > new_tokens)
+        x->saved += (size_t)((uint64_t)x->tokens[i] - new_tokens);
     return 1;
 }
 
@@ -625,8 +665,109 @@ static void cmp_l2(cmp_ctx_t *x, mem_ledger_t *ledger, const char *session_id, s
             wordfreq_free(&wf);
         }
     }
+    /* turn_of 留给 L3 候选判定，统一在 cmp_l3 末尾释放 */
+}
+
+/* L3 候选：未被前置层处理、非保护、历史 user/assistant（首轮 user 除外）。 */
+static int l3_candidate(const cmp_ctx_t *x, size_t i)
+{
+    if (x->act[i] != COMPRESS_ACTION_NONE || !x->ents[i].text)
+        return 0;
+    if (x->ents[i].entry_type != LEDGER_ENTRY_ASSISTANT &&
+        x->ents[i].entry_type != LEDGER_ENTRY_USER)
+        return 0;
+    if ((int)i == x->cur_user)
+        return 0;
+    if (x->turn_of && x->turn_of[i] == 1 && x->ents[i].entry_type == LEDGER_ENTRY_USER)
+        return 0; /* 首轮 user（任务目标）不折叠 */
+    return 1;
+}
+
+/* L3：L1/L2 后仍超预算则对历史窗口整体调注入式摘要器（llm.complete 快
+ * 模型）生成结构化摘要，以 compressed 块替换原始消息（14-prompt-compression
+ * .md 方案 C）。生效须三条件：显式开启、门禁放行（与 L2 共用，fail-closed）、
+ * 摘要器就位。摘要器失败或不省 token 时不产生动作（兜底层不阻断主路径）。
+ * 首个候选 repl 为压缩块，其余折叠（SUMMARIZE + 空 repl，不进重组上下文，
+ * 仍进 plans 供 ledger.mark 审计）。 */
+static void cmp_l3(cmp_ctx_t *x, mem_ledger_t *ledger, const char *session_id, size_t used)
+{
+    size_t budget = 0;
+    size_t headroom = 0;
+    size_t remaining;
+    double warn_at;
+    int over_budget;
+    strvec_t join;
+    char *blob = NULL;
+    char *summary = NULL;
+    size_t blob_len = 1;
+    size_t cand_tokens = 0;
+    size_t new_tok;
+    size_t i;
+    int first = -1;
+
+    if (x->cfg.l3_enabled && x->cfg.summarize_fn && mem_compress_gate_pass(&x->cfg.gate)) {
+        if (ledger)
+            mem_ledger_budget(ledger, session_id, NULL, &budget, &headroom);
+        remaining = used > x->saved ? used - x->saved : 0;
+        warn_at = (double)budget * (ledger ? mem_ledger_warn_ratio(ledger) : 0.8);
+        over_budget = budget > 0 && remaining >= (size_t)warn_at;
+        if (over_budget || x->turns > (int)x->cfg.max_turns) {
+            AIRY_MEMSET(&join, 0, sizeof(join));
+            for (i = 0; i < x->count; i++) {
+                if (!l3_candidate(x, i))
+                    continue;
+                if (first < 0)
+                    first = (int)i;
+                cand_tokens += x->tokens[i];
+                blob_len += strlen(x->ents[i].text) + 2;
+                strvec_push(&join, x->ents[i].text);
+            }
+            /* 至少两条候选才聚合摘要：单条历史消息留给 L2 逐条抽取 */
+            if (join.count > 1) {
+                blob = AIRY_MALLOC(blob_len);
+                if (blob) {
+                    blob[0] = '\0';
+                    for (i = 0; i < join.count; i++) {
+                        if (i)
+                            strncat(blob, "\n\n", 2);
+                        strncat(blob, join.items[i], strlen(join.items[i]));
+                    }
+                    summary = x->cfg.summarize_fn(blob, x->cfg.summarize_ud);
+                    AIRY_FREE(blob);
+                }
+            }
+            strvec_free(&join);
+            if (summary && summary[0]) {
+                new_tok = airy_token_counter_count(x->counter, summary);
+                if (new_tok < cand_tokens) {
+                    size_t plen = strlen(summary) + 16;
+                    char *repl = AIRY_MALLOC(plen);
+                    if (repl) {
+                        snprintf(repl, plen, "[compressed] %s", summary);
+                        x->repl[first] = repl;
+                        x->act[first] = COMPRESS_ACTION_SUMMARIZE;
+                        x->saved += cand_tokens - new_tok;
+                        /* 其余候选折叠：进 plans 审计，不进重组上下文 */
+                        for (i = (size_t)first + 1; i < x->count; i++) {
+                            if (l3_candidate(x, i))
+                                x->act[i] = COMPRESS_ACTION_SUMMARIZE;
+                        }
+                    }
+                }
+            }
+            AIRY_FREE(summary);
+        }
+    }
     AIRY_FREE(x->turn_of);
     x->turn_of = NULL;
+}
+
+/* 条目是否不进重组上下文：DROP/DEDUP 剔除；L3 折叠条目（SUMMARIZE 且
+ * 无 repl）已被压缩块替代表达。 */
+static int cmp_excluded(const cmp_ctx_t *x, size_t i)
+{
+    return x->act[i] == COMPRESS_ACTION_DROP || x->act[i] == COMPRESS_ACTION_DEDUP ||
+           (x->act[i] == COMPRESS_ACTION_SUMMARIZE && !x->repl[i]);
 }
 
 /* 组装 actions 与重组上下文。 */
@@ -638,7 +779,7 @@ static int cmp_build(cmp_ctx_t *x, char **out_ctx)
     size_t i;
 
     for (i = 0; i < x->count; i++) {
-        if (x->act[i] == COMPRESS_ACTION_DROP || x->act[i] == COMPRESS_ACTION_DEDUP)
+        if (cmp_excluded(x, i))
             continue;
         piece = x->repl[i] ? x->repl[i] : (x->ents[i].text ? x->ents[i].text : "");
         ctx_len += strlen(piece) + 1;
@@ -650,14 +791,14 @@ static int cmp_build(cmp_ctx_t *x, char **out_ctx)
     }
     ctx[0] = '\0';
     for (i = 0; i < x->count; i++) {
-        /* 动作记录先行：DROP/DEDUP 也须返回（调用方据此 mark/审计） */
+        /* 动作记录先行：DROP/DEDUP/折叠 SUMMARIZE 也须返回（调用方据此 mark/审计） */
         if (x->act[i] != COMPRESS_ACTION_NONE) {
             x->plans[x->nplans].entry_id = AIRY_STRDUP(x->ents[i].entry_id);
             x->plans[x->nplans].entry_type = x->ents[i].entry_type;
             x->plans[x->nplans].action = x->act[i];
             x->nplans++;
         }
-        if (x->act[i] == COMPRESS_ACTION_DROP || x->act[i] == COMPRESS_ACTION_DEDUP)
+        if (cmp_excluded(x, i))
             continue; /* 不进重组上下文 */
         piece = x->repl[i] ? x->repl[i] : (x->ents[i].text ? x->ents[i].text : "");
         if (ctx[0])
@@ -737,6 +878,7 @@ int mem_compress_plan(mem_ledger_t *ledger, const char *session_id,
 
     cmp_l1(&x);
     cmp_l2(&x, ledger, session_id, used);
+    cmp_l3(&x, ledger, session_id, used);
 
     err = cmp_build(&x, &ctx);
     if (err != AIRY_SUCCESS)

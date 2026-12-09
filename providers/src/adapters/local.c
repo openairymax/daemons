@@ -17,6 +17,7 @@
  * 统一的密钥热重载对本地端点无功能影响——key 永不外发。
  */
 
+#include "airy_defaults.h"
 #include "airy_memory.h"
 #include "error.h"
 #include "daemon_platform_ext.h"
@@ -26,12 +27,11 @@
 
 #include <cjson/cJSON.h>
 
-/* 代码级默认端点：仅当调用方未传 base_url 时使用。部署标准配置
- * （model.yaml local provider / llm: 段）显式传 base_url —— Ollama 默认
- * http://localhost:11434，vLLM 走 OpenAI 兼容格式 8080/v1——实际以
- * yaml 传入值为准（2026-08-20 审查：代码默认与 yaml 默认的差异为
- * 文档级，非功能缺陷）。 */
-#define LOCAL_DEFAULT_BASE "http://localhost:8080/v1"
+/* 代码级默认端点只在调用方未传 base_url 时生效，取值统一引用
+ * airy_defaults.h 的本地端点目录 SSoT（vLLM/OpenAI 兼容口 8080）。
+ * 部署标准配置 model.yaml 显式声明 base_url，实际以 yaml 为准；
+ * Ollama 11434 与自托管 llama-server 11435 是不同语义，不得互换。 */
+#define LOCAL_DEFAULT_BASE AIRY_EP_LOCAL_PROVIDERS_URL
 #define LOCAL_CHAT_PATH "/chat/completions"
 
 /* D2-9④：/props 单发探测超时（秒）。探测失败即终态（不随请求重试），
@@ -169,13 +169,57 @@ static void local_destroy(provider_ctx_t *ctx_ptr)
  * Ollama 专有扩展（D3）：keep_alive 为 Ollama 顶层扩展字段（Chat 兼容
  * 端点受支持），默认 5min 卸载导致「间隔后首请求」冷加载尖峰，此处置
  * "30m" 摊薄重载。num_ctx 不在 Chat 兼容端点生效（官方文档明确该端点
- * 不提供上下文大小设置），num_predict 已由顶层 max_tokens 覆盖，故均不注入。
- * 常量置本件（线格式扩展面），不新增用户配置面。 */
-#define LOCAL_EXTRA_PARAMS "{\"keep_alive\":\"30m\"}"
+ * 不提供上下文大小设置）：上下文窗口由托管启动参数 -c 在进程启动时确定，
+ * 取值来自 model.yaml 的 context_window（airy_cli mr_sync 装配），故此处
+ * 不注入 num_ctx 是端点契约而非遗漏；num_predict 已由顶层 max_tokens 覆盖。
+ * 常量置本件（线格式扩展面）。0.1.21 r57：默认仍是 "30m"，但允许
+ * AIRY_LOCAL_KEEP_ALIVE 覆盖——小显存机器需要更短驻留，长任务则需要
+ * 更长；写死 30m 会让前者显存被占、后者反复冷加载。取值仅接受
+ * 数字 + 可选时长单位（Ollama 的 Go duration 子集），空串或 "0" 表示
+ * 不注入该字段（保持端点默认）。只接受该字符集同时杜绝 JSON 注入。 */
+#define LOCAL_KEEP_ALIVE_DEFAULT "30m"
+#define LOCAL_EXTRA_MAX 128
+
+static AIRY_THREAD_LOCAL char g_local_extra[LOCAL_EXTRA_MAX];
+
+static int local_keepalive_ok(const char *s)
+{
+    size_t n;
+    if (!s || !s[0])
+        return 0;
+    if (s[0] == '-') {
+        if (!s[1])
+            return 0;
+        s++;
+    }
+    n = 0;
+    while (s[n] >= '0' && s[n] <= '9')
+        n++;
+    if (n == 0)
+        return 0;
+    if (!s[n])
+        return 1; /* 纯数字：纳秒 */
+    return strcmp(s + n, "ns") == 0 || strcmp(s + n, "us") == 0 ||
+           strcmp(s + n, "ms") == 0 || strcmp(s + n, "s") == 0 ||
+           strcmp(s + n, "m") == 0 || strcmp(s + n, "h") == 0;
+}
+
+static const char *local_extra_params(void)
+{
+    const char *ka = getenv("AIRY_LOCAL_KEEP_ALIVE");
+    if (!ka || !ka[0])
+        ka = LOCAL_KEEP_ALIVE_DEFAULT;
+    else if (!local_keepalive_ok(ka))
+        ka = LOCAL_KEEP_ALIVE_DEFAULT;
+    if (strcmp(ka, "0") == 0)
+        return NULL;
+    snprintf(g_local_extra, sizeof(g_local_extra), "{\"keep_alive\":\"%s\"}", ka);
+    return g_local_extra;
+}
 
 static char *local_build_request(const llm_request_config_t *manager)
 {
-    return prov_build_chat(manager, NULL, LOCAL_EXTRA_PARAMS);
+    return prov_build_chat(manager, NULL, local_extra_params());
 }
 
 static int local_complete(provider_ctx_t *ctx, const llm_request_config_t *manager,

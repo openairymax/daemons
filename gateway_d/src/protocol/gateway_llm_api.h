@@ -7,6 +7,7 @@
 #include "gateway_proto_types.h"
 
 #include "airy_abi.h"
+#include "airy_defaults.h"
 
 AIRY_ABI_BEGIN
 
@@ -25,7 +26,7 @@ typedef struct {
 #define GW_LLM_API_CONFIG_DEFAULTS  \
     {.default_model = "",           \
      .max_tokens_default = 4096,    \
-     .temperature_default = 0.7,    \
+     .temperature_default = AIRY_LLM_DEFAULT_TEMPERATURE, \
      .top_p_default = 1.0,          \
      .rate_limit_rpm = 60,          \
      .retry_max = 3,                \
@@ -47,6 +48,10 @@ int gw_llm_api_shutdown(gw_llm_api_t *api);
 int gw_llm_set_call(gw_llm_api_t *api, gw_llm_call_fn fn, void *user_data);
 
 int gw_llm_set_embed(gw_llm_api_t *api, gw_llm_embed_fn fn, void *user_data);
+
+/* GET /v1/models 的数据面：默认模型由 gateway_biz 解析后经本接口注入，
+ * 与 chat/embeddings 的 model 解析同源（svc_model_defaults_resolve）。 */
+int gw_llm_set_model(gw_llm_api_t *api, const char *model);
 
 gw_proto_request_handler_t gw_llm_get_handler(gw_llm_api_t *api);
 void *gw_llm_get_hdata(gw_llm_api_t *api);

@@ -36,7 +36,7 @@ static inline void svc_endpoint(daemon_endpoint_t *ep, int cmdline_tcp)
  * 出口（dispatcher 为 method_dispatcher_t）。 */
 int svc_prepare(const char *config_path);
 int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd);
-void svc_attach(void *dispatcher);
+int svc_attach(void *dispatcher);
 void svc_destroy(void);
 
 /* RPC 方法清单（唯一声明源，源自 .manifest rpc.methods）。
@@ -47,6 +47,7 @@ void svc_destroy(void);
  * RPC_METHODS 为 m_<method> 原型（逐户声明块副本消解）。 */
 #define SVC_MONIT_D_RPC_METHODS(X) \
     X("record_metric", m_record_metric) \
+    X("record_log", m_record_log) \
     X("get_metrics", m_get_metrics) \
     X("trigger_alert", m_trigger_alert) \
     X("get_alerts", m_get_alerts) \
@@ -56,7 +57,11 @@ void svc_destroy(void);
     X("metrics", m_metrics) \
     X("alert_raise", m_alert_raise) \
     X("alert_resolve", m_alert_resolve) \
-    X("get_stats", m_get_stats)
+    X("get_stats", m_get_stats) \
+    X("trace_start", m_trace_start) \
+    X("trace_update", m_trace_update) \
+    X("trace_end", m_trace_end) \
+    X("trace_export", m_trace_export)
 
 #define SVC_MONIT_D_METHODS(X) \
     SVC_MONIT_D_RPC_METHODS(X) \

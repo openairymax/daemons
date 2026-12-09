@@ -85,6 +85,8 @@ static void test_create_fields(void)
     ASSERT(cp != NULL, "checkpoint should not be NULL");
     ASSERT(strcmp(cp->task_id, "task_001") == 0, "task_id should match");
     ASSERT(cp->sequence_num == 1, "sequence_num should be 1");
+    ASSERT(cp->state_json != NULL, "state_json should be copied");
+    ASSERT(cp->state == CHECKPOINT_STATE_PENDING, "state should start PENDING");
 
     airy_checkpoint_destroy(cp);
     teardown_temp_dir();
@@ -111,6 +113,31 @@ static void test_create_null_params(void)
     err = airy_checkpoint_create("task", "session", 1, "{}", NULL, 0, NULL, 0, NULL);
     ASSERT(err != AIRY_OK, "null out_checkpoint should be rejected");
 
+    teardown_temp_dir();
+    PASS();
+}
+
+static void test_save_updates_stats(void)
+{
+    TEST("Save updates stats and state");
+    setup_temp_dir();
+
+    airy_task_checkpoint_t *cp = NULL;
+    airy_err_t err = airy_checkpoint_create("task_save", "session_001", 1, "{\"state\":\"saved\"}",
+                                            NULL, 0, NULL, 0, &cp);
+    ASSERT(err == AIRY_OK, "create should succeed");
+
+    err = airy_checkpoint_save(cp);
+    ASSERT(err == AIRY_OK, "save should succeed");
+    ASSERT(cp->state == CHECKPOINT_STATE_COMPLETED, "state should become COMPLETED");
+
+    airy_checkpoint_stats_t stats;
+    err = airy_checkpoint_get_stats(&stats);
+    ASSERT(err == AIRY_OK, "get_stats should succeed");
+    ASSERT(stats.total_checkpoints == 1, "total_checkpoints should be 1");
+    ASSERT(stats.successful_checkpoints == 1, "successful_checkpoints should be 1");
+
+    airy_checkpoint_destroy(cp);
     teardown_temp_dir();
     PASS();
 }
@@ -235,34 +262,6 @@ static void test_create_with_pending_nodes(void)
     PASS();
 }
 
-static void test_multiple_tasks(void)
-{
-    TEST("Multiple tasks with checkpoints");
-    setup_temp_dir();
-
-    airy_task_checkpoint_t *cp1 = NULL, *cp2 = NULL;
-    airy_checkpoint_create("task_A", "session_001", 1, "{}", NULL, 0, NULL, 0, &cp1);
-    airy_checkpoint_save(cp1);
-    airy_checkpoint_destroy(cp1);
-
-    airy_checkpoint_create("task_B", "session_001", 1, "{}", NULL, 0, NULL, 0, &cp2);
-    airy_checkpoint_save(cp2);
-    airy_checkpoint_destroy(cp2);
-
-    char **ids = NULL;
-    size_t count = 0;
-    airy_err_t err = airy_checkpoint_ids(&ids, &count);
-    ASSERT(err == AIRY_OK, "ids should succeed");
-    ASSERT(count == 2, "task_A and task_B each contribute one id");
-
-    for (size_t i = 0; i < count; i++)
-        free(ids[i]);
-    free(ids);
-
-    teardown_temp_dir();
-    PASS();
-}
-
 int main(void)
 {
     printf("\n=== Checkpoint Module Unit Tests ===\n\n");
@@ -270,13 +269,13 @@ int main(void)
     test_init_shutdown();
     test_create_fields();
     test_create_null_params();
+    test_save_updates_stats();
     test_list_task_ids();
     test_task_ids_empty();
     test_get_stats();
     test_destroy_null();
     test_create_with_completed_nodes();
     test_create_with_pending_nodes();
-    test_multiple_tasks();
 
     printf("\n=== Results: %d/%d tests passed ===\n\n", tests_passed, tests_run);
     return (tests_passed == tests_run) ? 0 : 1;

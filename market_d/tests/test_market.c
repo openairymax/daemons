@@ -326,6 +326,22 @@ static int test_install_agent(void)
     CHECK(res && res->success && res->error_code == 0);
     free_result(res);
 
+    /* O-17：包源不可达时必须显式失败，不得置 success/AVAILABLE。 */
+    agent_info_t bad_pkg = {0};
+    bad_pkg.agent_id = (char *)"agent-badpkg";
+    bad_pkg.name = (char *)"badpkg";
+    bad_pkg.version = (char *)"1.0.0";
+    bad_pkg.repository = (char *)"http://127.0.0.1:9/nonexistent.tar.gz";
+    bad_pkg.status = AGENT_STATUS_DISABLED;
+    CHECK(market_service_register_agent(svc, &bad_pkg) == 0);
+
+    install_request_t breq = {0};
+    breq.id = (char *)"agent-badpkg";
+    res = NULL;
+    CHECK(market_service_install_agent(svc, &breq, &res) == 0);
+    CHECK(res && !res->success && res->error_code == -6);
+    free_result(res);
+
     /* 未注册的 agent：受理但 error_code 为 -3 */
     install_request_t miss = {0};
     miss.id = (char *)"agent-missing";
@@ -360,12 +376,66 @@ static int test_install_agent(void)
     return 0;
 }
 
+/* O-18：技能 install 必须真实落盘 skill.json 并累计计数；路径穿越必须拒绝。 */
+static int test_install_skill(void)
+{
+    char root[512];
+    CHECK(mk_root(root, sizeof(root)) == 0);
+
+    market_config_t cfg = {.registry_url = NULL,
+                           .storage_path = root,
+                           .sync_interval_ms = 30000,
+                           .cache_ttl_ms = 300000,
+                           .enable_remote_registry = false,
+                           .enable_auto_update = false};
+    market_service_t *svc = NULL;
+    CHECK(market_service_create(&cfg, &svc) == 0);
+
+    skill_info_t skill = {0};
+    skill.skill_id = (char *)"skill-inst-1";
+    skill.name = (char *)"installable-skill";
+    skill.version = (char *)"2.0.0";
+    skill.author = (char *)"SPHARX";
+    CHECK(market_service_register_skill(svc, &skill) == 0);
+
+    install_request_t req = {0};
+    req.id = (char *)"skill-inst-1";
+    install_result_t *res = NULL;
+    CHECK(market_service_install_skill(svc, &req, &res) == 0);
+    CHECK(res && res->success && res->error_code == 0);
+    CHECK(res->installed_version && strcmp(res->installed_version, "2.0.0") == 0);
+    free_result(res);
+
+    char path[1200];
+    snprintf(path, sizeof(path), "%s/skill-inst-1/skill.json", root);
+    char json[2048];
+    FILE *fp = fopen(path, "rb");
+    CHECK(fp != NULL);
+    size_t n = fread(json, 1, sizeof(json) - 1, fp);
+    fclose(fp);
+    json[n] = '\0';
+    CHECK(strstr(json, "\"skill_id\": \"skill-inst-1\"") != NULL);
+    CHECK(strstr(json, "\"status\": \"installed\"") != NULL);
+
+    /* 路径穿越 id 必须拒绝且不产出 result */
+    install_request_t bad = {0};
+    bad.id = (char *)"../escape";
+    res = NULL;
+    CHECK(market_service_install_skill(svc, &bad, &res) != 0);
+    CHECK(res == NULL);
+
+    CHECK(market_service_destroy(svc) == 0);
+    airy_io_remove_dir_recursive(root);
+    return 0;
+}
+
 typedef int (*test_fn)(void);
 
 int main(void)
 {
-    static const test_fn tests[] = {test_lifecycle,   test_agent_registry, test_skill_registry,
-                                    test_check_update, test_search_limit,   test_install_agent};
+    static const test_fn tests[] = {test_lifecycle,    test_agent_registry, test_skill_registry,
+                                    test_check_update, test_search_limit,   test_install_agent,
+                                    test_install_skill};
     const size_t n = sizeof(tests) / sizeof(tests[0]);
     size_t passed = 0;
 

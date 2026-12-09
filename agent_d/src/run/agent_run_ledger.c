@@ -23,6 +23,7 @@
 #include "agent_run_internal.h"
 
 #include "airy_memory.h"
+#include "airy_run_stream.h"
 #include "daemon_rpc_client.h"
 #include "platform.h"
 #include "svc_logger.h"
@@ -34,6 +35,36 @@
 
 #define LG_TIMEOUT_MS 5000
 #define LG_PREFIX "[compressed context]\n"
+
+/* 用量载荷的唯一构建点。provider 未报 token 时按 4 字节/token 折算并标
+ * estimated，客户端据此决定是否展示为估算值；实报时 source 为 provider。
+ * 只报 total 不报分量时把 total 记到 prompt，保证三者之和恒等于 total。 */
+cJSON *agent_usage_obj(const agent_usage_in_t *in)
+{
+    uint64_t total = in->total;
+    uint64_t pin = in->prompt;
+    uint64_t pout = in->completion;
+    const char *src = AIRY_RS_USAGE_PROVIDER;
+    cJSON *u;
+
+    if (total == 0) {
+        pin = (uint64_t)(in->prompt_bytes / 4);
+        pout = (uint64_t)(in->text_bytes / 4);
+        total = pin + pout;
+        src = AIRY_RS_USAGE_ESTIMATE;
+    } else if (pin + pout == 0) {
+        pin = total;
+    }
+    u = cJSON_CreateObject();
+    if (!u)
+        return NULL;
+    cJSON_AddNumberToObject(u, AIRY_RS_K_USAGE_PROMPT, (double)pin);
+    cJSON_AddNumberToObject(u, AIRY_RS_K_USAGE_COMP, (double)pout);
+    cJSON_AddNumberToObject(u, AIRY_RS_K_USAGE_TOTAL, (double)total);
+    cJSON_AddNumberToObject(u, AIRY_RS_K_USAGE_COST, in->cost);
+    cJSON_AddStringToObject(u, AIRY_RS_K_USAGE_SRC, src);
+    return u;
+}
 
 int agent_ledger_init(agent_ledger_t *lg, const char *sess)
 {
@@ -236,37 +267,38 @@ static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const 
                  n_entries, min_idx);
 }
 
-void agent_ledger_fit(agent_ledger_t *lg, cJSON *messages)
+/* 取 ledger_window 裁决：返回非 NULL root 表示需要压缩（调用方负责释放）。 */
+static cJSON *lg_window_ok(agent_ledger_t *lg)
 {
-    if (!lg->enabled || !messages)
-        return;
     cJSON *params = cJSON_CreateObject();
     if (!params)
-        return;
+        return NULL;
     cJSON_AddStringToObject(params, "session_id", lg->sess);
     char *resp = lg_call(lg, "ledger_window", params);
     cJSON_Delete(params);
     if (!resp) {
         SVC_LOG_DEBUG("agent.run: ledger_window failed (session=%s)", lg->sess);
-        return;
+        return NULL;
     }
     cJSON *root = cJSON_Parse(resp);
     AIRY_FREE(resp);
     cJSON *warn = root ? cJSON_GetObjectItem(root, "warn") : NULL;
     if (!root || !cJSON_IsTrue(warn)) {
         cJSON_Delete(root);
-        return;
+        return NULL;
     }
-    size_t protect = lg_protect_start(lg);
+    return root;
+}
+
+/* 取压缩候选并调用 compress，成功则本地替换。 */
+static void lg_compress(agent_ledger_t *lg, cJSON *messages, size_t protect)
+{
     cJSON *entries = protect > 1 ? lg_cand_entries(lg, protect) : NULL;
-    if (!entries) {
-        cJSON_Delete(root);
+    if (!entries)
         return;
-    }
     cJSON *cparams = cJSON_CreateObject();
     if (!cparams) {
         cJSON_Delete(entries);
-        cJSON_Delete(root);
         return;
     }
     cJSON_AddStringToObject(cparams, "session_id", lg->sess);
@@ -276,7 +308,6 @@ void agent_ledger_fit(agent_ledger_t *lg, cJSON *messages)
     cJSON_Delete(cparams); /* entries 所有权已随 params 递归释放 */
     if (!comp_resp) {
         SVC_LOG_DEBUG("agent.run: mem.compress failed (session=%s)", lg->sess);
-        cJSON_Delete(root);
         return;
     }
     cJSON *comp = cJSON_Parse(comp_resp);
@@ -285,5 +316,16 @@ void agent_ledger_fit(agent_ledger_t *lg, cJSON *messages)
     if (cJSON_IsString(context) && context->valuestring && context->valuestring[0])
         lg_apply(lg, messages, protect, context->valuestring, n_entries);
     cJSON_Delete(comp);
+}
+
+void agent_ledger_fit(agent_ledger_t *lg, cJSON *messages)
+{
+    if (!lg->enabled || !messages)
+        return;
+    cJSON *root = lg_window_ok(lg);
+    if (!root)
+        return;
+    size_t protect = lg_protect_start(lg);
+    lg_compress(lg, messages, protect);
     cJSON_Delete(root);
 }

@@ -13,6 +13,7 @@
  */
 
 #include "airy_memory.h"
+#include "err_class.h"
 #include "error.h"
 #include "svc_llm_d.h"
 #include "llm_d_internal.h"
@@ -20,12 +21,12 @@
 #include "airy_prov/prov_breaker.h"
 #include "airy_prov/provider_http.h"
 #include "airy_prov/secrets.h"
-#include "err_class.h"
 #include "response.h"
-#include "router/core/llm_failover.h"
 #include "router/core/llm_rtr_health.h"
 #include "token.h"
 #include "token_standard.h"
+
+#include <cjson/cJSON.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -305,10 +306,10 @@ static const char *probe_reason(int rc, long code, int key_missing, int base_mis
     return "unexpected_status";
 }
 
-static void handle_probe(cJSON *params, int id, airy_sock_t fd)
+/* 探测目标：显式 model 精确命中优先；未注册的 model 是请求错误，不回落。
+ * 否则按 provider 名选（want 为空时取注册表首项）。 */
+static const provider_t *probe_pick_prov(cJSON *params, airy_sock_t fd, int id)
 {
-    JSONRPC_REQUIRE(params && g_service, fd, "Invalid params", id);
-
     cJSON *pj = cJSON_GetObjectItem(params, "provider");
     cJSON *mj = cJSON_GetObjectItem(params, "model");
     const char *want = (cJSON_IsString(pj) && pj->valuestring && pj->valuestring[0])
@@ -320,23 +321,72 @@ static void handle_probe(cJSON *params, int id, airy_sock_t fd)
 
     provider_registry_t *reg = llm_svc_reg(g_service);
     const provider_t *prov = (model && reg) ? provider_registry_find(reg, model) : NULL;
-    if (model && !prov) {
+    if (prov)
+        return prov;
+    if (model) {
         JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS, "model not registered", id);
-        return;
+        return NULL;
     }
-    if (!prov) {
-        probe_pick_t pick = {.want = want, .hit = NULL, .exact = 0};
-        provider_reg_walk(reg, probe_walk, &pick);
-        if (want && !pick.exact) {
-            JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS, "provider not found", id);
-            return;
-        }
-        prov = pick.hit;
+
+    probe_pick_t pick = {.want = want, .hit = NULL, .exact = 0};
+    provider_reg_walk(reg, probe_walk, &pick);
+    if (want && !pick.exact) {
+        JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS, "provider not found", id);
+        return NULL;
     }
-    if (!prov) {
+    if (!pick.hit) {
         JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS, "no provider configured", id);
+        return NULL;
+    }
+    return pick.hit;
+}
+
+/* 传输探测：api_base/密钥齐全才发 GET /models（缺项不发请求，
+ * 由 reason 说明缺什么，避免把配置缺失误报成上游不可达）。 */
+static int probe_run(const provider_t *prov, provider_base_ctx_t *base, int attempted,
+                     long *out_code, double *out_latency)
+{
+    *out_code = 0;
+    *out_latency = 0.0;
+    if (!attempted)
+        return AIRY_ERR_INVALID_PARAM;
+    uint64_t t0 = airy_time_ms();
+    provider_http_resp_t *resp = NULL;
+    int rc = prov_probe_get(base, "/models", prov->adapter ? prov->adapter->headers : NULL, 8.0,
+                            &resp, out_code);
+    *out_latency = (double)(airy_time_ms() - t0);
+    provider_http_resp_free(resp);
+    return rc;
+}
+
+/* 探测结果：reachable 只由 reason 判定；实际发过请求且失败时附原始码。 */
+static void probe_reply(airy_sock_t fd, int id, const provider_t *prov,
+                        const provider_base_ctx_t *base, const char *reason, long code,
+                        double latency_ms, int rc, int attempted)
+{
+    cJSON *result = cJSON_CreateObject();
+    if (!result) {
+        JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR, "Out of memory", id);
         return;
     }
+    cJSON_AddStringToObject(result, "provider", prov->name);
+    cJSON_AddStringToObject(result, "api_base", base->api_base);
+    cJSON_AddBoolToObject(result, "reachable", strcmp(reason, "ok") == 0);
+    cJSON_AddNumberToObject(result, "http_code", (double)code);
+    cJSON_AddNumberToObject(result, "latency_ms", latency_ms);
+    cJSON_AddStringToObject(result, "reason", reason);
+    if (attempted && rc != AIRY_OK)
+        cJSON_AddNumberToObject(result, "rc", (double)rc);
+    JSONRPC_SEND_SUCCESS(fd, result, id);
+}
+
+static void handle_probe(cJSON *params, int id, airy_sock_t fd)
+{
+    JSONRPC_REQUIRE(params && g_service, fd, "Invalid params", id);
+
+    const provider_t *prov = probe_pick_prov(params, fd, id);
+    if (!prov)
+        return;
 
     provider_base_ctx_t *base = prov->ctx ? provider_base_ctx(prov->ctx) : NULL;
     if (!base) {
@@ -351,34 +401,13 @@ static void handle_probe(cJSON *params, int id, airy_sock_t fd)
     int key_missing = (!base_missing && prov->adapter && prov->adapter->headers &&
                        prov->adapter->headers->auth != PROVIDER_AUTH_NONE &&
                        base->api_key[0] == '\0');
+    int attempted = !base_missing && !key_missing;
 
-    int rc = AIRY_ERR_INVALID_PARAM;
     long code = 0;
     double latency_ms = 0.0;
-    if (!base_missing && !key_missing) {
-        uint64_t t0 = airy_time_ms();
-        provider_http_resp_t *resp = NULL;
-        rc = prov_probe_get(base, "/models", prov->adapter ? prov->adapter->headers : NULL,
-                            8.0, &resp, &code);
-        latency_ms = (double)(airy_time_ms() - t0);
-        provider_http_resp_free(resp);
-    }
-
-    const char *reason = probe_reason(rc, code, key_missing, base_missing);
-    cJSON *result = cJSON_CreateObject();
-    if (!result) {
-        JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR, "Out of memory", id);
-        return;
-    }
-    cJSON_AddStringToObject(result, "provider", prov->name);
-    cJSON_AddStringToObject(result, "api_base", base->api_base);
-    cJSON_AddBoolToObject(result, "reachable", strcmp(reason, "ok") == 0);
-    cJSON_AddNumberToObject(result, "http_code", (double)code);
-    cJSON_AddNumberToObject(result, "latency_ms", latency_ms);
-    cJSON_AddStringToObject(result, "reason", reason);
-    if (!base_missing && !key_missing && rc != AIRY_OK)
-        cJSON_AddNumberToObject(result, "rc", (double)rc);
-    JSONRPC_SEND_SUCCESS(fd, result, id);
+    int rc = probe_run(prov, base, attempted, &code, &latency_ms);
+    probe_reply(fd, id, prov, base, probe_reason(rc, code, key_missing, base_missing), code,
+                latency_ms, rc, attempted);
 }
 
 static void handle_health_check(cJSON *params, int id, airy_sock_t fd)
@@ -610,55 +639,49 @@ static int llm_stream_callback(const char *chunk, void *user_data)
 
 /* P24（0.1.12）：流式路径的错误必须以 RS 'E' 帧下发——裸 JSON-RPC 信封会被
  * adapter 流解复用器当正文转发给客户端（社区 ubuntu v0.1.11 实证）；旧
- * adapter 不识别 'E' 标签则整帧丢弃（可接受的降级）。帧体由 jsonrpc_build_error
- * 构造，避免把 message 以 %s 裸拼进 JSON 时转义责任落到各调用点。
+ * adapter 不识别 'E' 标签则整帧丢弃（可接受的降级）。帧体由 cJSON 构造，
+ * 避免把 message 以 %s 裸拼进 JSON 时转义责任落到各调用点。
  *
  * '\x1e' 必须写成字符字面量：\x 转义会吞掉紧随的十六进制字符（'E' 也是
- * hex digit），"\x1eE{..." 被解析成 0x1EE（clang #132 macOS 实证）。 */
-/* 流式错误的 ErrorModel 类别：本节点的切换判据是上游语义的权威（IO 与空
- * 正文在 err_class 中落默认 business，但在此显式属于传输类）；其余仍交
- * airy_err_class_of 单点推导，避免在此复制错误码表。 */
-static airy_err_class_t stream_err_class(int ret)
-{
-    switch (llm_fo_reason(ret)) {
-    case LLM_FO_TRANSPORT:
-    case LLM_FO_RATE_LIMIT:
-    case LLM_FO_NOT_READY:
-        return AIRY_ERR_CLASS_TRANSPORT;
-    case LLM_FO_AUTH:
-        return AIRY_ERR_CLASS_CONFIG;
-    default:
-        return airy_err_class_of(ret);
-    }
-}
-
-static void llm_stream_send_error_frame(airy_sock_t fd, int id, int rpc_code, int ret,
+ * hex digit），"\x1eE{..." 被解析成 0x1EE（clang #132 macOS 实证）。
+ *
+ * L-8（0.1.21）：信封 code 只能是 JSON-RPC 协议码，真实上游错误码另置
+ * error.data.err（ErrorModel v1：class + code）。此前一律折叠成 -32603，
+ * 客户端无法区分「上游不可达 / 上游瞬时故障 / 配置错误」，只能把全部失败
+ * 归为不可重试的业务错误。帧体用堆缓冲：失败文案最长 640 字节，固定 512
+ * 栈缓冲会让超长帧被静默丢弃，客户端只看得到空流。 */
+static void llm_stream_send_error_frame(airy_sock_t fd, int id, int code, int upstream,
                                         const char *message)
 {
-    char *body = jsonrpc_build_error(rpc_code, message, id);
+    cJSON *idj;
+    cJSON *data = NULL;
+    char *body;
+    char *frame;
+    size_t blen;
+
+    if (upstream != 0) {
+        data = cJSON_CreateObject();
+        if (data) {
+            (void)airy_err_json_put(data, airy_err_class_of((airy_err_t)upstream),
+                                    (airy_err_t)upstream, message, NULL);
+        }
+    }
+    idj = cJSON_CreateNumber(id);
+    body = jsonrpc_create_error_response(idj, code, message ? message : "", data);
+    cJSON_Delete(idj);
     if (!body)
         return;
 
-    /* 附带 ErrorModel 'err' 三元组：class 供调用方决定可重试性，code 保持
-     * 原始错误码，diag 即人读消息。解析失败时退回标准错误体，绝不丢帧。 */
-    char *enriched = NULL;
-    cJSON *root = cJSON_Parse(body);
-    if (root) {
-        if (airy_err_json_put(root, stream_err_class(ret), ret, message, NULL) == 0)
-            enriched = cJSON_PrintUnformatted(root);
-        cJSON_Delete(root);
+    blen = strlen(body);
+    frame = (char *)AIRY_MALLOC(blen + 3);
+    if (frame) {
+        frame[0] = '\x1e';
+        frame[1] = 'E';
+        AIRY_MEMCPY(frame + 2, body, blen);
+        frame[blen + 2] = '\x1e';
+        (void)llm_stream_send_all(fd, frame, blen + 3);
+        AIRY_FREE(frame);
     }
-    const char *payload = enriched ? enriched : body;
-    const size_t blen = strlen(payload);
-    char buf[1024];
-    if (blen + 3 <= sizeof(buf)) {
-        buf[0] = '\x1e';
-        buf[1] = 'E';
-        AIRY_MEMCPY(buf + 2, payload, blen);
-        buf[blen + 2] = '\x1e';
-        llm_stream_send_all(fd, buf, blen + 3);
-    }
-    AIRY_FREE(enriched);
     AIRY_FREE(body);
 }
 
@@ -696,8 +719,7 @@ static void handle_complete_stream(cJSON *params, int id, airy_sock_t fd)
         char rbuf[200];
         snprintf(rbuf, sizeof(rbuf), "Invalid params: %s", reason);
         SVC_LOG_ERROR("complete_stream: %s", rbuf);
-        llm_stream_send_error_frame(fd, id, JSONRPC_INVALID_PARAMS, AIRY_ERR_INVALID_PARAM,
-                                    rbuf);
+        llm_stream_send_error_frame(fd, id, JSONRPC_INVALID_PARAMS, 0, rbuf);
         request_context_destroy(ctx);
         return;
     }

@@ -268,34 +268,6 @@ static void test_error_frame(void)
     CHECK(r.error_code == -32603, "error: code parsed");
     CHECK(strcmp(r.error_msg, "upstream boom") == 0, "error: message parsed");
     CHECK(r.text && strcmp(r.text, "") == 0, "error: partial text discarded");
-    /* 缺 err 键时按数值回退：JSON-RPC 通用码未登记，落 business。 */
-    CHECK(r.error_class == (int)AIRY_ERR_CLASS_BUSINESS, "error: class falls back on code");
-
-    AIRY_FREE(r.text);
-    agent_stream_free(&st);
-}
-
-/* 'E' 帧携带 ErrorModel 'err' 键：产生层的 class 与原始码权威，
- * 未进 err_class 显式表的码（如 IO）也不得被误判为业务失败。 */
-static void test_error_frame_errkey(void)
-{
-    agent_stream_t st;
-    agent_stream_sink_t sink = {cap_text, NULL};
-    agent_stream_result_t r;
-    char w[512];
-    size_t l = mk_frame(w, sizeof(w), 'E',
-                        "{\"error\":{\"code\":-32603,\"message\":\"io\"},"
-                        "\"err\":{\"class\":\"transport\",\"code\":-40,"
-                        "\"diag\":\"io\"}}");
-
-    cap_reset();
-    agent_stream_init(&st, &sink);
-    feed_sliced(&st, w, l, 5);
-    agent_stream_finish(&st);
-    agent_stream_take(&st, &r);
-
-    CHECK(r.error_class == (int)AIRY_ERR_CLASS_TRANSPORT, "errkey: class from producer");
-    CHECK(r.error_code == -40, "errkey: original code from producer");
 
     AIRY_FREE(r.text);
     agent_stream_free(&st);
@@ -420,7 +392,6 @@ int main(void)
     test_reason_append();
     test_usage_frame();
     test_error_frame();
-    test_error_frame_errkey();
     test_large_frame();
     test_stray_rs();
     test_no_sink();

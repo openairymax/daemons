@@ -27,29 +27,10 @@ static int g_fail = 0;
         }                                \
     } while (0)
 
-/* 环境变量操作跨平台封装：MSVC 无 setenv/unsetenv。 */
-static void env_put(const char *k, const char *v)
-{
-#ifdef _WIN32
-    _putenv_s(k, v);
-#else
-    setenv(k, v, 1);
-#endif
-}
-
-static void env_del(const char *k)
-{
-#ifdef _WIN32
-    _putenv_s(k, "");
-#else
-    unsetenv(k);
-#endif
-}
-
 static void env_clear(void)
 {
-    env_del(AGENT_SUB_ENV_DEPTH);
-    env_del(AGENT_SUB_ENV_CONC);
+    unsetenv(AGENT_SUB_ENV_DEPTH);
+    unsetenv(AGENT_SUB_ENV_CONC);
     sub_limits_set(0, 0);
 }
 
@@ -64,25 +45,25 @@ static void test_defaults(void)
 static void test_env(void)
 {
     env_clear();
-    env_put(AGENT_SUB_ENV_DEPTH, "5");
-    env_put(AGENT_SUB_ENV_CONC, "9");
+    setenv(AGENT_SUB_ENV_DEPTH, "5", 1);
+    setenv(AGENT_SUB_ENV_CONC, "9", 1);
     agent_sub_limits_t lim = sub_limits();
     CHECK(lim.max_depth == 5, "env depth");
     CHECK(lim.max_conc == 9, "env conc");
 
-    env_put(AGENT_SUB_ENV_DEPTH, "999");
-    env_put(AGENT_SUB_ENV_CONC, "999");
+    setenv(AGENT_SUB_ENV_DEPTH, "999", 1);
+    setenv(AGENT_SUB_ENV_CONC, "999", 1);
     lim = sub_limits();
     CHECK(lim.max_depth == AGENT_SUB_DEPTH_CAP, "env depth clamped");
     CHECK(lim.max_conc == AGENT_SUB_CONC_CAP, "env conc clamped");
 
-    env_put(AGENT_SUB_ENV_DEPTH, "0");
-    env_put(AGENT_SUB_ENV_CONC, "-3");
+    setenv(AGENT_SUB_ENV_DEPTH, "0", 1);
+    setenv(AGENT_SUB_ENV_CONC, "-3", 1);
     lim = sub_limits();
     CHECK(lim.max_depth == AGENT_SUB_DEPTH_DEFAULT, "env zero -> default");
     CHECK(lim.max_conc == AGENT_SUB_CONC_DEFAULT, "env negative -> default");
 
-    env_put(AGENT_SUB_ENV_DEPTH, "x7");
+    setenv(AGENT_SUB_ENV_DEPTH, "x7", 1);
     lim = sub_limits();
     CHECK(lim.max_depth == AGENT_SUB_DEPTH_DEFAULT, "env junk -> default");
 }
@@ -90,7 +71,7 @@ static void test_env(void)
 static void test_config_wins(void)
 {
     env_clear();
-    env_put(AGENT_SUB_ENV_DEPTH, "7");
+    setenv(AGENT_SUB_ENV_DEPTH, "7", 1);
     sub_limits_set(3, 2);
     agent_sub_limits_t lim = sub_limits();
     CHECK(lim.max_depth == 3, "config depth > env");
@@ -132,12 +113,42 @@ static void test_slots(void)
     sub_slot_drop();
 }
 
+static void test_depth_seed(void)
+{
+    env_clear();
+    sub_limits_set(4, 4);
+    /* P1-7：并行工作线程以父链层数为起点，sub_enter 之后才是父层 + 1，
+     * 否则每个并行子代理都从 0 重新数深度，max_depth 形同虚设。 */
+    sub_depth_seed(2);
+    CHECK(sub_depth() == 2, "seed sets chain depth");
+    CHECK(sub_enter() == 0, "enter after seed");
+    CHECK(sub_depth() == 3, "seed + enter = parent + 1");
+    sub_leave();
+    sub_depth_seed(-5);
+    CHECK(sub_depth() == 0, "negative seed clamps to 0");
+    sub_depth_seed(AGENT_SUB_DEPTH_CAP + 9);
+    CHECK(sub_depth() == AGENT_SUB_DEPTH_CAP, "seed clamps to cap");
+    sub_depth_seed(0);
+}
+
 static void test_tool_name(void)
 {
     CHECK(sub_is_tool(AGENT_SUB_TOOL) == 1, "exact name matched");
     CHECK(sub_is_tool("subagent") == 0, "prefix not matched");
-    CHECK(sub_is_tool("subagent.spawn.x") == 0, "suffix not matched");
+    CHECK(sub_is_tool("subagent_spawn.x") == 0, "suffix not matched");
+    CHECK(sub_is_tool("subagent.spawn") == 0, "dotted legacy name rejected");
     CHECK(sub_is_tool(NULL) == 0, "NULL rejected");
+
+    /* Provider 的 function.name 只接受 ^[a-zA-Z0-9_-]+$：越界字符会让整套
+     * tools 被 400 拒收，agent.run 直接失败（实机复现点号被拒）。 */
+    int pattern_ok = AGENT_SUB_TOOL[0] != '\0';
+    for (const char *p = AGENT_SUB_TOOL; *p; ++p) {
+        char c = *p;
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '_' || c == '-'))
+            pattern_ok = 0;
+    }
+    CHECK(pattern_ok, "name matches provider function-name pattern");
 }
 
 static void test_contract(void)
@@ -161,6 +172,7 @@ int main(void)
     test_env();
     test_config_wins();
     test_depth();
+    test_depth_seed();
     test_slots();
     test_tool_name();
     test_contract();

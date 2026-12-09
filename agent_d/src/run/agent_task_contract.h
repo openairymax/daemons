@@ -36,8 +36,6 @@ extern "C" {
 #define AGENT_TASK_MISSING_MAX 8    /* gccp_missing 槽位上限 */
 #define AGENT_TASK_MISSING_KEY_LEN 32 /* 单个缺失槽位名上界（含 NUL） */
 
-/* 轮次预算（N-7）由运行策略解析，本契约面不再另立上限常量。 */
-
 /* 规则裁决阈值：长目标按字符（码点）计，与 §16.14.3 的 128 字基线一致。 */
 #define AGENT_TASK_LONG_GOAL_CHARS 128
 #define AGENT_TASK_SHORT_CHAT_CHARS 6
@@ -101,8 +99,8 @@ typedef struct {
     bool allow_dangerous;              /* 调用方显式接受高危工具风险（审计留痕） */
     const char *success_criteria;      /* 可 NULL；计划/验收的判定依据 */
     const char *client;                /* cli / tui / sdk（审计用，可 NULL） */
-    int budget_rounds;                 /* 已夹取到 [1,32] */
-    long budget_tokens;                /* 0 = 不设预算 */
+    int budget_rounds;                 /* 0 = 不设轮次上限（N-7）；正数按显式上限 */
+    long budget_tokens;                /* 0 = 取策略 AIRY_AGENT_TOKEN_BUDGET / 机制缺省 */
     long budget_seconds;               /* 0 = 不设预算 */
 } agent_run_task_meta_t;
 
@@ -162,7 +160,7 @@ bool gate_allows(const char *mode, bool gccp_confirmed);
  * @brief 组装 needs_intent 结果（confirmed=false 的唯一出口）。
  *
  * 返回对象含 status/mode/mode_reason/gccp_confirmed/gccp_missing 与
- * 别名 missing（兼容 285H 参考输出）；不执行任何工具。
+ * 别名 missing（兼容参考实现输出）；不执行任何工具。
  */
 cJSON *need_intent(const agent_run_task_meta_t *meta,
                                      agent_task_missing_slot_t *missing, size_t missing_count);

@@ -15,7 +15,7 @@
  * 堆承载，端侧受限线程栈下不再构成溢出风险。
  *
  * m_* 壳族收敛到 DAEMON_RPC_SHELL 机制件（daemon_main.h，SSoT）。wire
- * 键名与 gateway_dispatch_cap_registry 的 channel.* FWD 契约保持一致。
+ * 键名与 gateway_cap_registry 的 channel.* FWD 契约保持一致。
  *
  * 响应码订正：原 `rc == AIRY_ERR_INVALID_PARAM` 比较恒不成立（AIRY_ERROR
  * 经 AIRY_ERR_NEG 返回负值），缺 id/data 与非法类型一律退化为 -32603；

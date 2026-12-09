@@ -104,6 +104,16 @@ int gw_llm_set_embed(gw_llm_api_t *api, gw_llm_embed_fn fn, void *user_data)
     return 0;
 }
 
+int gw_llm_set_model(gw_llm_api_t *api, const char *model)
+{
+    if (!api || !model)
+        return AIRY_ERR_INVALID_PARAM;
+    if (strlen(model) >= sizeof(api->config.default_model))
+        return AIRY_ERR_INVALID_PARAM;
+    snprintf(api->config.default_model, sizeof(api->config.default_model), "%s", model);
+    return 0;
+}
+
 static bool check_rate_limit(gw_llm_api_t *api)
 {
     bool allowed = false;
@@ -126,6 +136,25 @@ static const char *resolve_model(const gw_llm_api_t *api, const char *requested)
     if (requested && requested[0])
         return requested;
     return api->config.default_model[0] ? api->config.default_model : NULL;
+}
+
+/* O-43：token 计量只认上游回报的 usage.total_tokens。此前按响应字符数 /4
+ * 估算，把 JSON 结构、模型名与格式化空白一并计入，计量长期虚高且随响应
+ * 形态漂移；拿不到 usage 时不累加，宁缺勿造。 */
+static void account_tokens(gw_llm_api_t *api, const char *resp)
+{
+    if (!resp)
+        return;
+    cJSON *root = cJSON_Parse(resp);
+    if (!root)
+        return;
+    cJSON *usage = cJSON_GetObjectItemCaseSensitive(root, "usage");
+    cJSON *total = usage ? cJSON_GetObjectItemCaseSensitive(usage, "total_tokens") : NULL;
+    if (cJSON_IsNumber(total) && total->valuedouble > 0)
+        sync_atomic_add(&api->tokens_used, (uint64_t)total->valuedouble);
+    else
+        AIRY_LOG_DEBUG("llm response carries no usage.total_tokens; token meter unchanged");
+    cJSON_Delete(root);
 }
 
 static int handle_chat_completions(gw_llm_api_t *api, const char *body_json, char **response_json)
@@ -189,7 +218,7 @@ static int handle_chat_completions(gw_llm_api_t *api, const char *body_json, cha
     AIRY_FREE(messages);
     AIRY_FREE(functions);
     *response_json = llm_response;
-    sync_atomic_add(&api->tokens_used, (uint64_t)(strlen(llm_response) / 4));
+    account_tokens(api, llm_response);
     return 0;
 }
 

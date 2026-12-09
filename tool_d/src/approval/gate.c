@@ -123,7 +123,8 @@ typedef enum {
  *   - deny/超时 -> 拒绝（原因为 "User denied tool execution"） */
 static interactive_step_t ask_via_interactive(approval_gate_t *gate, const char *agent_id,
                                               const tool_metadata_t *meta,
-                                              const char *params_json, char **out_reason)
+                                              const char *params_json,
+                                              const char *request_id_hint, char **out_reason)
 {
     if (!gate_int_enabled(gate))
         return INTERACTIVE_CONTINUE;
@@ -132,12 +133,13 @@ static interactive_step_t ask_via_interactive(approval_gate_t *gate, const char 
         agent = tool_approval_get_agent_id(gate->ctx);
     }
     /* 交互等待只阻塞当前池 worker，其他会话与工具不受影响（等待上限由
-     * 池预算覆盖）。 */
+     * 池预算覆盖）。凭据 hint 非空时作为 pending 键（N-9），裁决回帧经
+     * 同一凭据对上本次执行；缺位由 interactive 域自生成。 */
     airy_approval_outcome_t outcome = AIRY_APPROVAL_DENIED;
-    char *request_id = interactive_approval_block(gate->interactive,
-                                                  meta->name ? meta->name : "?",
-                                                  agent ? agent : "unknown", params_json,
-                                                  &outcome);
+    char *request_id = appr_block_ext(gate->interactive,
+                                                      meta->name ? meta->name : "?",
+                                                      agent ? agent : "unknown", params_json,
+                                                      request_id_hint, &outcome);
     if (request_id) {
         AIRY_FREE(request_id);
     }
@@ -182,10 +184,91 @@ static void approval_set(char *approval, size_t cap, const char *value)
 }
 
 approval_gate_verdict_t gate_ask(approval_gate_t *gate, const char *agent_id,
-                                          const tool_metadata_t *meta,
-                                          const char *params_json, char **out_reason)
+                                 const tool_metadata_t *meta, const char *params_json,
+                                 char **out_reason)
 {
     return gate_ask_ex(gate, agent_id, meta, params_json, 0, NULL, 0, out_reason);
+}
+
+/* 静态审批通过：回填 approval 来源，高危需区分显式放行与 warn 档。 */
+static approval_gate_verdict_t gate_acl_ok(const tool_metadata_t *meta,
+                                           const tool_approval_detail_t *detail, char *approval,
+                                           size_t cap, tool_audit_risk_t risk, int allow_dangerous)
+{
+    int high = (risk == TOOL_AUDIT_RISK_HIGH);
+    approval_set(approval, cap, high ? (allow_dangerous ? "allow_dangerous" : "warn") : "acl");
+    log_approved(meta, detail);
+    return APPROVAL_GATE_ALLOWED;
+}
+
+/* 交互审批统一入口：返回 1=已放行 0=继续（未决） -1=已拒绝，
+ * 放行分支的审批来源标记与审计日志只在此处落地一次。 */
+static int ask_interactive(approval_gate_t *gate, const char *agent_id,
+                           const tool_metadata_t *meta, const char *params_json,
+                           const char *request_id_hint, char *approval, size_t cap,
+                           const tool_approval_detail_t *detail, char **out_reason)
+{
+    switch (ask_via_interactive(gate, agent_id, meta, params_json, request_id_hint,
+                                out_reason)) {
+    case INTERACTIVE_ALLOWED:
+        approval_set(approval, cap, "interactive");
+        log_approved(meta, detail);
+        return 1;
+    case INTERACTIVE_DENIED:
+        return -1;
+    default:
+        return 0;
+    }
+}
+
+/* D-9 高危逐次审批：未显式放行且非 warn 档时必须交互确认，否则 fail-closed。 */
+static approval_gate_verdict_t gate_risk_high(approval_gate_t *gate, const char *agent_id,
+                                              const tool_metadata_t *meta,
+                                              const char *params_json,
+                                              const char *request_id_hint, char *approval,
+                                              size_t cap, const char *risk_reason,
+                                              const tool_approval_detail_t *detail,
+                                              char **out_reason)
+{
+    int r = ask_interactive(gate, agent_id, meta, params_json, request_id_hint, approval, cap,
+                            detail, out_reason);
+    if (r > 0)
+        return APPROVAL_GATE_ALLOWED;
+    if (r < 0)
+        return APPROVAL_GATE_DENIED;
+
+    SVC_LOG_ERROR("High-risk tool '%s' denied (fail-closed): %s; pass allow_dangerous "
+                  "or set AIRY_TOOL_RISK_APPROVAL_MODE=warn",
+                  meta->id ? meta->id : "?", risk_reason[0] ? risk_reason : "policy");
+    if (out_reason) {
+        char msg[256];
+        snprintf(msg, sizeof(msg),
+                 "High-risk tool '%s' requires approval (%s); pass allow_dangerous",
+                 meta->id ? meta->id : "?", risk_reason[0] ? risk_reason : "policy");
+        *out_reason = AIRY_STRDUP(msg);
+    }
+    return APPROVAL_GATE_DENIED;
+}
+
+/* 静态审批拒绝：交互审批开启时给用户一次放行机会，否则按拒绝理由收尾。 */
+static approval_gate_verdict_t gate_acl_deny(approval_gate_t *gate, const char *agent_id,
+                                             const tool_metadata_t *meta, const char *params_json,
+                                             const char *request_id_hint, char *approval,
+                                             size_t cap, const tool_approval_detail_t *detail,
+                                             char **out_reason)
+{
+    int r = ask_interactive(gate, agent_id, meta, params_json, request_id_hint, approval, cap,
+                            detail, out_reason);
+    if (r > 0)
+        return APPROVAL_GATE_ALLOWED;
+    if (r < 0)
+        return APPROVAL_GATE_DENIED;
+
+    SVC_LOG_ERROR("Tool approval denied for '%s': %s", meta->name ? meta->name : "?",
+                  detail->reason);
+    if (out_reason && detail->reason[0])
+        *out_reason = AIRY_STRDUP(detail->reason);
+    return APPROVAL_GATE_DENIED;
 }
 
 approval_gate_verdict_t gate_ask_ex(approval_gate_t *gate, const char *agent_id,
@@ -193,81 +276,74 @@ approval_gate_verdict_t gate_ask_ex(approval_gate_t *gate, const char *agent_id,
                                     int allow_dangerous, char *approval, size_t cap,
                                     char **out_reason)
 {
+    return gate_ask_ex_id(gate, agent_id, meta, params_json, allow_dangerous, NULL, approval, cap,
+                          out_reason);
+}
+
+approval_gate_verdict_t gate_ask_ex_id(approval_gate_t *gate, const char *agent_id,
+                                       const tool_metadata_t *meta, const char *params_json,
+                                       int allow_dangerous, const char *approval_request_id,
+                                       char *approval, size_t cap, char **out_reason)
+{
     char risk_reason[64];
-    tool_audit_risk_t risk;
 
-    if (out_reason) {
+    if (out_reason)
         *out_reason = NULL;
-    }
     approval_set(approval, cap, "none");
-    if (!gate || !gate->ctx || !meta) {
+    if (!gate || !gate->ctx || !meta)
         return APPROVAL_GATE_DENIED;
-    }
 
-    risk = tool_audit_risk(meta->id, params_json, risk_reason, sizeof(risk_reason));
-
+    tool_audit_risk_t risk = tool_audit_risk(meta->id, params_json, risk_reason,
+                                             sizeof(risk_reason));
     tool_approval_detail_t detail;
     int rc = tool_approval_check_for_agent(gate->ctx, agent_id, meta, params_json, &detail);
-    int acl_ok = (rc == 0);
 
-    /* D-9：高危调用必须逐次审批；显式 allow_dangerous 或 warn 回退档除外。 */
-    if (risk == TOOL_AUDIT_RISK_HIGH && !allow_dangerous && !risk_warn_mode()) {
-        switch (ask_via_interactive(gate, agent_id, meta, params_json, out_reason)) {
-        case INTERACTIVE_ALLOWED:
-            approval_set(approval, cap, "interactive");
-            log_approved(meta, &detail);
-            return APPROVAL_GATE_ALLOWED;
-        case INTERACTIVE_DENIED:
-            return APPROVAL_GATE_DENIED;
-        case INTERACTIVE_CONTINUE:
-        default:
-            SVC_LOG_ERROR("High-risk tool '%s' denied (fail-closed): %s; pass allow_dangerous "
-                          "or set AIRY_TOOL_RISK_APPROVAL_MODE=warn",
-                          meta->id ? meta->id : "?", risk_reason[0] ? risk_reason : "policy");
-            if (out_reason) {
-                char msg[256];
-                snprintf(msg, sizeof(msg),
-                         "High-risk tool '%s' requires approval (%s); pass allow_dangerous",
-                         meta->id ? meta->id : "?",
-                         risk_reason[0] ? risk_reason : "policy");
-                *out_reason = AIRY_STRDUP(msg);
-            }
-            return APPROVAL_GATE_DENIED;
-        }
-    }
+    if (risk == TOOL_AUDIT_RISK_HIGH && !allow_dangerous && !risk_warn_mode())
+        return gate_risk_high(gate, agent_id, meta, params_json, approval_request_id, approval,
+                              cap, risk_reason, &detail, out_reason);
     if (risk == TOOL_AUDIT_RISK_HIGH)
         SVC_LOG_WARN("High-risk tool '%s' allowed without per-call approval (%s): %s",
                      meta->id ? meta->id : "?",
                      allow_dangerous ? "allow_dangerous" : "mode=warn",
                      risk_reason[0] ? risk_reason : "policy");
+    if (rc == 0)
+        return gate_acl_ok(meta, &detail, approval, cap, risk, allow_dangerous);
+    return gate_acl_deny(gate, agent_id, meta, params_json, approval_request_id, approval, cap,
+                         &detail, out_reason);
+}
 
-    if (acl_ok) {
-        approval_set(approval, cap,
-                     risk == TOOL_AUDIT_RISK_HIGH
-                         ? (allow_dangerous ? "allow_dangerous" : "warn")
-                         : "acl");
-        log_approved(meta, &detail);
-        return APPROVAL_GATE_ALLOWED;
-    }
+approval_gate_verdict_t gate_probe(const approval_gate_t *gate, const char *agent_id,
+                                   const tool_metadata_t *meta, const char *params_json,
+                                   int allow_dangerous, uint64_t *out_timeout_ms)
+{
+    char risk_reason[64];
 
-    switch (ask_via_interactive(gate, agent_id, meta, params_json, out_reason)) {
-    case INTERACTIVE_ALLOWED:
-        approval_set(approval, cap, "interactive");
-        log_approved(meta, &detail);
-        return APPROVAL_GATE_ALLOWED;
-    case INTERACTIVE_DENIED:
+    if (out_timeout_ms)
+        *out_timeout_ms = 0;
+    if (!gate || !gate->ctx || !meta)
         return APPROVAL_GATE_DENIED;
-    case INTERACTIVE_CONTINUE:
-    default:
-        break;
+
+    /* 干跑顺序与 gate_ask_ex_id 一致：高危先行，静态其次；两条进交互的
+     * 路径都只在交互启用时才算「有等待窗口」，否则与直接拒绝同形。 */
+    tool_audit_risk_t risk = tool_audit_risk(meta->id, params_json, risk_reason,
+                                             sizeof(risk_reason));
+    if (risk == TOOL_AUDIT_RISK_HIGH && !allow_dangerous && !risk_warn_mode()) {
+        if (!gate_int_enabled(gate))
+            return APPROVAL_GATE_DENIED;
+        if (out_timeout_ms)
+            *out_timeout_ms = approval_timeout_ms();
+        return APPROVAL_GATE_INTERACTIVE;
     }
 
-    SVC_LOG_ERROR("Tool approval denied for '%s': %s", meta->name ? meta->name : "?",
-                  detail.reason);
-    if (out_reason && detail.reason[0]) {
-        *out_reason = AIRY_STRDUP(detail.reason);
-    }
-    return APPROVAL_GATE_DENIED;
+    tool_approval_detail_t detail;
+    int rc = tool_approval_check_for_agent(gate->ctx, agent_id, meta, params_json, &detail);
+    if (rc == 0)
+        return APPROVAL_GATE_ALLOWED;
+    if (!gate_int_enabled(gate))
+        return APPROVAL_GATE_DENIED;
+    if (out_timeout_ms)
+        *out_timeout_ms = approval_timeout_ms();
+    return APPROVAL_GATE_INTERACTIVE;
 }
 
 uint64_t gate_int_budget_ms(const approval_gate_t *gate)

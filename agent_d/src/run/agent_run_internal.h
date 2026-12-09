@@ -6,7 +6,9 @@
  * @brief Agent run engine 内部共享声明（模块私有，不对外导出）。
  *
  * agent_run_engine.c（会话注册表 + spec 解析 + 编排 + 主入口）与
- * agent_run_loop.c（工具循环 ReAct）之间的共享契约；RPC 适配层只依赖
+ * agent_run_loop.c（工具循环 ReAct）之间的共享契约；工具循环域的入参/
+ * 产物/策略解析单立在 agent_run_loop.h，事件通道在 agent_run_evt.h，
+ * 使循环与委派不必反向依赖引擎域头。RPC 适配层只依赖
  * agent_run_engine.h 的公共接口。
  */
 
@@ -19,7 +21,6 @@
 
 #include <cjson/cJSON.h>
 
-#include "agent_run_drain.h"
 #include "agent_run_engine.h"
 #include "platform.h"
 
@@ -72,77 +73,28 @@ void agent_ledger_add(agent_ledger_t *lg, const char *type, const char *text, si
  */
 void agent_ledger_fit(agent_ledger_t *lg, cJSON *messages);
 
-/* ---- 工具循环域（agent_run_loop.c） ---- */
+/* ---- 计量域（agent_run_ledger.c） ---- */
 
 /**
- * @brief 组装 §2.4 v1 事件信封 JSON 并交给 sink->emit（agent_run_engine.c）。
- * data 与信封所有权均由本函数持有；sink 仅在调用期内借用（不得留存）。
- * emit 不得阻塞。sink 类型见 agent_run_engine.h。
- * run_id 为本次运行标识（§2.4.2 信封字段，每帧携带，可 NULL）。
+ * 用量入参（S30-P0-5）：token 为 provider 实报分量，*_bytes 仅用于
+ * provider 未实报时按 4 字节/token 估算；cost 恒透传。
  */
-void agent_run_emit_event(const agent_run_event_sink_t *sink, uint64_t *seq,
-                          const char *run_id, const char *session_id, const char *type,
-                          cJSON *data);
-
-/** 工具循环入参（契约 §6：超 4 参数以结构体封装）。 */
 typedef struct {
-    const char *prompt;                      /* 用户输入（history 为空时构造首条消息） */
-    const cJSON *history;                    /* OpenAI messages 数组（可 NULL） */
-    const char *model;                       /* 模型名（非 NULL） */
-    const agent_run_session_t *session;      /* 会话（轮间取消检查；可 NULL） */
-    const agent_run_event_sink_t *sink;      /* run_stream 事件推送 sink（可 NULL） */
-    int rounds;                              /* 请求轮次预算（<=0 不设上限，N-7） */
-    const char *resume_token;                /* 续跑令牌（可 NULL；非空时不重放全量历史） */
-    bool allow_dangerous;                    /* 高危工具放行声明（透传 tool_d 审批门） */
-    uint64_t *seq_ext;                       /* 外部事件序号计数器（子 run 复用父序号；可 NULL） */
-} agent_run_loop_args_t;
-
-/** 工具循环产物（成功/熔断/预算耗尽时所有权移交调用方）。 */
-typedef struct {
-    cJSON *trace;      /* 工具 trace 数组（调用方 cJSON_Delete）；无工具时为 NULL */
-    char *text;        /* 最终回复文本（AIRY_* 分配，调用方 AIRY_FREE） */
-    char *reason;      /* 累计思考链（AIRY_* 分配，可 NULL） */
-    char *resume_token;/* 预算耗尽时生成的续跑令牌（AIRY_* 分配，其余 NULL） */
-    uint64_t tokens;   /* 累计 token */
-    uint64_t tokens_in;  /* 累计 prompt token（provider 实报，未报为 0） */
-    uint64_t tokens_out; /* 累计 completion token（provider 实报，未报为 0） */
-    double cost;       /* 累计成本 */
-    uint64_t llm_ms;   /* LLM 段累计耗时 */
-    uint64_t tool_ms;  /* 工具段累计耗时 */
-    int rounds_used;   /* 本轮实际消耗轮次 */
-    int rounds_limit;  /* 本轮生效轮次上限；0 表示不设上限（N-7） */
-    char fail_node[128]; /* 熔断工具 id（D-10 affected_node），无熔断为空 */
-    int fail_denied;     /* D-10：失败前出现过审批/策略拒绝 */
-    /* 上游失败明细（LLM 传输错误 / 'E' 帧码与文案）：终态错误帧优先采用，
-     * 否则整条链路只剩一句兜底文案，客户端无法归类。 */
-    char fail_msg[256];
-    int fail_transport; /* 上游失败是否为传输层（决定是否可对用户说「不可达」） */
-} agent_run_loop_result_t;
-
-/** D-10 失败语义分类（纯函数，无分配）。 */
-typedef struct {
-    const char *origin;      /* AIRY_RS_ORIGIN_* */
-    const char *reason;      /* AIRY_RS_REASON_* */
-    int retryable;           /* 原样重试是否安全 */
-    const char *next_action; /* AIRY_RS_NEXT_* */
-} agent_fail_desc_t;
-
-/** @brief 按原始退出码分类失败（纯函数，无分配）。 */
-agent_fail_desc_t agent_fail_desc(int rc, int denied);
-
-/** @brief 轮次预算解析：请求 > 策略（AIRY_AGENT_TOOL_ROUNDS）> 不设上限（<=0）。 */
-int rounds_resolve(int requested);
+    uint64_t total;
+    uint64_t prompt;
+    uint64_t completion;
+    size_t prompt_bytes;
+    size_t text_bytes;
+    double cost;
+} agent_usage_in_t;
 
 /**
- * @brief ReAct 工具循环：LLM complete_stream -> 增量上屏 -> tool_calls ->
- *        tool_d 执行 -> 回填 -> 继续。
+ * @brief 构建统一 usage 对象（prompt/completion/total/cost/source）。
  *
- * @param args 入参（非 NULL）
- * @param out  产物（非 NULL；成功与熔断时按上述所有权移交）
- * @return 0 成功；1 用户取消；AGENT_RUN_RC_TOOL_FUSE 熔断；
- *         AIRY_EBUDGET 轮次预算耗尽（产物照常移交）；负值失败
+ * result、run_end 与决策链 run_result 共用本函数，是全项目唯一的计量
+ * 载荷形状；调用方取得所有权（cJSON_Delete）；OOM 返回 NULL。
  */
-int agent_run_tool_loop(const agent_run_loop_args_t *args, agent_run_loop_result_t *out);
+cJSON *agent_usage_obj(const agent_usage_in_t *in);
 
 /* ---- 流式域（agent_run_stream.c） ---- */
 
@@ -164,7 +116,7 @@ typedef struct {
     uint64_t completion_tokens; /* 'U' 帧 completion 分量，未报为 0 */
     double cost;       /* 'U' 帧费用 */
     int error_code;    /* 'E' 帧错误码；0 表示无错误帧 */
-    int error_class;   /* 'E' 帧 err.class（ErrorModel）；缺键时按码推导 */
+    int upstream_code; /* 'E' 帧 data.err 的真实上游码；0 表示未携带（如参数拒绝） */
     char error_msg[AGENT_STREAM_ERR_LEN];
 } agent_stream_result_t;
 
@@ -193,7 +145,7 @@ typedef struct {
     uint64_t completion_tokens;
     double cost;
     int error_code;
-    int error_class;
+    int upstream_code;
     char error_msg[AGENT_STREAM_ERR_LEN];
 } agent_stream_t;
 
@@ -229,6 +181,12 @@ void agent_run_gen_session_id(char *out, size_t out_size);
 /** @brief 生成运行 ID（run_<16hex>_<4hex>）。 */
 void agent_run_gen_run_id(char *out, size_t out_size);
 
+/** @brief 在途回合数（D-12 退出排水观测：注册表条目在 run 结束才注销）。 */
+size_t run_active_cnt(void);
+
+/** @brief 排水兜底：全部在途会话置取消，返回受影响数。 */
+int agent_run_cancel_all(void);
+
 /* ---- 编排域（agent_run_engine.c） ---- */
 
 /**
@@ -254,6 +212,20 @@ int agent_run_orchestrate(const cJSON *agent_spec, const char *prompt, char **ou
  * 失败由调用方告警并丢弃（best effort，不阻塞 run 主流程）。
  */
 int agent_evt_ok(const char *line);
+
+/* ---- 记忆召回（agent_run_mem.c） ---- */
+
+/**
+ * @brief 取本会话记忆上下文（最近记录 + 检索命中），拼为 system 正文。
+ *
+ * 范围按 conv 收窄到当前会话；mem_d 不可达、无记录或全部命中重复时
+ * 返回 NULL，调用方按「无记忆」继续本轮。
+ *
+ * @param sess [in] 会话 ID（BORROW）。
+ * @param prompt [in] 本轮用户输入（BORROW）。
+ * @return 堆字符串（TRANSFER，调用方 AIRY_FREE）；无内容为 NULL。
+ */
+char *run_mem_recall(const char *sess, const char *prompt);
 
 #ifdef __cplusplus
 }

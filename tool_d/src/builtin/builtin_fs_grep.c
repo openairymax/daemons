@@ -12,9 +12,7 @@
 
 #include <errno.h>
 
-#include "builtin/builtin_buf_internal.h"
 #include "builtin/builtin_fs_internal.h"
-#include "builtin/builtin_time_internal.h"
 
 /* ============================================================================
  * fs_grep: regex content search (modeled on Atom Code GrepTool / Claude Code rg guidance)
@@ -101,8 +99,15 @@ static int grep_emit(grep_ctx_t *g, const char *full, long lineno, const char *l
         return 1;
     }
     int w = snprintf(g->out + g->len, g->cap - g->len, "%s:%ld:", rel, lineno);
-    if (w > 0)
-        g->len += (size_t)w;
+    if (w < 0)
+        return 1;
+    /* 截断时 w 是"应有长度"，直接累加会让下面的 memcpy 越界写。 */
+    if ((size_t)w >= g->cap - g->len) {
+        builtin_append_trunc_mark(g->out, g->cap, g->len, "\n[grep truncated: output cap]");
+        g->done = 1;
+        return 1;
+    }
+    g->len += (size_t)w;
     AIRY_MEMCPY(g->out + g->len, line, tlen);
     g->len += tlen;
     g->out[g->len++] = '\n';

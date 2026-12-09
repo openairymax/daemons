@@ -29,6 +29,29 @@
 
 /* ── JSON escape helper ──────────────────────────────────────────────── */
 
+/* 单字符 JSON 转义写入（cap 仅在 \uXXXX 分支使用）。 */
+static void mem_json_put(char *buf, size_t cap, size_t *pos, unsigned char c)
+{
+    switch (c) {
+    case '"':  buf[(*pos)++] = '\\'; buf[(*pos)++] = '"';  break;
+    case '\\': buf[(*pos)++] = '\\'; buf[(*pos)++] = '\\'; break;
+    case '\n': buf[(*pos)++] = '\\'; buf[(*pos)++] = 'n';  break;
+    case '\t': buf[(*pos)++] = '\\'; buf[(*pos)++] = 't';  break;
+    case '\r': buf[(*pos)++] = '\\'; buf[(*pos)++] = 'r';  break;
+    case '\b': buf[(*pos)++] = '\\'; buf[(*pos)++] = 'b';  break;
+    case '\f': buf[(*pos)++] = '\\'; buf[(*pos)++] = 'f';  break;
+    default:
+        if (c < 0x20) {
+            int w = snprintf(buf + *pos, cap - *pos, "\\u%04x", c);
+            if (w > 0)
+                *pos += (size_t)w;
+        } else {
+            buf[(*pos)++] = (char)c;
+        }
+        break;
+    }
+}
+
 /* Escape JSON string literal content (excluding the outer quotes).
  * Returns a malloc'd buffer (caller AIRY_FREE) and the written length.
  * On failure *out = NULL and returns 0. */
@@ -49,25 +72,7 @@ static size_t mem_json_escape(const char *in, size_t len, char **out)
         return 0;
     size_t pos = 0;
     for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)in[i];
-        switch (c) {
-        case '"':  buf[pos++] = '\\'; buf[pos++] = '"';  break;
-        case '\\': buf[pos++] = '\\'; buf[pos++] = '\\'; break;
-        case '\n': buf[pos++] = '\\'; buf[pos++] = 'n';  break;
-        case '\t': buf[pos++] = '\\'; buf[pos++] = 't';  break;
-        case '\r': buf[pos++] = '\\'; buf[pos++] = 'r';  break;
-        case '\b': buf[pos++] = '\\'; buf[pos++] = 'b';  break;
-        case '\f': buf[pos++] = '\\'; buf[pos++] = 'f';  break;
-        default:
-            if (c < 0x20) {
-                int w = snprintf(buf + pos, cap - pos, "\\u%04x", c);
-                if (w > 0)
-                    pos += (size_t)w;
-            } else {
-                buf[pos++] = (char)c;
-            }
-            break;
-        }
+        mem_json_put(buf, cap, &pos, (unsigned char)in[i]);
     }
     buf[pos] = '\0';
     *out = buf;
@@ -109,8 +114,9 @@ int mem_jsonl_path_resolve(char **out_path)
 
 /* ── Record format (single source of truth) ──────────────────────────── */
 
-/* Emit one JSONL record line. Returns -1 when the underlying write failed and
- * 0 when the record was written or skipped (unescapable payload). */
+/* Emit one JSONL record line. Returns -1 when escaping or writing failed so the
+ * caller can abort the atomic rewrite and keep the previous file intact; 0 when
+ * the record was written or is intentionally skipped (no payload). */
 static int mem_jsonl_emit(FILE *f, const mem_record_entry_t *rec)
 {
     if (!rec->record_id || !rec->data)
@@ -120,7 +126,7 @@ static int mem_jsonl_emit(FILE *f, const mem_record_entry_t *rec)
     mem_json_escape((const char *)rec->data, rec->len, &esc);
     if (!esc) {
         SVC_LOG_WARN("mem_d persist: json escape failed (len=%zu)", rec->len);
-        return 0;
+        return -1;
     }
 
     int rc = fprintf(f,
@@ -188,24 +194,42 @@ static bool mem_sink_jsonl(FILE *f, void *ctx)
 
 /* ── Append ──────────────────────────────────────────────────────────── */
 
-void mem_persist_append_record(mem_service_t *svc, const mem_record_entry_t *rec)
+int mem_persist_append_record(mem_service_t *svc, const mem_record_entry_t *rec)
 {
     if (!svc || !svc->jsonl_path || !rec || !rec->record_id || !rec->data)
-        return;
+        return AIRY_ERR_INVALID_PARAM;
 
     if (!svc->jsonl_append_fp) {
         svc->jsonl_append_fp = fopen(svc->jsonl_path, "a");
         if (!svc->jsonl_append_fp) {
-            SVC_LOG_WARN("mem_d persist: open append failed (path=%s errno=%d)", svc->jsonl_path,
-                         errno);
-            return;
+            SVC_LOG_ERROR("mem_d persist: open append failed (path=%s errno=%d)",
+                          svc->jsonl_path, errno);
+            return AIRY_ERR_SYS_FILE;
         }
     }
 
-    if (mem_jsonl_emit(svc->jsonl_append_fp, rec) < 0)
-        SVC_LOG_WARN("mem_d persist: append write failed (errno=%d)", errno);
-    else if (fflush(svc->jsonl_append_fp) != 0)
-        SVC_LOG_WARN("mem_d persist: fflush failed (errno=%d)", errno);
+    /* A failed emit can leave a partial line, so any write/flush/sync failure
+     * is repaired by rewriting the committed records atomically; the caller
+     * then sees the error instead of a silently dropped record (O-61). */
+    if (mem_jsonl_emit(svc->jsonl_append_fp, rec) < 0) {
+        SVC_LOG_ERROR("mem_d persist: append encode failed (errno=%d)", errno);
+        mem_persist_rewrite_all(svc);
+        return AIRY_ERR_SYS_FILE;
+    }
+    if (fflush(svc->jsonl_append_fp) != 0) {
+        SVC_LOG_ERROR("mem_d persist: fflush failed (errno=%d)", errno);
+        mem_persist_rewrite_all(svc);
+        return AIRY_ERR_SYS_FILE;
+    }
+    /* Durability: the append is the only copy of the record until the next
+     * full rewrite, so push it to stable storage before returning (S-P1-17).
+     * Memory writes are per-turn, not per-token, so one sync is affordable. */
+    if (airy_io_sync(svc->jsonl_append_fp) != 0) {
+        SVC_LOG_ERROR("mem_d persist: sync failed (errno=%d)", errno);
+        mem_persist_rewrite_all(svc);
+        return AIRY_ERR_SYS_FILE;
+    }
+    return AIRY_SUCCESS;
 }
 
 /* ── Full rewrite (crash-safe) ───────────────────────────────────────── */
@@ -325,11 +349,14 @@ static bool mem_record_decode(mem_service_t *svc, const cJSON *root)
     size_t idx = svc->record_count;
     mem_record_entry_t *rec = &svc->records[idx];
     cJSON *len_item = cJSON_GetObjectItem(root, "len");
+    size_t avail = strlen(data->valuestring);
     size_t data_len = (len_item && cJSON_IsNumber(len_item))
                           ? (size_t)len_item->valuedouble
-                          : strlen(data->valuestring);
-    if (data_len == 0)
-        data_len = strlen(data->valuestring);
+                          : avail;
+    /* 记录中的 len 不可信：超过实际字符串长度时按实际长度截取，
+     * 否则 memcpy 会越过 valuestring 读入堆外数据。 */
+    if (data_len == 0 || data_len > avail)
+        data_len = avail;
 
     rec->record_id = AIRY_STRDUP(rid->valuestring);
     rec->data = AIRY_MALLOC(data_len + 1);
@@ -341,6 +368,9 @@ static bool mem_record_decode(mem_service_t *svc, const cJSON *root)
     ((char *)rec->data)[data_len] = '\0';
     rec->len = data_len;
     mem_record_meta(rec, root);
+    /* 载入顺序即写入顺序：序号按文件次序单调分配，分页游标跨重启仍按
+     * 「越新越大」工作（旧游标超过当前序号时由 mem_recent_page 夹取）。 */
+    rec->seq = svc->write_seq++;
 
     if (hindex_put(&svc->record_index, rec->record_id, idx) != AIRY_SUCCESS) {
         mem_record_release(rec);
@@ -379,6 +409,63 @@ static size_t mem_load_lines(mem_service_t *svc, char *content, size_t read_len)
     return loaded;
 }
 
+/* 尾部修复：append 途中崩溃会留下没有换行的半行 JSON。它既解析不了，也会
+ * 让下一次 append 直接拼在残片后面，连带吞掉新记录。加载时检查末行：完整
+ * 记录补换行保留，残片整行丢弃；改写前先备份原文件，失败则保持原样。 */
+static bool mem_tail_repair(mem_service_t *svc, char **content, size_t *len)
+{
+    if (!svc || !svc->jsonl_path || !content || !*content || !len || *len == 0)
+        return false;
+
+    char *buf = *content;
+    size_t n = *len;
+    if (buf[n - 1] == '\n')
+        return false;
+
+    size_t cut = n;
+    while (cut > 0 && buf[cut - 1] != '\n')
+        cut--;
+
+    char *tail = (char *)AIRY_MALLOC(n - cut + 1);
+    if (!tail)
+        return false;
+    AIRY_MEMCPY(tail, buf + cut, n - cut);
+    tail[n - cut] = '\0';
+    cJSON *root = cJSON_Parse(tail);
+    bool keep = root != NULL;
+    cJSON_Delete(root);
+    AIRY_FREE(tail);
+
+    size_t keep_len = keep ? n : cut;
+    char *fixed = (char *)AIRY_MALLOC(keep_len + 2);
+    if (!fixed)
+        return false;
+    AIRY_MEMCPY(fixed, buf, keep_len);
+    fixed[keep_len] = '\n';
+    fixed[keep_len + 1] = '\0';
+
+    /* 独立备份后缀：与 UTF-8 清洗的 .bak 并存，两个修复各自的现场都保留。 */
+    char bak[4096];
+    if (snprintf(bak, sizeof(bak), "%s.tail.bak", svc->jsonl_path) >= (int)sizeof(bak) ||
+        airy_io_write_file(bak, buf, n) != 0) {
+        SVC_LOG_WARN("mem_d persist: tail repair backup failed, keep file as is");
+        AIRY_FREE(fixed);
+        return false;
+    }
+    if (airy_io_write_file(svc->jsonl_path, fixed, keep_len + 1) != 0) {
+        SVC_LOG_WARN("mem_d persist: tail repair rewrite failed (backup=%s)", bak);
+        AIRY_FREE(fixed);
+        return false;
+    }
+    SVC_LOG_WARN("mem_d persist: unterminated tail repaired (%s, dropped %zu bytes), backup=%s",
+                 keep ? "complete line kept" : "fragment dropped", keep ? 0 : n - cut, bak);
+
+    AIRY_FREE(*content);
+    *content = fixed;
+    *len = keep_len + 1;
+    return true;
+}
+
 void mem_persist_load_existing(mem_service_t *svc)
 {
     if (!svc || !svc->jsonl_path)
@@ -389,8 +476,9 @@ void mem_persist_load_existing(mem_service_t *svc)
     if (airy_io_read_file(svc->jsonl_path, &content, &read_len) != 0 || read_len == 0)
         return;
 
-    /* 存量数据清洗：早期版本按字节截断写坏的记录在这里一次性修复
-     * （备份原文件后原地改写），随后按清洗后的内容加载。 */
+    /* 存量数据清洗：先修尾部残行（否则下一次 append 与之拼接），再修早期
+     * 版本按字节截断写坏的 UTF-8（备份原文件后原地改写），随后加载。 */
+    (void)mem_tail_repair(svc, &content, &read_len);
     (void)mem_persist_repair_utf8(svc, &content, &read_len);
 
     size_t loaded = mem_load_lines(svc, content, read_len);

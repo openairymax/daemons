@@ -8,6 +8,7 @@
  */
 
 #include "gateway_service.h"
+#include "atomic_compat.h"
 #include "daemon_platform_ext.h"
 #include "airy_defaults.h"
 /* stdio 网关线程经 platform 线程抽象（airy_thread_*）。airy_core 以
@@ -24,14 +25,17 @@
 #endif
 #ifdef GATEWAY_HAS_WS
 #include "ws_gateway.h"
+#include "ws_gateway_internal.h"
 #endif
 
 #include "stdio_gateway.h"
+#ifdef AIRY_HAS_PROTOCOLS
+#include "protocol_registry.h"
+#endif
 #ifdef GATEWAY_HAS_HTTP2
 #include "http2_gateway.h"
 #endif
-/* 入口鉴权纯策略（0.1.15 WS-2 T-11a bind 侧 fail-closed）。
- * 鉴权头随 src/gateway 分层迁入 auth/，按 gateway/src 根解析。 */
+/* 入口鉴权纯策略（0.1.15 WS-2 T-11a bind 侧 fail-closed） */
 #include "gateway/auth/gateway_auth.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,8 +53,8 @@ typedef enum {
 struct gateway_service_s {
     gateway_service_config_t config;
     gw_state_t state;
-    uint64_t requests_total;
-    uint64_t requests_failed;
+    atomic_uint_fast64_t requests_total;
+    atomic_uint_fast64_t requests_failed;
 #ifdef GATEWAY_HAS_HTTP
     gateway_t *http_gateway;
 #endif
@@ -66,6 +70,21 @@ struct gateway_service_s {
     gateway_service_handler_t handler;
     void *handler_data;
 };
+
+/* O-68：请求计数包装器。所有传输绑定此入口，真实累加请求数/失败数，
+ * 使 gateway_service_get_stats 返回非零统计。 */
+static char *gw_counted_handler(void *request, void *user_data)
+{
+    gateway_service_t svc = (gateway_service_t)user_data;
+    if (!svc || !svc->handler)
+        return NULL;
+    atomic_fetch_add(&svc->requests_total, 1);
+    char *resp;
+    resp = svc->handler(request, svc->handler_data);
+    if (!resp || strstr(resp, "\"error\"") != NULL)
+        atomic_fetch_add(&svc->requests_failed, 1);
+    return resp;
+}
 
 /* The stdio gateway start is a blocking event loop (select loop); run it on a
  * dedicated thread so it does not block the startup of the other transports
@@ -93,10 +112,19 @@ static void gw_guard_bind(const char *transport, char *host)
 {
     if (gw_auth_key_configured())
         return; /* 有凭证：显式监听面原样生效 */
-    if (!host[0] || gw_auth_addr_is_loopback(host))
-        return; /* 已是回环（或未配置） */
-    AIRY_LOG_WARN("gateway auth: GATEWAY_API_KEY not set; %s bind host '%s' constrained "
-                  "to 127.0.0.1 (loopback-only)", transport, host);
+    if (gw_auth_addr_is_loopback(host))
+        return; /* 已是回环 */
+    if (!host[0]) {
+        /* 空 host 在多数监听实现中等价于通配（0.0.0.0/::），不能当作
+         * “未配置”放过，必须一并收敛。 */
+        AIRY_LOG_WARN("gateway auth: GATEWAY_API_KEY not set; %s empty bind host treated as "
+                      "wildcard, constrained to 127.0.0.1 (loopback-only)",
+                      transport);
+    } else {
+        AIRY_LOG_WARN("gateway auth: GATEWAY_API_KEY not set; %s bind host '%s' constrained "
+                      "to 127.0.0.1 (loopback-only)",
+                      transport, host);
+    }
     AIRY_STRNCPY_TERM(host, "127.0.0.1", GATEWAY_HOST_MAX);
 }
 
@@ -147,8 +175,11 @@ airy_err_t gateway_service_load_config(gateway_service_config_t *config, const c
         return AIRY_SUCCESS;
 
     FILE *f = fopen(config_path, "r");
-    if (!f)
-        return AIRY_SUCCESS;
+    if (!f) {
+        /* O-72：显式指定的配置文件打不开属于配置错误，不得伪装成功。 */
+        AIRY_LOG_ERROR("gateway config open failed: %s", config_path);
+        return AIRY_EIO;
+    }
 
     char line[512];
     while (fgets(line, sizeof(line), f)) {
@@ -175,6 +206,20 @@ airy_err_t gateway_service_load_config(gateway_service_config_t *config, const c
             AIRY_STRNCPY_TERM(config->http.host, val, GATEWAY_HOST_MAX);
         } else if (strcmp(key, "http.enabled") == 0) {
             config->http.enabled = (strcmp(val, "true") == 0 || strcmp(val, "1") == 0);
+        } else if (strcmp(key, "http.max_request_size") == 0) {
+            config->http.max_request_size = (size_t)atol(val);
+        } else if (strcmp(key, "http.timeout_ms") == 0) {
+            config->http.timeout_ms = (uint32_t)strtol(val, NULL, 10);
+        } else if (strcmp(key, "ws.host") == 0) {
+            AIRY_STRNCPY_TERM(config->ws.host, val, GATEWAY_HOST_MAX);
+        } else if (strcmp(key, "ws.port") == 0) {
+            config->ws.port = (uint16_t)strtol(val, NULL, 10);
+        } else if (strcmp(key, "ws.enabled") == 0) {
+            config->ws.enabled = (strcmp(val, "true") == 0 || strcmp(val, "1") == 0);
+        } else if (strcmp(key, "ws.max_request_size") == 0) {
+            config->ws.max_request_size = (size_t)atol(val);
+        } else if (strcmp(key, "ws.timeout_ms") == 0) {
+            config->ws.timeout_ms = (uint32_t)strtol(val, NULL, 10);
         } else if (strcmp(key, "stdio.max_request_size") == 0) {
             config->stdio.max_request_size = (size_t)atol(val);
         } else if (strcmp(key, "stdio.timeout_ms") == 0) {
@@ -208,6 +253,8 @@ airy_err_t gateway_service_create(gateway_service_t *service,
         gateway_service_get_default_config(&svc->config);
     }
     svc->state = GW_STATE_CREATED;
+    atomic_init(&svc->requests_total, 0);
+    atomic_init(&svc->requests_failed, 0);
     *service = svc;
     return AIRY_SUCCESS;
 }
@@ -264,8 +311,19 @@ static airy_err_t gw_start_http(gateway_service_t svc)
                        svc->config.http.port);
         return AIRY_ENOMEM;
     }
+    /* O-72：把配置里的传输参数传递到真实后端。 */
+    http_gateway_t *hg = (http_gateway_t *)svc->http_gateway->impl;
+    if (hg) {
+        if (svc->config.http.max_request_size > 0)
+            hg->max_request_size = svc->config.http.max_request_size;
+        if (svc->config.http.timeout_ms > 0) {
+            uint32_t secs = (svc->config.http.timeout_ms + 999u) / 1000u;
+            if (secs > 0)
+                hg->connection_timeout = secs;
+        }
+    }
     if (svc->handler)
-        gw_handler_bind(&svc->http_gateway->handler_slot, svc->handler, svc->handler_data);
+        gw_handler_bind(&svc->http_gateway->handler_slot, gw_counted_handler, svc);
     if (gateway_start(svc->http_gateway) != AIRY_SUCCESS) {
         AIRY_LOG_ERROR("HTTP gateway start failed on %s:%d", svc->config.http.host,
                        svc->config.http.port);
@@ -294,8 +352,12 @@ static void gw_start_ws(gateway_service_t svc)
                        svc->config.ws.port);
         return;
     }
+    /* O-72：把配置里的 ws.max_request_size 传递到真实后端。 */
+    ws_gateway_t *wg = (ws_gateway_t *)svc->ws_gateway->impl;
+    if (wg && svc->config.ws.max_request_size > 0)
+        wg->max_request_size = svc->config.ws.max_request_size;
     if (svc->handler)
-        gw_handler_bind(&svc->ws_gateway->handler_slot, svc->handler, svc->handler_data);
+        gw_handler_bind(&svc->ws_gateway->handler_slot, gw_counted_handler, svc);
     if (gateway_start(svc->ws_gateway) == AIRY_SUCCESS)
         AIRY_LOG_INFO("WS gateway started on %s:%d", svc->config.ws.host, svc->config.ws.port);
     else
@@ -314,7 +376,7 @@ static void gw_start_stdio(gateway_service_t svc)
         return;
     }
     if (svc->handler)
-        gw_handler_bind(&svc->stdio_gateway->handler_slot, svc->handler, svc->handler_data);
+        gw_handler_bind(&svc->stdio_gateway->handler_slot, gw_counted_handler, svc);
     if (airy_thread_create(&svc->stdio_thread, gateway_stdio_thread_main, svc->stdio_gateway) !=
         0) {
         AIRY_LOG_ERROR("stdio gateway thread create failed");
@@ -344,13 +406,38 @@ static void gw_start_http2(gateway_service_t svc)
         return;
     }
     if (svc->handler)
-        gw_handler_bind(&svc->http2_gateway->handler_slot, svc->handler, svc->handler_data);
+        gw_handler_bind(&svc->http2_gateway->handler_slot, gw_counted_handler, svc);
     if (gateway_start(svc->http2_gateway) == AIRY_SUCCESS)
         AIRY_LOG_INFO("HTTP/2 gateway started on %s:%d", svc->config.http.host, port);
     else
         AIRY_LOG_ERROR("HTTP/2 gateway start failed on %s:%d", svc->config.http.host, port);
 }
 #endif
+
+/* O-71：判断是否真的有传输后端在运行，以及配置是否请求了传输。 */
+static bool gw_backend_live(gateway_service_t svc)
+{
+    if (svc->stdio_gateway)
+        return true;
+#ifdef GATEWAY_HAS_HTTP
+    if (svc->http_gateway)
+        return true;
+#endif
+#ifdef GATEWAY_HAS_WS
+    if (svc->ws_gateway)
+        return true;
+#endif
+#ifdef GATEWAY_HAS_HTTP2
+    if (svc->http2_gateway)
+        return true;
+#endif
+    return false;
+}
+
+static bool gw_transport_req(const gateway_service_config_t *cfg)
+{
+    return cfg->http.enabled || cfg->ws.enabled || cfg->stdio.enabled;
+}
 
 airy_err_t gateway_service_start(gateway_service_t service)
 {
@@ -383,6 +470,17 @@ airy_err_t gateway_service_start(gateway_service_t service)
 #ifdef GATEWAY_HAS_HTTP2
     gw_start_http2(service);
 #endif
+    /* O-71：没有任何传输后端时不得伪装 RUNNING。配置请求了传输却起不来
+     * （例如本构建未编译 HTTP/WS 分支）→ 失败返回；纯“无传输”配置保持
+     * 既有可运行语义（供库模式/生命周期测试使用）。 */
+    if (!gw_backend_live(service)) {
+        if (gw_transport_req(&service->config)) {
+            AIRY_LOG_ERROR("gateway start: no HTTP/WS/stdio backend available");
+            service->state = GW_STATE_STOPPED;
+            return AIRY_ENOTSUP;
+        }
+        AIRY_LOG_WARN("gateway start: no transport backend active");
+    }
     return AIRY_SUCCESS;
 }
 
@@ -479,8 +577,11 @@ airy_err_t gateway_service_get_stats(gateway_service_t service, airy_svc_stats_t
     if (!service || !stats)
         return AIRY_EINVAL;
     AIRY_MEMSET(stats, 0, sizeof(*stats));
-    stats->request_count = service->requests_total;
-    stats->error_count = service->requests_failed;
+    uint64_t total = atomic_load(&service->requests_total);
+    uint64_t failed = atomic_load(&service->requests_failed);
+    stats->request_count = total;
+    stats->error_count = failed;
+    stats->success_count = total > failed ? total - failed : 0;
     return AIRY_SUCCESS;
 }
 
@@ -488,5 +589,20 @@ airy_err_t gateway_service_healthcheck(gateway_service_t service)
 {
     if (!service)
         return AIRY_EINVAL;
-    return (service->state == GW_STATE_RUNNING) ? AIRY_SUCCESS : AIRY_EALREADY;
+    if (service->state != GW_STATE_RUNNING)
+        return AIRY_EALREADY;
+#ifdef AIRY_HAS_PROTOCOLS
+    {
+        /* O-50：协议健康检查真实调用 adapter->is_connected；有降级条目即上报 EIO。 */
+        protocol_registry_t *registry = proto_registry_get();
+        size_t degraded = 0;
+
+        if (registry &&
+            proto_registry_health_check(registry, NULL, &degraded) == 0 && degraded > 0) {
+            AIRY_LOG_WARN("gateway healthcheck: %zu protocol(s) degraded", degraded);
+            return AIRY_EIO;
+        }
+    }
+#endif
+    return AIRY_SUCCESS;
 }

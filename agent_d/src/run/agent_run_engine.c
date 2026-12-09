@@ -45,6 +45,9 @@ void agent_run_emit_event(const agent_run_event_sink_t *sink, uint64_t *seq,
                           cJSON *data)
 {
     cJSON *env = NULL;
+    airy_mtx_t *lock = sink && sink->lock ? (airy_mtx_t *)sink->lock : NULL;
+    if (lock)
+        airy_mtx_lock(lock);
     if (sink && sink->emit && type && seq) {
         env = cJSON_CreateObject();
         if (env) {
@@ -64,10 +67,14 @@ void agent_run_emit_event(const agent_run_event_sink_t *sink, uint64_t *seq,
     if (!env) {
         if (data)
             cJSON_Delete(data);
+        if (lock)
+            airy_mtx_unlock(lock);
         return;
     }
     sink->emit(type, env, sink->ud);
     cJSON_Delete(env);
+    if (lock)
+        airy_mtx_unlock(lock);
 }
 
 /* 会话注册表（agent.cancel 按 session_id 置位；并发客户端模型需加锁） */
@@ -93,6 +100,10 @@ agent_run_session_t *agent_run_register(const char *session_id)
         return NULL;
     AIRY_STRNCPY_TERM(s->session_id, session_id, sizeof(s->session_id));
     s->cancelled = 0;
+    if (airy_cancel_token_init(&s->cancel) != 0) {
+        AIRY_FREE(s);
+        return NULL;
+    }
     airy_mtx_lock(&g_run_lock);
     s->next = g_run_sessions;
     g_run_sessions = s;
@@ -115,6 +126,7 @@ void agent_run_unregister(agent_run_session_t *s)
         pp = &(*pp)->next;
     }
     airy_mtx_unlock(&g_run_lock);
+    airy_cancel_token_destroy(&s->cancel);
     AIRY_FREE(s);
 }
 
@@ -187,6 +199,7 @@ int agent_run_cancel_by_session(const char *session_id, const char *by)
              * 否则追溯链被后来的请求覆盖，事后无法定位真实触发方。 */
             if (!s->cancelled) {
                 s->cancelled = 1;
+                airy_cancel_token_cancel(&s->cancel);
                 AIRY_STRNCPY_TERM(s->cancel_by, (by && by[0]) ? by : "client",
                                   sizeof(s->cancel_by));
                 s->cancel_at_ms = airy_time_ms();
@@ -219,6 +232,7 @@ int agent_run_cancel_all(void)
     for (agent_run_session_t *s = g_run_sessions; s; s = s->next) {
         if (!s->cancelled) {
             s->cancelled = 1;
+            airy_cancel_token_cancel(&s->cancel);
             /* 关机/退出是另一类取消发起者：与用户主动取消必须可区分，
              * 否则回放里全是 cancelled，看不到停机导致的批量中断。 */
             AIRY_STRNCPY_TERM(s->cancel_by, "shutdown", sizeof(s->cancel_by));
@@ -290,8 +304,13 @@ int agent_run_orchestrate(const cJSON *agent_spec, const char *prompt, char **ou
         return -1;
     }
 
-    int ret = agent_service_invoke(g_service, agent_id, prompt, strlen(prompt), NULL, 0, NULL,
-                                   out_text);
+    int ret = agent_service_invoke(g_service, agent_id, prompt, strlen(prompt), NULL, NULL, NULL,
+                                   NULL, 0, NULL, out_text);
+    /* P1-6：编排分支的 agent 是「一次 agent.run 一个」的临时实例，invoke
+     * 结束（成功或失败）必须回收——否则每轮编排都占一个 agent 槽位，累计
+     * 到 max_agents 后 spawn 直接 BUSY，表现为「用着用着就答非所问/卡死」。
+     * terminate 幂等：子进程已退出时只做槽位回收。 */
+    agent_service_terminate(g_service, agent_id);
     AIRY_FREE(agent_id);
     AIRY_FREE(spec_str);
     if (ret != AIRY_SUCCESS || !*out_text) {

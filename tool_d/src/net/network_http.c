@@ -212,20 +212,6 @@ airy_err_t network_http_get(network_connection_t *connection, const char *path,
     return network_http_request(connection, &request, response);
 }
 
-airy_err_t network_http_post(network_connection_t *connection, const char *path,
-                             const char *content_type, const void *body, size_t body_len,
-                             network_http_response_t *response)
-{
-    network_http_request_t request = {0};
-    request.method = "POST";
-    request.path = path;
-    request.content_type = content_type ? content_type : "application/json";
-    request.body = body;
-    request.body_len = body_len;
-
-    return network_http_request(connection, &request, response);
-}
-
 void network_http_response_free(network_http_response_t *response)
 {
     if (!response) {

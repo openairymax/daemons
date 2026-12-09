@@ -31,20 +31,24 @@
       "rpc/agent_turn_rpc.c"
     ]},
     {"name": "monitor", "sources": [
-      "monitor/agent_d_monitor.c"
+      "monitor/agent_d_monitor.c",
+      "monitor/agent_trace.c"
     ]},
     {"name": "run", "sources": [
+      "run/agent_review.c",
       "run/agent_run_alt.c",
       "run/agent_run_engine.c",
       "run/agent_run_exec.c",
       "run/agent_run_ledger.c",
       "run/agent_run_loop.c",
+      "run/agent_run_mem.c",
       "run/agent_run_stream.c",
       "run/agent_run_sub.c",
       "run/agent_sub_policy.c",
       "run/agent_task_ledger.c",
       "run/agent_task_orchestrate.c",
       "run/agent_turn_ckpt.c",
+      "run/agent_turn_rec.c",
       "run/agent_verify.c"
     ]}
   ]

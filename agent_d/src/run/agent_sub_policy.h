@@ -22,8 +22,8 @@
 extern "C" {
 #endif
 
-/* 工具名：模型可见的委派入口。必须符合 Provider function.name 正则
- * ^[a-zA-Z0-9_-]+$——点号等越界字符会让整套 tools 被 400 拒收。 */
+/* 工具名：模型可见的委派入口。Provider 的 function.name 只接受
+ * ^[a-zA-Z0-9_-]+$（点号会使整套 tools 被 400 拒收），故用下划线。 */
 #define AGENT_SUB_TOOL "subagent_spawn"
 
 /* 配额缺省与硬上界。缺省值即常见部署的合理值：两层委派、四个并行子任务
@@ -36,7 +36,7 @@ extern "C" {
 
 /* 策略面覆盖通道：未在部署配置里显式给值时从这里取。 */
 #define AGENT_SUB_ENV_DEPTH "AIRY_SUBAGENT_MAX_DEPTH"
-#define AGENT_SUB_ENV_CONC "AIRY_SUBAGENT_MAX_CONC"
+#define AGENT_SUB_ENV_CONC "AIRY_SUBAGENT_MAX_CONCURRENT"
 
 /* 未显式给预算时子任务拿父预算的这个份额；下限避免父预算很小时子任务
  * 连一次工具往返都跑不完。 */
@@ -55,11 +55,15 @@ void sub_limits_set(int max_depth, int max_conc);
 /** @brief 解析生效配额：配置 > 环境变量 > 缺省，逐项夹紧。 */
 agent_sub_limits_t sub_limits(void);
 
-/** @brief name 是否为委派工具（全等，不做前缀匹配；本判据只此一处）。 */
-int sub_is_tool(const char *name);
+int sub_is_tool(const char *name); /* 委派工具判据：全等，本判据只此一处 */
 
 /** @brief 当前线程调用链已处于第几层委派（顶层 run 为 0）。 */
 int sub_depth(void);
+
+/** @brief 并行工作线程继承父链层数（P1-7）：新线程局部深度从父 run 的
+ *  当前层起算，sub_enter 之后才是「父层 + 1」，避免并行子代理把深度
+ *  重新从 0 数起、突破 max_depth。入参夹到 [0, AGENT_SUB_DEPTH_CAP]。 */
+void sub_depth_seed(int depth);
 
 /** @brief 进入一层委派：0 成功；1 已达深度上限（未进入）。 */
 int sub_enter(void);

@@ -5,6 +5,7 @@
 
 #include "gateway_jsonpick.h"
 #include "airy_memory.h"
+#include "safe_string_utils.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -144,6 +145,9 @@ static gw_mcp_resource_entry_t *find_resource(gw_mcp_server_t *server, const cha
     AIRY_ERROR_NULL(AIRY_ERR_OVERFLOW, "limit exceeded");
 }
 
+/* 追加格式化并返回新偏移统一委托 commons safe_string_utils.h 的
+ * safe_fmt_append；本文件不再私藏副本。 */
+
 static char *build_tools_list_json(gw_mcp_server_t *server)
 {
 
@@ -154,21 +158,22 @@ static char *build_tools_list_json(gw_mcp_server_t *server)
     }
 
     size_t pos = 0;
-    pos += snprintf(buf + pos, buf_size - pos, "{\"tools\":[");
+    pos = safe_fmt_append(buf, buf_size, pos, "{\"tools\":[");
     for (size_t i = 0; i < server->tool_count; i++) {
         if (i > 0)
-            pos += snprintf(buf + pos, buf_size - pos, ",");
+            pos = safe_fmt_append(buf, buf_size, pos, ",");
         gw_mcp_tool_entry_t *t = &server->tools[i];
         /* MCP tools/list spec: every tool must carry an inputSchema (the JSON
          * object registered at registration time, embedded as-is; invalid or
          * overlong JSON is truncated), fixing the problem of clients being
          * unable to obtain parameter definitions and thus unable to call tools
          * correctly */
-        pos += snprintf(buf + pos, buf_size - pos,
-                        "{\"name\":\"%s\",\"description\":\"%s\",\"inputSchema\":%.*s}", t->name,
-                        t->description, (int)sizeof(t->input_schema) - 1, t->input_schema);
+        pos = safe_fmt_append(buf, buf_size, pos,
+                             "{\"name\":\"%s\",\"description\":\"%s\",\"inputSchema\":%.*s}",
+                             t->name, t->description, (int)sizeof(t->input_schema) - 1,
+                             t->input_schema);
     }
-    pos += snprintf(buf + pos, buf_size - pos, "]}");
+    pos = safe_fmt_append(buf, buf_size, pos, "]}");
     return buf;
 }
 
@@ -181,38 +186,89 @@ static char *build_resources_list_json(gw_mcp_server_t *server)
     }
 
     size_t pos = 0;
-    pos += snprintf(buf + pos, buf_size - pos, "{\"resources\":[");
+    pos = safe_fmt_append(buf, buf_size, pos, "{\"resources\":[");
     for (size_t i = 0; i < server->resource_count; i++) {
         if (i > 0)
-            pos += snprintf(buf + pos, buf_size - pos, ",");
+            pos = safe_fmt_append(buf, buf_size, pos, ",");
         gw_mcp_resource_entry_t *r = &server->resources[i];
-        pos +=
-            snprintf(buf + pos, buf_size - pos,
-                     "{\"uri\":\"%s\",\"name\":\"%s\",\"description\":\"%s\",\"mimeType\":\"%s\"}",
-                     r->uri, r->name, r->description, r->mime_type);
+        pos = safe_fmt_append(
+            buf, buf_size, pos,
+            "{\"uri\":\"%s\",\"name\":\"%s\",\"description\":\"%s\",\"mimeType\":\"%s\"}", r->uri,
+            r->name, r->description, r->mime_type);
     }
-    pos += snprintf(buf + pos, buf_size - pos, "]}");
+    pos = safe_fmt_append(buf, buf_size, pos, "]}");
     return buf;
 }
 
 /* JSON-RPC 2.0 result/error 信封；调用方持有返回缓冲区。 */
+/* JSON-RPC 信封：body 由 cJSON 构造后交出所有权，统一负责转义。 */
+static char *mcp_envelope(const char *rid, const char *key, cJSON *body)
+{
+    if (!body)
+        return NULL;
+    cJSON *root = cJSON_CreateObject();
+    if (!root) {
+        cJSON_Delete(body);
+        return NULL;
+    }
+    cJSON_AddStringToObject(root, "jsonrpc", "2.0");
+    cJSON *id = rid ? cJSON_Parse(rid) : NULL;
+    cJSON_AddItemToObject(root, "id", id ? id : cJSON_CreateNull());
+    cJSON_AddItemToObject(root, key, body);
+    char *out = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    return out;
+}
+
+/* 单条 text content 结果；is_error 置位时附 isError=true（MCP 工具失败语义）。 */
+static cJSON *mcp_text_obj(const char *text, int is_error)
+{
+    cJSON *result = cJSON_CreateObject();
+    cJSON *arr = cJSON_CreateArray();
+    cJSON *item = cJSON_CreateObject();
+    if (!result || !arr || !item) {
+        cJSON_Delete(result);
+        cJSON_Delete(arr);
+        cJSON_Delete(item);
+        return NULL;
+    }
+    cJSON_AddStringToObject(item, "type", "text");
+    cJSON_AddStringToObject(item, "text", text ? text : "");
+    cJSON_AddItemToArray(arr, item);
+    cJSON_AddItemToObject(result, "content", arr);
+    if (is_error)
+        cJSON_AddBoolToObject(result, "isError", 1);
+    return result;
+}
+
+/* exec_fn 交回的是 JSON 字符串字面量；取出真实文本后按字符串序列化，
+ * 避免把未转义内容直接拼进 "text":%s。 */
+static cJSON *mcp_tool_result(const char *raw, int is_error)
+{
+    const char *text = raw;
+    cJSON *parsed = raw ? cJSON_Parse(raw) : NULL;
+    if (cJSON_IsString(parsed))
+        text = parsed->valuestring;
+    cJSON *result = mcp_text_obj(text, is_error);
+    cJSON_Delete(parsed);
+    return result;
+}
+
 static char *rpc_result(const char *rid, const char *result_json)
 {
     return gw_fmt_alloc("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}", rid, result_json);
 }
 
-static char *rpc_error(const char *rid, int code, const char *message)
-{
-    return gw_fmt_alloc(
-        "{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":{\"code\":%d,\"message\":\"%s\"}}", rid, code,
-        message);
-}
-
 static char *rpc_tool_missing(const char *rid, const char *tool_name)
 {
-    return gw_fmt_alloc("{\"jsonrpc\":\"2.0\",\"id\":%s,\"error\":"
-                        "{\"code\":-32601,\"message\":\"Tool not found: %s\"}}",
-                        rid, tool_name);
+    char msg[160];
+    snprintf(msg, sizeof(msg), "Tool not found: %.100s", tool_name ? tool_name : "");
+    cJSON *err = cJSON_CreateObject();
+    if (!err)
+        return NULL;
+    cJSON_AddNumberToObject(err, "code", -32601);
+    cJSON_AddStringToObject(err, "message", msg);
+    return mcp_envelope(rid, "error", err);
 }
 
 static int rpc_initialize(gw_mcp_server_t *server, const char *rid, const char *params_json,
@@ -277,12 +333,14 @@ static int rpc_tools_call(gw_mcp_server_t *server, const char *rid, const char *
         int exec_rc = tool->exec_fn(tool_name, tool_args, &tool_result, tool->user_data);
         if (exec_rc != 0 || !tool_result) {
             AIRY_LOG_ERROR("tool execution failed: tool_name=%s, rc=%d", tool_name, exec_rc);
-            resp = rpc_error(rid, -32603, "Tool execution failed");
-            rc = AIRY_ERR_EXEC_FAIL;
+            /* MCP 语义：工具级失败（含 ACL 拒绝）是业务结果，必须走 result
+             * 信封并置 isError=true。此处返回非零会让上层丢弃该信封、改发
+             * -32603 Protocol handler failed，客户端拿不到业务错误语义
+             * （0.1.21 P0-6 实测：fs_edit 被 PEP 拒绝后返回 -32603/-502）。 */
+            resp = mcp_envelope(rid, "result", mcp_text_obj("Tool execution failed", 1));
+            rc = resp ? 0 : AIRY_ERR_EXEC_FAIL;
         } else {
-            resp = gw_fmt_alloc("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{"
-                                "\"content\":[{\"type\":\"text\",\"text\":%s}]}}",
-                                rid, tool_result);
+            resp = mcp_envelope(rid, "result", mcp_tool_result(tool_result, 0));
         }
     }
     *response_json = resp;
@@ -328,13 +386,26 @@ static int rpc_resources_read(gw_mcp_server_t *server, const char *rid, const ch
         AIRY_FREE(mime);
         return AIRY_ERR_IO;
     }
-    *response_json = gw_fmt_alloc(
-        "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{"
-        "\"contents\":[{\"uri\":\"%s\",\"mimeType\":\"%s\",\"text\":%s}]}}",
-        rid, res->uri, mime ? mime : "text/plain", content);
+    cJSON *result = cJSON_CreateObject();
+    cJSON *arr = cJSON_CreateArray();
+    cJSON *item = cJSON_CreateObject();
+    if (result && arr && item) {
+        cJSON_AddStringToObject(item, "uri", res->uri);
+        cJSON_AddStringToObject(item, "mimeType", mime ? mime : "text/plain");
+        cJSON *text = cJSON_Parse(content);
+        cJSON_AddItemToObject(item, "text",
+                              text ? text : cJSON_CreateString(content));
+        cJSON_AddItemToArray(arr, item);
+        cJSON_AddItemToObject(result, "contents", arr);
+        *response_json = mcp_envelope(rid, "result", result);
+    } else {
+        cJSON_Delete(result);
+        cJSON_Delete(arr);
+        cJSON_Delete(item);
+    }
     AIRY_FREE(content);
     AIRY_FREE(mime);
-    return 0;
+    return *response_json ? 0 : AIRY_ERR_OUT_OF_MEMORY;
 }
 
 static int rpc_ping(gw_mcp_server_t *server, const char *rid, const char *params_json,

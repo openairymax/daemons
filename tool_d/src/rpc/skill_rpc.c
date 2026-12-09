@@ -80,7 +80,7 @@ static void srpc_execute(cJSON *params, int id, void *user_data)
     char *output = NULL;
     airy_err_t err = airy_sys_skill_execute(skill_id, input, &output);
     if (err == AIRY_ENOENT) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_METHOD_NOT_FOUND, "Skill not found", id);
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_NOT_FOUND, "Skill not found", id);
         return;
     }
     if (err != AIRY_SUCCESS) {
@@ -102,7 +102,7 @@ static void srpc_uninstall(cJSON *params, int id, void *user_data)
 
     airy_err_t err = airy_sys_skill_uninstall(skill_id);
     if (err == AIRY_ENOENT) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_METHOD_NOT_FOUND, "Skill not found", id);
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_NOT_FOUND, "Skill not found", id);
         return;
     }
     if (err != AIRY_SUCCESS) {
@@ -115,11 +115,14 @@ static void srpc_uninstall(cJSON *params, int id, void *user_data)
     JSONRPC_SEND_SUCCESS(client_fd, obj, id);
 }
 
-void skill_rpc_register(void *dispatcher)
+int skill_rpc_register(void *dispatcher)
 {
-    method_dispatcher_t *d = (method_dispatcher_t *)dispatcher;
-    method_dispatcher_register(d, "skill.install", srpc_install, NULL);
-    method_dispatcher_register(d, "skill.list", srpc_list, NULL);
-    method_dispatcher_register(d, "skill.execute", srpc_execute, NULL);
-    method_dispatcher_register(d, "skill.uninstall", srpc_uninstall, NULL);
+    static const method_desc_t methods[] = {
+        {"skill.install", srpc_install},
+        {"skill.list", srpc_list},
+        {"skill.execute", srpc_execute},
+        {"skill.uninstall", srpc_uninstall},
+    };
+    return disp_register_all((method_dispatcher_t *)dispatcher, methods,
+                             sizeof(methods) / sizeof(methods[0]));
 }

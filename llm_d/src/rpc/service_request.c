@@ -11,6 +11,7 @@
 #include "airy_memory.h"
 #include "daemon_platform_ext.h"
 #include "error.h"
+#include "input_trim.h"
 #include "response.h"
 #include "router/core/llm_router.h"
 #include "semantic_cache.h"
@@ -80,20 +81,34 @@ static char *make_cache_text(const llm_request_config_t *manager)
  * 模型段取实际服务该请求的模型，而非请求模型：链式切换后同一逻辑请求
  * 可能落在他处，两者答案不可互相冒充（0.1.19 §3.8.4 H8）。
  */
-static char *make_cache_key(const char *model, const char *text)
+static char *make_cache_key(const char *model, const char *ns, const char *text)
 {
     if (!model || !text) {
         return NULL;
     }
 
-    size_t len = strlen(model) + 1 + strlen(text) + 1;
+    const char *scope = (ns && ns[0]) ? ns : "";
+    size_t len = strlen(model) + 1 + strlen(scope) + 1 + strlen(text) + 1;
     char *key = (char *)AIRY_MALLOC(len);
     if (!key) {
         return NULL;
     }
 
-    snprintf(key, len, "%s|%s", model, text);
+    snprintf(key, len, "%s|%s|%s", model, scope, text);
     return key;
+}
+
+/* 语义缓存作用域指纹（N-6）：请求级采样参数的唯一格式化点，读写两侧同源。
+ * 未声明的项记 -1000（千分位），与显式 0 区分（沿用 temperature_set /
+ * top_p>0 语义）。按千分位整数格式化：不依赖 LC_NUMERIC 小数点，且长度
+ * 有界，不会把不同参数截断成同一指纹。
+ * 模型级默认采样参数不在此列，其变更须 bump 契约版本或靠 TTL 收敛。 */
+static void sample_ns_hint(const llm_request_config_t *manager, char *buf, size_t size)
+{
+    long temp = (manager && manager->temperature_set) ? (long)(manager->temperature * 1000.0f)
+                                                     : -1000L;
+    long top_p = (manager && manager->top_p > 0.0f) ? (long)(manager->top_p * 1000.0f) : -1000L;
+    snprintf(buf, size, "t=%ld;p=%ld", temp, top_p);
 }
 
 /**
@@ -103,7 +118,7 @@ static char *make_cache_key(const char *model, const char *text)
  * @return 1 命中（*out_response 已填充）；0 未命中
  */
 static int cache_lookup(llm_service_t *svc, const char *key, const char *text, const char *model,
-                        int cacheable, llm_response_t **out_response)
+                        const char *ns_hint, int cacheable, llm_response_t **out_response)
 {
     if (!svc || !key || !text || !model || !out_response) {
         SVC_LOG_ERROR("cache_lookup: NULL parameter (svc=%p, key=%p, text=%p, model=%p, out=%p)",
@@ -130,7 +145,7 @@ static int cache_lookup(llm_service_t *svc, const char *key, const char *text, c
     AIRY_FREE(cached_json);
 
     char *sem_json = NULL;
-    if (llm_semantic_cache_fetch(text, model, &sem_json) != 1 || !sem_json) {
+    if (llm_semantic_cache_fetch(text, model, ns_hint, &sem_json) != 1 || !sem_json) {
         AIRY_FREE(sem_json);
         return 0;
     }
@@ -154,9 +169,25 @@ static void build_route_request(llm_service_t *svc, const llm_request_config_t *
 {
     __builtin_memset(req, 0, sizeof(*req));
 
-    if (manager->message_count > 0 && manager->messages && manager->messages[0].content) {
-        req->prompt = manager->messages[0].content;
-        req->prompt_len = strlen(req->prompt);
+    /* 选路/预算估算口径：全文累计，而不是只取 messages[0]。时间上下文
+     * 注入后 slot 0 是短 system（几十字节），只按它估算会把数万 token 的
+     * 历史当成零成本，选路与上下文超限判定同时失真。prompt 指针仅用于
+     * 日志可读性，长度才是估算权威。 */
+    if (manager->message_count > 0 && manager->messages) {
+        const char *first = "";
+        size_t total = 0;
+        for (size_t i = 0; i < manager->message_count; ++i) {
+            const char *body = manager->messages[i].content;
+            if (!body)
+                continue;
+            if (i == 0)
+                first = body;
+            total += strlen(body);
+            if (manager->messages[i].reasoning_content)
+                total += strlen(manager->messages[i].reasoning_content);
+        }
+        req->prompt = first;
+        req->prompt_len = total;
     } else {
         req->prompt = "";
         req->prompt_len = 0;
@@ -278,7 +309,7 @@ static const provider_t *pick_provider(llm_service_t *svc, const llm_request_con
  *        cacheable 时不写；敏感面另由 mem_d 的 mem_cache_admit() 拒绝。
  */
 static void cache_store(llm_service_t *svc, const char *key, const char *text, const char *model,
-                        llm_response_t *resp, int cacheable)
+                        const char *ns_hint, llm_response_t *resp, int cacheable)
 {
     if (!svc || !key || !text || !model || !resp) {
         return;
@@ -293,7 +324,7 @@ static void cache_store(llm_service_t *svc, const char *key, const char *text, c
     }
 
     cache_put_string(svc->cache, key, resp_json);
-    llm_semantic_cache_save(text, model, resp_json);
+    llm_semantic_cache_save(text, model, ns_hint, resp_json);
     AIRY_FREE(resp_json);
 }
 
@@ -350,6 +381,22 @@ void resolve_gen_params(const llm_service_t *svc, const provider_t *prov,
         SVC_LOG_INFO("C-L02: SVC: max_tokens=%d resolved for model=%s (explicit=%d, cap=%s)",
                      resolved, model, want, cap_text(limit, cap_buf, sizeof(cap_buf)));
     }
+}
+
+/* 采样覆盖唯一解析点：请求显式值 > 模型条目 > 缺省（envelope 兜底）。
+ * temperature 用 temperature_set 判定，显式 0 是确定性意图而非缺省；
+ * top_p 沿用 ">0 才下发" 语义，0 视为未声明。 */
+void resolve_sample(const provider_t *prov, const char *model, llm_request_config_t *cfg)
+{
+    float temp, top_p;
+
+    prov_model_samp(prov, model, &temp, &top_p);
+    if (!cfg->temperature_set && temp >= 0.0f) {
+        cfg->temperature = temp;
+        cfg->temperature_set = true;
+    }
+    if (cfg->top_p <= 0.0f && top_p > 0.0f)
+        cfg->top_p = top_p;
 }
 
 /* 0.1.17：上游因输出上限截断必须可判读，否则表现为"回答莫名中断"。
@@ -555,6 +602,41 @@ static void count_outcome(llm_service_t *svc, int rc, const llm_request_config_t
     airy_mtx_unlock(&s->lock);
 }
 
+/* 丢弃项析构：消息字符串归请求上下文所有，裁剪后必须就地释放并清零，
+ * 否则 ctx 析构会二次释放；清零后的尾槽由 llm_trim_messages 维护。 */
+static void trim_release_msg(llm_message_t *m)
+{
+    if (!m)
+        return;
+    AIRY_FREE((void *)m->role);
+    AIRY_FREE((void *)m->content);
+    AIRY_FREE((void *)m->reasoning_content);
+    AIRY_FREE((void *)m->tool_call_id);
+    AIRY_FREE((void *)m->tool_calls_json);
+    AIRY_MEMSET(m, 0, sizeof(*m));
+}
+
+/* P0-2：按 provider 窗口裁剪输入上下文。窗口未知（0）时不动原请求；
+ * 返回丢弃条数，调用方据此重建选路请求并在响应里留痕。 */
+static size_t trim_input_window(llm_request_config_t *eff, const provider_t *prov)
+{
+    if (!eff || !eff->messages || eff->message_count == 0)
+        return 0;
+    uint32_t window = (prov && prov->hw.max_context > 0) ? prov->hw.max_context : 0;
+    uint32_t budget = llm_budget_tokens(eff, window);
+    if (budget == 0)
+        return 0;
+    size_t dropped = llm_trim_messages((llm_message_t *)eff->messages, eff->message_count, budget,
+                                       llm_keep_messages(), trim_release_msg);
+    if (dropped > 0) {
+        eff->message_count -= dropped;
+        SVC_LOG_WARN("C-L02: SVC: input over budget (budget=%u tokens) — dropped %zu oldest "
+                     "messages, kept %zu",
+                     budget, dropped, eff->message_count);
+    }
+    return dropped;
+}
+
 static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager,
                          llm_response_t **out_response)
 {
@@ -563,7 +645,11 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
         return grc;
 
     char *cache_text = make_cache_text(manager);
-    char *cache_key = cache_text ? make_cache_key(manager->model, cache_text) : NULL;
+    char ns_hint[32];
+    sample_ns_hint(manager, ns_hint, sizeof(ns_hint));
+    /* 进程内 L0 与跨进程 L1 必须同作用域，否则换采样参数后仍会命中
+     * 旧请求的结果。 */
+    char *cache_key = cache_text ? make_cache_key(manager->model, ns_hint, cache_text) : NULL;
     if (!cache_text || !cache_key) {
         SVC_LOG_ERROR("C-L02: SVC: COMPLETE-FAIL cache key alloc, STACK: llm_service_complete");
         AIRY_FREE(cache_text);
@@ -572,8 +658,8 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
     }
 
     llm_response_t *cached_resp = NULL;
-    int cache_status =
-        cache_lookup(svc, cache_key, cache_text, manager->model, manager->cacheable, &cached_resp);
+    int cache_status = cache_lookup(svc, cache_key, cache_text, manager->model, ns_hint,
+                                    manager->cacheable, &cached_resp);
     if (cache_status > 0 && cached_resp) {
         /* 缓存命中仍消耗上游 token 配额，按响应自带用量计费。 */
         update_cost_tracking(svc, manager->model, cached_resp);
@@ -596,28 +682,47 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
         return perr;
     }
 
-    log_routing_prelude(manager, "user_specified");
+    /* P0-2：选路后已知 provider 窗口，按预算裁剪最旧历史并按裁剪结果重建
+     * 选路请求（prompt 引用消息数组，必须同步）。缓存键也改用裁剪后文本，
+     * 避免“用截断上下文生成的答案”回填到完整请求的键上。 */
+    llm_request_config_t eff = *manager;
+    size_t dropped = trim_input_window(&eff, prov);
+    if (dropped > 0) {
+        build_route_request(svc, &eff, false, &req);
+        AIRY_FREE(cache_text);
+        cache_text = make_cache_text(&eff);
+        if (!cache_text)
+            SVC_LOG_WARN("C-L02: SVC: cache text rebuild failed after trim (model=%s)",
+                         eff.model ? eff.model : "?");
+    }
+    const llm_request_config_t *reqm = &eff;
+
+    log_routing_prelude(reqm, "user_specified");
 
     svc_hit_t hit;
     __builtin_memset(&hit, 0, sizeof(hit));
     llm_response_t *resp = NULL;
-    int ret = svc_chain_run(svc, manager, &req, prov, complete_attempt, NULL, NULL, &resp, &hit);
+    int ret = svc_chain_run(svc, reqm, &req, prov, complete_attempt, NULL, NULL, &resp, &hit);
     if (ret != AIRY_OK) {
         SVC_LOG_ERROR("C-L02: SVC: COMPLETE-FAIL model=%s, error=%d, STACK: llm_service_complete",
-                      manager->model, ret);
+                      reqm->model, ret);
         AIRY_FREE(cache_text);
         AIRY_FREE(cache_key);
         return ret;
     }
 
-    note_truncation(resp, hit.model, hit.max_tokens, manager->max_tokens);
-    attest_first_call(svc, manager->model, hit.model);
+    note_truncation(resp, hit.model, hit.max_tokens, reqm->max_tokens);
+    if (resp && dropped > 0) {
+        resp->input_truncated = true;
+        resp->input_dropped_messages = (uint32_t)dropped;
+    }
+    attest_first_call(svc, reqm->model, hit.model);
     update_cost_tracking(svc, hit.model, resp);
 
     /* 写入键改用实际模型：同一逻辑请求换端点后答案不可互相冒充（H8）。 */
-    char *store_key = make_cache_key(hit.model, cache_text);
+    char *store_key = make_cache_key(hit.model, ns_hint, cache_text);
     if (store_key) {
-        cache_store(svc, store_key, cache_text, hit.model, resp, manager->cacheable);
+        cache_store(svc, store_key, cache_text, hit.model, ns_hint, resp, reqm->cacheable);
         AIRY_FREE(store_key);
     } else {
         SVC_LOG_WARN("C-L02: SVC: cache store skipped (key alloc failed, model=%s)", hit.model);
@@ -667,20 +772,31 @@ static int stream_impl(llm_service_t *svc, const llm_request_config_t *manager,
     if (!prov)
         return perr;
 
-    log_routing_prelude(manager, "stream_user_specified");
+    /* P0-2：与 complete 同口径裁剪；流式没有缓存键，只需重建选路请求。 */
+    llm_request_config_t eff = *manager;
+    size_t dropped = trim_input_window(&eff, prov);
+    if (dropped > 0)
+        build_route_request(svc, &eff, true, &req);
+    const llm_request_config_t *reqm = &eff;
+
+    log_routing_prelude(reqm, "stream_user_specified");
 
     stream_ctx_t sc = {.cb = callback, .ud = callback_data, .sent = 0};
     svc_hit_t hit;
     __builtin_memset(&hit, 0, sizeof(hit));
     llm_response_t *resp = NULL;
 
-    int ret = svc_chain_run(svc, manager, &req, prov, stream_attempt, &sc, stream_sent, &resp, &hit);
+    int ret = svc_chain_run(svc, reqm, &req, prov, stream_attempt, &sc, stream_sent, &resp, &hit);
     if (ret != AIRY_OK)
         return ret;
 
     if (resp) {
-        note_truncation(resp, hit.model, hit.max_tokens, manager->max_tokens);
-        attest_first_call(svc, manager->model, hit.model);
+        note_truncation(resp, hit.model, hit.max_tokens, reqm->max_tokens);
+        if (dropped > 0) {
+            resp->input_truncated = true;
+            resp->input_dropped_messages = (uint32_t)dropped;
+        }
+        attest_first_call(svc, reqm->model, hit.model);
         update_cost_tracking(svc, hit.model, resp);
     }
 

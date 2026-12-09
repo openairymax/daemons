@@ -31,6 +31,8 @@ set(AIRY_TRANSPORT_SOURCES
     src/core/secrets.c
     # 出网传输：URL/头链/超时/出站体
     src/core/http.c
+    # 单跳不跟随重定向的 GET（内置网络工具逐跳 SSRF 复核）
+    src/core/http_hop.c
     # 请求装配与响应解析信封
     src/core/envelope.c
     # 流式解析（SSE 帧）
@@ -39,6 +41,8 @@ set(AIRY_TRANSPORT_SOURCES
     src/core/retry.c
     # 流式 tool_calls 装配 SSoT
     src/core/toolstream.c
+    # 文本形态工具调用补全（本地模型 content 内 <tool_call> 块）
+    src/core/texttool.c
     # 通用 completion driver——适配层四槽入口的唯一编排实现
     src/core/adapter.c
     # 调用方并发预算

@@ -22,7 +22,7 @@
 
 #include <cjson/cJSON.h>
 
-#include "agent_run_internal.h"
+#include "agent_run_loop.h"
 #include "agent_sub_policy.h"
 #include "airy_delegate.h"
 #include "airy_memory.h"
@@ -41,11 +41,14 @@ typedef struct {
     const char *model;
     const char *run_id;
     const char *sess_id;
+    const char *agent_id; /* 授权主体：沿父 run 的命名代理 id，缺位由 tool_d 回落 */
+    const char *audit_id; /* 审计主体：沿父 run 的实例号，留痕五字段不缺位 */
     int allow_dangerous;
     int depth;
     uint64_t budget;
     airy_delegate_task_t *task;
     char sub_id[AGENT_SUB_ID_LEN];
+    char ckpt_key[256]; /* 父 run_id#sub_id：父子检查点隔离 */
     uint64_t local_seq;
     const char *stop;
     uint64_t tokens;
@@ -135,8 +138,10 @@ static uint64_t sub_budget(const cJSON *args, uint64_t cap)
     return share < AGENT_SUB_BUDGET_MIN ? AGENT_SUB_BUDGET_MIN : share;
 }
 
-static const char *sub_stop_of(int rc)
+static const char *sub_stop_of(int rc, const agent_run_loop_result_t *res)
 {
+    if (res->stop_reason)
+        return res->stop_reason;
     return rc == AIRY_EBUDGET ? AIRY_RS_REASON_BUDGET : AIRY_RS_STOP_DONE;
 }
 
@@ -157,9 +162,13 @@ static airy_err_t sub_exec(const char *tool, const char *args, size_t alen, char
     la.model = c->model;
     la.session = c->session;
     la.sink = c->own.emit ? &c->own : NULL;
-    la.rounds = 0; /* 自动续跑：轮次不设上限，由子 run 自身收敛 */
+    la.rounds = AGENT_RUN_ROUNDS_AUTO;
+    la.token_budget = c->budget;
     la.allow_dangerous = (bool)(c->allow_dangerous != 0);
+    la.agent_id = c->agent_id;
+    la.audit_id = c->audit_id;
     la.seq_ext = c->seq;
+    la.ckpt_key = c->ckpt_key;
 
     rc = agent_run_tool_loop(&la, &res);
     c->tokens += res.tokens;
@@ -168,14 +177,30 @@ static airy_err_t sub_exec(const char *tool, const char *args, size_t alen, char
     c->llm_ms += res.llm_ms;
     c->tool_ms += res.tool_ms;
     c->cost += res.cost;
-    c->stop = sub_stop_of(rc);
+    c->stop = sub_stop_of(rc, &res);
     if (res.trace)
         cJSON_Delete(res.trace);
     AIRY_FREE(res.reason);
     AIRY_FREE(res.resume_token);
 
     if (rc == 0 || rc == AIRY_EBUDGET) {
-        if (res.text && res.text[0]) {
+        /* 预算耗尽 ≠ 成功（0.1.21 r49）：旧实现把 EBUDGET 与 0 同等对待，
+         * 半截结论被父模型当成完整结果继续推理，形成「静默截断」。这里
+         * 在正文前加显式标记，让父模型知道内容不完整、需自行收敛或重派。 */
+        static const char kTrunc[] = "[子任务因预算耗尽被截断，以下内容可能不完整]";
+        const char *body = (res.text && res.text[0]) ? res.text : "";
+        if (rc == AIRY_EBUDGET) {
+            size_t n = strlen(kTrunc) + strlen(body) + 2;
+            char *joined = (char *)AIRY_MALLOC(n);
+            if (joined) {
+                snprintf(joined, n, "%s\n%s", kTrunc, body);
+                AIRY_FREE(res.text);
+                *out = joined;
+                *out_len = strlen(joined);
+                return AIRY_SUCCESS;
+            }
+        }
+        if (body[0]) {
             *out = res.text;
             *out_len = strlen(res.text);
             return AIRY_SUCCESS;
@@ -205,16 +230,136 @@ static char *sub_deny(int depth_hit)
     return sub_err("Error: 并行子任务已满，请改为串行推进（max_concurrent=%d）", lim.max_conc);
 }
 
+/* 解析参数并生成子提示词；失败时把可读错误写入 err_out。 */
+static airy_err_t sub_prepare(const agent_sub_req_t *q, char **goal, char **prompt,
+                              uint64_t *budget, char **err_out)
+{
+    cJSON *args = cJSON_Parse(q->args && q->args[0] ? q->args : "{}");
+    const char *raw_goal;
+
+    if (!args) {
+        *err_out = sub_err("Error: %s 参数不是合法 JSON（code: %d）", AGENT_SUB_TOOL, AIRY_EINVAL);
+        return AIRY_EINVAL;
+    }
+    raw_goal = sub_str(args, "goal");
+    if (raw_goal)
+        *goal = AIRY_STRDUP(raw_goal);
+    if (*goal)
+        *prompt = sub_prompt(*goal, sub_str(args, "context"));
+    if (*goal)
+        *budget = sub_budget(args, q->token_cap);
+    cJSON_Delete(args);
+    if (!*goal || !*prompt) {
+        AIRY_FREE(*goal);
+        *goal = NULL;
+        AIRY_FREE(*prompt);
+        *prompt = NULL;
+        *err_out = sub_err("Error: %s 缺少 goal 或分配失败（code: %d）", AGENT_SUB_TOOL,
+                           AIRY_ERR_OUT_OF_MEMORY);
+        return AIRY_EBUSY;
+    }
+    return AIRY_SUCCESS;
+}
+
+/* 深度先于并发：深度超限时不应占用并发槽。 */
+static airy_err_t sub_acquire(agent_sub_out_t *out)
+{
+    if (sub_enter()) {
+        out->text = sub_deny(1);
+        return AIRY_EBUSY;
+    }
+    if (!sub_slot_try()) {
+        out->text = sub_deny(0);
+        sub_leave();
+        return AIRY_EBUSY;
+    }
+    return AIRY_SUCCESS;
+}
+
+static void sub_init_ctx(sub_ctx_t *c, const agent_sub_req_t *q, uint64_t budget)
+{
+    snprintf(c->sub_id, sizeof(c->sub_id), "sub_%llu",
+             (unsigned long long)airy_atomic_fetch_add(&g_sub_seq, 1));
+    c->session = q->session;
+    c->up = q->sink;
+    c->seq = q->seq ? q->seq : &c->local_seq;
+    c->model = q->model;
+    c->run_id = q->run_id;
+    c->sess_id = q->sess_id;
+    /* 子 run 的检查点键必须独立：父子共用 session 时 run_id 相同，工具边界
+     * 检查点会互相覆盖，子任务收尾的 done 还会清掉父 run 的续跑断点。 */
+    snprintf(c->ckpt_key, sizeof(c->ckpt_key), "%s#%s",
+             c->run_id ? c->run_id : (c->sess_id ? c->sess_id : "sub"), c->sub_id);
+    c->agent_id = q->agent_id;
+    c->audit_id = q->audit_id;
+    c->allow_dangerous = q->allow_dangerous;
+    c->depth = sub_depth();
+    c->budget = budget;
+    c->stop = AIRY_RS_STOP_DONE;
+    c->own.emit = sub_emit;
+    c->own.ud = c;
+    /* 并行批次会把同一把互斥量挂在父 sink 上（P1-7）；子 run 自己的帧也
+     * 走这条通道，故继承锁，取序号与写帧在同一临界区内完成。 */
+    c->own.lock = q->sink ? q->sink->lock : NULL;
+}
+
+static void sub_emit_start(sub_ctx_t *c, const char *goal)
+{
+    cJSON *ev = cJSON_CreateObject();
+    if (!ev)
+        return;
+    cJSON_AddStringToObject(ev, AIRY_RS_K_SUB_GOAL, goal);
+    cJSON_AddNumberToObject(ev, AIRY_RS_K_SUB_DEPTH, c->depth);
+    cJSON_AddNumberToObject(ev, AIRY_RS_K_SUB_BUDGET, (double)c->budget);
+    sub_ev(c, AIRY_RS_TYPE_SUBAGENT_START, ev);
+}
+
+/* 一次委派：create → assign（跑子 run）→ collect → destroy。 */
+static airy_err_t sub_delegate(sub_ctx_t *c, char *prompt, char **text)
+{
+    airy_delegate_config_t cfg;
+    airy_err_t derr;
+
+    AIRY_MEMSET(&cfg, 0, sizeof(cfg));
+    cfg.focus_prompt = prompt;
+    cfg.max_depth = sub_limits().max_depth;
+    cfg.max_iterations = 1;
+    cfg.token_budget_ratio = 0.0f;
+    c->task = airy_delegate_create(prompt, &cfg);
+    if (!c->task)
+        return AIRY_ERR_OUT_OF_MEMORY;
+    derr = airy_delegate_assign(c->task, sub_exec, c);
+    airy_delegate_collect(c->task, text, NULL);
+    airy_delegate_destroy(c->task);
+    c->task = NULL;
+    return derr;
+}
+
+/* 失败不是取消：区分终态让客户端知道该换个目标还是该重连。 */
+static const char *sub_end_status(airy_err_t derr, const char *stop)
+{
+    if (derr == AIRY_SUCCESS)
+        return stop;
+    return derr == AIRY_ECANCELLED ? AIRY_RS_STOP_CANCELLED : AIRY_RS_REASON_AGENT;
+}
+
+static void sub_emit_end(sub_ctx_t *c, airy_err_t derr)
+{
+    cJSON *ev = cJSON_CreateObject();
+    if (!ev)
+        return;
+    cJSON_AddStringToObject(ev, AIRY_RS_K_STATUS, sub_end_status(derr, c->stop));
+    cJSON_AddNumberToObject(ev, AIRY_RS_K_SUB_TOKENS, (double)c->tokens);
+    sub_ev(c, AIRY_RS_TYPE_SUBAGENT_END, ev);
+}
+
 int sub_task_run(const agent_sub_req_t *q, agent_sub_out_t *out)
 {
     sub_ctx_t c;
-    airy_delegate_config_t cfg;
-    cJSON *args = NULL;
-    const char *raw_goal = NULL;
     char *goal = NULL;
     char *prompt = NULL;
     char *text = NULL;
-    cJSON *ev;
+    uint64_t budget = 0;
     airy_err_t derr;
 
     if (!q || !out)
@@ -222,89 +367,22 @@ int sub_task_run(const agent_sub_req_t *q, agent_sub_out_t *out)
     AIRY_MEMSET(out, 0, sizeof(*out));
     AIRY_MEMSET(&c, 0, sizeof(c));
 
-    args = cJSON_Parse(q->args && q->args[0] ? q->args : "{}");
-    if (!args) {
-        out->text = sub_err("Error: %s 参数不是合法 JSON（code: %d）", AGENT_SUB_TOOL, AIRY_EINVAL);
-        return AIRY_EINVAL;
-    }
-    raw_goal = sub_str(args, "goal");
-    if (raw_goal)
-        goal = AIRY_STRDUP(raw_goal);
-    if (goal)
-        prompt = sub_prompt(goal, sub_str(args, "context"));
-    if (goal)
-        c.budget = sub_budget(args, q->token_cap);
-    cJSON_Delete(args);
-    if (!goal || !prompt) {
+    derr = sub_prepare(q, &goal, &prompt, &budget, &out->text);
+    if (derr != AIRY_SUCCESS)
+        return derr;
+
+    derr = sub_acquire(out);
+    if (derr != AIRY_SUCCESS) {
         AIRY_FREE(goal);
         AIRY_FREE(prompt);
-        out->text = sub_err("Error: %s 缺少 goal 或分配失败（code: %d）", AGENT_SUB_TOOL,
-                            AIRY_ERR_OUT_OF_MEMORY);
-        return AIRY_EBUSY;
+        return derr;
     }
 
-    if (sub_enter()) {
-        out->text = sub_deny(1);
-        AIRY_FREE(goal);
-        AIRY_FREE(prompt);
-        return AIRY_EBUSY;
-    }
-    if (!sub_slot_try()) {
-        out->text = sub_deny(0);
-        sub_leave();
-        AIRY_FREE(goal);
-        AIRY_FREE(prompt);
-        return AIRY_EBUSY;
-    }
+    sub_init_ctx(&c, q, budget);
+    sub_emit_start(&c, goal);
 
-    snprintf(c.sub_id, sizeof(c.sub_id), "sub_%llu",
-             (unsigned long long)airy_atomic_fetch_add(&g_sub_seq, 1));
-    c.session = q->session;
-    c.up = q->sink;
-    c.seq = q->seq ? q->seq : &c.local_seq;
-    c.model = q->model;
-    c.run_id = q->run_id;
-    c.sess_id = q->sess_id;
-    c.allow_dangerous = q->allow_dangerous;
-    c.depth = sub_depth();
-    c.stop = AIRY_RS_STOP_DONE;
-    c.own.emit = sub_emit;
-    c.own.ud = &c;
-
-    ev = cJSON_CreateObject();
-    if (ev) {
-        cJSON_AddStringToObject(ev, AIRY_RS_K_SUB_GOAL, goal);
-        cJSON_AddNumberToObject(ev, AIRY_RS_K_SUB_DEPTH, c.depth);
-        cJSON_AddNumberToObject(ev, AIRY_RS_K_SUB_BUDGET, (double)c.budget);
-        sub_ev(&c, AIRY_RS_TYPE_SUBAGENT_START, ev);
-    }
-
-    AIRY_MEMSET(&cfg, 0, sizeof(cfg));
-    cfg.focus_prompt = goal;
-    cfg.max_depth = sub_limits().max_depth;
-    cfg.max_iterations = 1;
-    cfg.token_budget_ratio = 0.0f;
-    c.task = airy_delegate_create(prompt, &cfg);
-    if (!c.task) {
-        derr = AIRY_ERR_OUT_OF_MEMORY;
-    } else {
-        derr = airy_delegate_assign(c.task, sub_exec, &c);
-        airy_delegate_collect(c.task, &text, NULL);
-        airy_delegate_destroy(c.task);
-        c.task = NULL;
-    }
-
-    ev = cJSON_CreateObject();
-    if (ev) {
-        /* 失败不是取消：区分终态让客户端知道该换个目标还是该重连。 */
-        const char *st = derr == AIRY_SUCCESS
-                              ? c.stop
-                              : (derr == AIRY_ECANCELLED ? AIRY_RS_STOP_CANCELLED
-                                                         : AIRY_RS_REASON_AGENT);
-        cJSON_AddStringToObject(ev, AIRY_RS_K_STATUS, st);
-        cJSON_AddNumberToObject(ev, AIRY_RS_K_SUB_TOKENS, (double)c.tokens);
-        sub_ev(&c, AIRY_RS_TYPE_SUBAGENT_END, ev);
-    }
+    derr = sub_delegate(&c, prompt, &text);
+    sub_emit_end(&c, derr);
 
     out->tokens = c.tokens;
     out->tokens_in = c.tokens_in;

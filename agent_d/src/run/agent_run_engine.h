@@ -28,11 +28,13 @@
 #include <cjson/cJSON.h>
 
 #include "airy_budget.h"
+#include "cancel_token.h"
+
+/* run_stream 事件通道（sink + v1 信封）：引擎、循环与委派共用 */
+#include "agent_run_evt.h"
 
 /* C-15 统一任务编排入口契约（mode/状态/预算/task 元数据） */
 #include "agent_task_contract.h"
-/* 终态码词表（窄头）：只读终态的旁路不应为此拉入整套引擎契约。 */
-#include "agent_run_rc.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,11 +43,12 @@ extern "C" {
 /* ---- 会话注册表（原 gateway_biz_agent_session.c gw_active_* 迁移） ---- */
 
 #define AGENT_RUN_SESSION_ID_LEN 64
-/* 工具环轮次预算（N-7）：默认续跑至完成，机制不设硬上限。请求参数优先，
- * 其次策略面（AIRY_AGENT_TOOL_ROUNDS）；两者都未给出时 <=0 表示不设上限。
- * 循环只由三种安全阀终止：工具连败熔断、取消、调用方显式轮次上限。
- * 到点不是崩溃：已执行 trace 与中间正文完整移交，并返回 AIRY_EBUDGET +
- * resume_token 供客户端续跑。 */
+/* 工具环轮次策略（N-7）见 agent_run_loop.h：AGENT_RUN_ROUNDS_AUTO 随循环域。 */
+/* token 预算（N-7 第二安全阀）：单次 run 的累计 token 上限。客户端
+ * budget.tokens 优先，其次策略面 AIRY_AGENT_TOKEN_BUDGET（显式 0 = 不限），
+ * 再缺省本值。命中按 AIRY_EBUDGET 收口并下发续跑令牌。 */
+#define AGENT_RUN_TOKENS_DEFAULT 1000000ULL
+#define AGENT_RUN_TOKENS_ENV "AIRY_AGENT_TOKEN_BUDGET"
 /* 续跑令牌上界：只装「原始诉求 + 已完成步骤摘要 + 剩余子目标」，不装全量
  * 历史；二次续跑必须显著小于首次请求体。 */
 #define AGENT_RUN_RESUME_TOKEN_MAX 4096
@@ -54,12 +57,32 @@ extern "C" {
 /* 工具连败熔断：同一次 run 内连败 K 次即终止循环止损；rc 取
  * TOOL_FUSE（终局失败，原因随 response / error 事件通道回传）。 */
 #define AGENT_RUN_TOOL_FAIL_LIMIT 3
+#define AGENT_RUN_RC_TOOL_FUSE 2
 /* 同调用换路（C-14）：同一工具以完全相同参数连续失败达到该次数后，下一次
  * 相同调用由机制层直接拒绝（不计入熔断），工具结果告知模型必须换参数、
  * 换工具或询问用户；trace 以 switch_reason 标注换路原因。 */
 #define AGENT_RUN_TOOL_SWITCH_REPEAT 2
+/* S-2 收敛：编排分支（subagent spawn/invoke）失败同为终局失败，rc 取本值；
+ * 具体原因（阶段 + 契约错误符号）随 response / error 事件通道回传。 */
+#define AGENT_RUN_RC_SUBAGENT_FAIL 3
 /* 轮次预算耗尽不再是内部 rc：统一用 AIRY_EBUDGET(-124)，与 RPC/事件里的
  * error_code 同一事实源；产物与 resume_token 照常移交。 */
+/* 无输出终态（0.1.21 L-9）：rc=0 但终局正文为空。空串不是结果——持久化
+ * 它会让会话历史出现「成功但空白」的轮次，客户端只能靠用户重发；按失败
+ * 回传，使上层可重试或改写提示。 */
+#define AGENT_RUN_RC_EMPTY 6
+/* 完成判据未满足（C-17）：模型自报做完，tool_d verifier 只读复核判定未过。
+ * 与 EMPTY/FUSE 分界：产物存在但不符合判据，属确定性失败——原样重试无意义，
+ * 必须按逐项证据修复产物后重新提交（next_action=adjust）。 */
+#define AGENT_RUN_RC_UNMET 7
+/* 判据无法取证（C-17 回退）：verifier 连续不可达，复核未能执行。既非通过
+ * 也非失败，状态记为 unverified，不得显示 completed。 */
+#define AGENT_RUN_RC_UNVERIFIED 8
+/* LLM 上游失败（0.1.22 D-10 收口）：complete_stream 传输失败或 'E' 帧携带
+ * 非零错误码。此前与内部错误共用 -1，终态只能兜底成「tool loop exhausted
+ * or LLM service error」，客户端无法区分「服务不可达 / 鉴权失败 / 超时」，
+ * 一律渲染为「未知错误」。独立 rc 使失败语义可分类，明细经 fail_msg 透传。 */
+#define AGENT_RUN_RC_LLM_FAIL 9
 /* 流式 LLM 调用的双窗口：TIMEOUT_MS 是相邻两段数据之间的最大沉默时间
  * （每收一段即重置），TOTAL_MS 是整条流的硬上限。只有前者会把持续吐 token
  * 的长推理在 90s 处腰斩——那是「卡住后报错」的直接来源。
@@ -87,6 +110,9 @@ typedef struct agent_run_session_s {
      * 落账与 task_state 帧都要带，否则无法区分用户取消与关机取消。 */
     char cancel_by[AGENT_RUN_SESSION_ID_LEN];
     uint64_t cancel_at_ms;
+    /* R11：取消下探到在途调用。cancelled 只挡住下一轮，工具调用本身阻塞在
+     * RPC 上，必须由令牌把取消送进等待循环，否则取消要等到工具预算耗尽。 */
+    airy_cancel_token_t cancel;
     struct agent_run_session_s *next;
 } agent_run_session_t;
 
@@ -109,18 +135,6 @@ const char *run_rc_msg(int rc);
 /* ---- run 引擎主入口（原 gateway handle_agent_run 迁移） ---- */
 
 /**
- * @brief run_stream 事件推送 sink（M1-1d 协议先行）。
- *
- * 引擎在 run_start / plan / tool_start / tool_end / token_delta /
- * message / run_end / error 节点调用 emit，把结构化事件信封推送出去。
- * emit 回调不得阻塞（写 socket 失败即丢弃）；ud 为回调上下文。
- */
-typedef struct {
-    void (*emit)(const char *type, cJSON *data, void *ud);
-    void *ud;
-} agent_run_event_sink_t;
-
-/**
  * @brief 执行一次 agent.run（同步阻塞，事件驱动并发客户端下每请求一线程）。
  *
  * @param prompt       用户输入（非空）
@@ -130,7 +144,7 @@ typedef struct {
  * @param agent_spec   params.agent 对象（可 NULL；存在时走编排分支）
  * @param agent_file   params.agent_file 路径（可 NULL；回退构建 spec）
  * @param session_id   调用方预分配会话 ID（可 NULL；为空则引擎生成）
- * @param rounds       工具环轮次预算（<=0 不设上限，续跑至完成）
+ * @param rounds       工具环轮次预算（<=0 不设上限，交策略解析；N-7）
  * @param resume_token 续跑令牌（可 NULL；非空时忽略 prompt/history 的全量重放）
  * @param task         task.submit 元数据（可 NULL；非 NULL 时 run_id 取
  *                     task_id，事件与结果附带 mode/plan 字段，并按

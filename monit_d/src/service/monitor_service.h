@@ -125,6 +125,27 @@ int monitor_service_destroy(monitor_service_t *service);
 int monitor_service_record_metric(monitor_service_t *service, const metric_info_t *metric);
 
 /**
+ * @brief Record a log entry (ring buffer, capped at MAX_LOG_ENTRIES).
+ * @param service Service handle
+ * @param log Log info (strings are copied)
+ * @return 0 on success, non-zero error code
+ */
+int monit_svc_record_log(monitor_service_t *service, const log_info_t *log);
+
+/**
+ * @brief Run configured periodic work (health/log/alert) when due.
+ * @param service Service handle
+ */
+void monit_svc_tick(monitor_service_t *service);
+
+/**
+ * @brief Get the immutable runtime config (intervals, paths, toggles).
+ * @param service Service handle
+ * @return Read-only config pointer, or NULL when @p service is NULL
+ */
+const monitor_config_t *monit_svc_config(const monitor_service_t *service);
+
+/**
  * @brief Trigger an alert.
  * @param service Service handle
  * @param alert Alert info
@@ -215,6 +236,38 @@ typedef struct {
     double cpu_usage;
 } agent_trace_point_t;
 
+/** @brief Loop-detection config.
+ *
+ *  resource_threshold 保留为配置项，但当前采样点不采集资源用量
+ *  （agent_trace_point_t.memory_usage/cpu_usage 恒为 0），RESOURCE_BASED
+ *  模式在启动轨迹时会显式告警并退化为不检测，不做伪判定。
+ *  原 enable_auto_recovery 无任何恢复实现可挂接，已删除避免“配了不生效”。
+ */
+typedef struct {
+    loop_detection_mode_t mode;
+    uint64_t max_execution_time_ms; /**< 0 = 不启用时间判据 */
+    size_t max_loop_iterations;
+    size_t pattern_window_size;
+    double resource_threshold;
+    bool enable_alerting;
+} loop_detection_config_t;
+
+/** @brief 模式重复率判定阈值默认值：窗口内重复点对占比超过它即判为循环。 */
+#define MONITOR_DEFAULT_LOOP_THRESHOLD 0.5
+
+/** @brief Default loop-detection config.
+ *
+ *  时间判据默认关闭（0）：30s 级别的时间阈值会把正常长任务误判为循环，
+ *  需要时间判据的调用方须显式设置 max_execution_time_ms。
+ */
+#define LOOP_DETECTION_CONFIG_DEFAULT \
+    {.mode = LOOP_DETECTION_HYBRID,   \
+     .max_execution_time_ms = 0,      \
+     .max_loop_iterations = 1000,     \
+     .pattern_window_size = 10,       \
+     .resource_threshold = 0.9,       \
+     .enable_alerting = true}
+
 /** @brief Agent execution trace. */
 typedef struct {
     char *agent_id; /**< Agent ID */
@@ -229,6 +282,10 @@ typedef struct {
     agent_trace_point_t *trace_points;
     size_t trace_point_count;
     size_t trace_point_capacity;
+    /** update 路径累计的状态推进次数。迭代上限判据必须用它而不是
+     *  trace_point_count：后者在容量（MONITOR_TRACE_POINT_CAPACITY）处
+     *  封顶，默认 max_loop_iterations=1000 永远达不到。 */
+    uint64_t iteration_count;
     size_t loop_detection_count;
     bool is_suspected_loop;
     bool loop_detected;
@@ -236,28 +293,10 @@ typedef struct {
     char **locations;
     uint64_t *location_times;
     size_t location_count;
+    /** 该轨迹生效的循环检测配置（start 时从入参复制或填默认，见
+     *  service_agent_trace.c）；update 路径据此逐点检测。 */
+    loop_detection_config_t loop_config;
 } agent_execution_trace_t;
-
-/** @brief Loop-detection config. */
-typedef struct {
-    loop_detection_mode_t mode;
-    uint64_t max_execution_time_ms;
-    size_t max_loop_iterations;
-    size_t pattern_window_size;
-    double resource_threshold;
-    bool enable_auto_recovery;
-    bool enable_alerting;
-} loop_detection_config_t;
-
-/** @brief Default loop-detection config. */
-#define LOOP_DETECTION_CONFIG_DEFAULT \
-    {.mode = LOOP_DETECTION_HYBRID,   \
-     .max_execution_time_ms = 30000,  \
-     .max_loop_iterations = 1000,     \
-     .pattern_window_size = 10,       \
-     .resource_threshold = 0.9,       \
-     .enable_auto_recovery = true,    \
-     .enable_alerting = true}
 
 /**
  * @brief Start monitoring an agent execution.
@@ -331,5 +370,40 @@ int monitor_service_export_agent_trace(monitor_service_t *service, agent_executi
  * @return 0 on success, non-zero error code
  */
 int monitor_service_get_active_agents(monitor_service_t *service, char ***agent_ids, size_t *count);
+
+/** @brief 活跃轨迹表的查表操作类别（monit_trace_apply）。 */
+typedef enum {
+    MONIT_TRACE_OP_UPDATE = 0, /**< 推进状态 */
+    MONIT_TRACE_OP_END,        /**< 结束并释放句柄 */
+    MONIT_TRACE_OP_EXPORT      /**< 导出轨迹数据 */
+} monit_trace_op_t;
+
+/**
+ * @brief 登记一个刚 start 的轨迹句柄（RPC 用薄封装）。
+ *
+ * @param service Monitoring-service handle
+ * @param trace start 返回的轨迹句柄
+ * @return AIRY_SUCCESS；AIRY_ERR_INVALID_PARAM 参数非法；AIRY_ENOMEM 活跃表满
+ */
+int monit_trace_add(monitor_service_t *service, agent_execution_trace_t *trace);
+
+/**
+ * @brief 按 trace_id 查表并原子化执行操作（查找与调用同一临界区，无 TOCTOU）。
+ *
+ * UPDATE/EXPORT 在 trace_lock 内直接调用（被调方不再取该锁）；END 先在锁内
+ * 摘除槽位再解锁调用（end 自身取 trace_lock，且在锁外调用避免死锁）。
+ *
+ * @param service Monitoring-service handle
+ * @param trace_id 轨迹 ID
+ * @param op 操作类别
+ * @param state 目标状态（UPDATE/END 使用）
+ * @param arg UPDATE 的 location / EXPORT 的 format / END 忽略
+ * @param data EXPORT 输出参数，导出数据（调用方 AIRY_FREE）
+ * @param size EXPORT 输出参数，数据长度
+ * @return AIRY_SUCCESS；AIRY_ERR_NOT_FOUND 无匹配活跃轨迹；
+ *         AIRY_ERR_INVALID_PARAM 参数非法
+ */
+int monit_trace_apply(monitor_service_t *service, const char *trace_id, monit_trace_op_t op,
+                      int state, const char *arg, char **data, size_t *size);
 
 #endif /* AIRY_RT_MONITOR_SERVICE_H */

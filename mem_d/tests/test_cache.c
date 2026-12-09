@@ -410,7 +410,7 @@ static void test_admit_gate(void)
 
     assert(mem_cache_admit("explain how quicksort works") == 1);
     assert(mem_cache_admit("api_key=sk-abc123") == 0);
-    assert(mem_cache_admit("please read /home/spharx/.ssh/id_rsa") == 0);
+    assert(mem_cache_admit("please read /home/dev/.ssh/id_rsa") == 0);
     assert(mem_cache_admit("token: bearer abcdef") == 0);
     assert(mem_cache_admit(NULL) == 0);
     assert(mem_cache_admit("") == 0);

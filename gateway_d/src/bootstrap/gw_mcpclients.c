@@ -194,6 +194,39 @@ static int mcp_client_register(gw_mcp_server_t *mcp, gw_mcp_client_ctx_t *ctx)
  * table with the "<client>_<tool>" prefix (exec_fn forwards external calls).
  * Connect/fetch failures only warn and do not block gateway startup.
  */
+/* 单条外部 MCP 客户端：连通 -> tools/list 注册。成功返回 1 且计数已加，
+ * 失败（缺 name、连不上、注册失败）返回 0，均只告警不阻塞启动。 */
+static int gw_mcp_client_add(gw_mcp_server_t *mcp, cJSON *item)
+{
+    cJSON *jname = cJSON_GetObjectItem(item, "name");
+    if (!cJSON_IsString(jname) || !jname->valuestring || !jname->valuestring[0]) {
+        SVC_LOG_WARN("P2-4: mcp client entry missing 'name', skipped");
+        return 0;
+    }
+
+    gw_mcp_client_ctx_t *ctx = &g_mcp_clients[g_mcp_client_count];
+    AIRY_STRNCPY_TERM(ctx->name, jname->valuestring, sizeof(ctx->name));
+    const char *transport = "stdio";
+    cJSON *jtype = cJSON_GetObjectItem(item, "type");
+    if (cJSON_IsString(jtype) && jtype->valuestring)
+        transport = jtype->valuestring;
+
+    if (client_connect(item, ctx, transport) != 0)
+        return 0;
+
+    int registered = mcp_client_register(mcp, ctx);
+    if (registered < 0) {
+        mcp_client_disconnect(ctx->client);
+        ctx->client = NULL;
+        return 0;
+    }
+    SVC_LOG_INFO("P2-4: external MCP client '%s' connected (transport=%s), "
+                 "%d tools registered",
+                 ctx->name, transport, registered);
+    g_mcp_client_count++;
+    return 1;
+}
+
 void gw_mcp_clients_setup(gw_mcp_server_t *mcp)
 {
     if (!mcp)
@@ -213,37 +246,21 @@ void gw_mcp_clients_setup(gw_mcp_server_t *mcp)
     }
 
     cJSON *item = NULL;
+    size_t over = 0; /* 容量外条目：循环走完再一次性告警，避免逐条刷屏 */
     cJSON_ArrayForEach(item, root)
     {
-        if (g_mcp_client_count >= GW_MCP_CLIENTS_MAX)
-            break;
-        cJSON *jname = cJSON_GetObjectItem(item, "name");
-        if (!cJSON_IsString(jname) || !jname->valuestring || !jname->valuestring[0]) {
-            SVC_LOG_WARN("P2-4: mcp client entry missing 'name', skipped");
+        if (g_mcp_client_count >= GW_MCP_CLIENTS_MAX) {
+            over++;
             continue;
         }
-
-        gw_mcp_client_ctx_t *ctx = &g_mcp_clients[g_mcp_client_count];
-        AIRY_STRNCPY_TERM(ctx->name, jname->valuestring, sizeof(ctx->name));
-        const char *transport = "stdio";
-        cJSON *jtype = cJSON_GetObjectItem(item, "type");
-        if (cJSON_IsString(jtype) && jtype->valuestring)
-            transport = jtype->valuestring;
-
-        if (client_connect(item, ctx, transport) != 0)
-            continue;
-
-        int registered = mcp_client_register(mcp, ctx);
-        if (registered < 0) {
-            mcp_client_disconnect(ctx->client);
-            ctx->client = NULL;
-            continue;
-        }
-        SVC_LOG_INFO("P2-4: external MCP client '%s' connected (transport=%s), "
-                     "%d tools registered",
-                     ctx->name, transport, registered);
-        g_mcp_client_count++;
+        gw_mcp_client_add(mcp, item);
     }
+
+    if (over)
+        SVC_LOG_WARN("P2-4: external MCP client table is full (%d), %zu "
+                     "configured entries not connected; raise "
+                     "GW_MCP_CLIENTS_MAX or split the config",
+                     GW_MCP_CLIENTS_MAX, over);
 
     cJSON_Delete(root);
 }

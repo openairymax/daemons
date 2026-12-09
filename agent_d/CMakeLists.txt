@@ -18,17 +18,19 @@ set(DAEMON_COMMON_INCLUDE_DIR ${DAEMON_COMMON_DIR}/include)
 
 set(COMMONS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../commons)
 set(COMMONS_INCLUDE_DIR ${COMMONS_DIR})
-
-# N-8 子代理委派：委派原语来自 coreloopthree（airy_delegate.h）
+# 委派原语（N-8）：airy_delegate.h 为 coreloopthree 公共契约头，其内部
+# 引 airy_rt.h（corekern）。二者均非 commons 面，须显式补目录（sched_d
+# 同型先例：atoms 的 include 面只对显式消费者开放）。
 set(ATOMS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../atoms)
-set(CORELOOP_INCLUDE_DIR ${ATOMS_DIR}/coreloopthree/include)
 
 # ==================== Agent 服务静态库 ====================
 # service 域独立静态库，供 agent_d 可执行文件与单元测试共用，
 # 消除桩函数依赖。排除 main.c（含 main()）。
 set(AGENT_SERVICE_SOURCES
     src/service/service.c
-    src/service/service_child.c   # Agent 服务-子进程通信域
+    src/service/service_child.c        # Agent 服务-子进程域（跨平台公共部分）
+    src/service/service_child_posix.c  # Agent 服务-子进程 fork/pipe 传输
+    src/service/service_child_win.c    # Agent 服务-子进程 CreateProcess/Job 传输
     src/service/service_spawn.c   # Agent 服务-spawn 域
     src/service/service_invoke.c  # Agent 服务-调用/会话域
     src/service/service_stats.c   # Agent 服务-状态/统计域
@@ -143,20 +145,22 @@ target_include_directories(agent_d PRIVATE
     ${COMMONS_INCLUDE_DIR}/utils/ipc
     ${COMMONS_INCLUDE_DIR}/utils/ds
     ${ATOMS_DIR}/corekern/include
-    ${CORELOOP_INCLUDE_DIR}
+    ${ATOMS_DIR}/coreloopthree/include
     ${CJSON_INCLUDE_DIRS}
 )
 
 target_link_libraries(agent_d PRIVATE
     airy_agent_service
     airy_core # WS-8 8.4.1: corekern link for airy_init() in main.c
-    airy_coreloopthree # N-8: 子代理委派原语（airy_delegate）
     airy_common
     Threads::Threads
     airy_platform_libs
 )
 # 0.1.19 §254b: boot 接线 vault 策略单元（daemon_dome_init_pep/_cleanup 符号面）
 target_link_libraries(agent_d PRIVATE airy_security_dome)
+# N-8：委派生命周期（create/assign/collect/cancel）走 coreloopthree 的
+# delegate 原语；静态归档只拉 delegate.o，不再在 daemon 内复制一份状态机。
+target_link_libraries(agent_d PRIVATE airy_coreloopthree)
 
 if(NOT MSVC)
 target_compile_options(agent_d PRIVATE

@@ -11,9 +11,13 @@
  */
 
 #include "airy_memory.h"
+#include "alert_manager.h"
 #include "daemon_errors.h"
 #include "daemon_platform_ext.h"
+#include "mem.h"
 #include "monitor_service_internal.h"
+#include "oom_handler.h"
+#include "safe_string_utils.h"
 #include "svc_logger.h"
 
 #include <stdio.h>
@@ -56,10 +60,66 @@ int monitor_service_record_metric(monitor_service_t *service, const metric_info_
     return AIRY_SUCCESS;
 }
 
+int monit_svc_record_log(monitor_service_t *service, const log_info_t *log)
+{
+    if (!service || !log || !log->message) {
+        return AIRY_ERR_INVALID_PARAM;
+    }
+
+    airy_mtx_lock(&service->log_lock);
+
+    size_t idx = service->log_write_idx;
+    log_entry_t *entry = &service->logs[idx];
+    /* Reuse the slot: release the entry it is about to overwrite. */
+    AIRY_FREE(entry->message);
+    AIRY_FREE(entry->service_name);
+    AIRY_FREE(entry->file);
+    AIRY_FREE(entry->function);
+    entry->message = AIRY_STRDUP(log->message);
+    entry->service_name = log->service_name ? AIRY_STRDUP(log->service_name) : NULL;
+    entry->file = log->file ? AIRY_STRDUP(log->file) : NULL;
+    entry->function = log->function ? AIRY_STRDUP(log->function) : NULL;
+    if (!entry->message) {
+        AIRY_FREE(entry->service_name);
+        AIRY_FREE(entry->file);
+        AIRY_FREE(entry->function);
+        entry->service_name = NULL;
+        entry->file = NULL;
+        entry->function = NULL;
+        airy_mtx_unlock(&service->log_lock);
+        return AIRY_ENOMEM;
+    }
+    entry->level = log->level;
+    entry->line = log->line;
+    entry->timestamp = log->timestamp ? log->timestamp : airy_time_wall_ms();
+
+    service->log_write_idx = (idx + 1) % MAX_LOG_ENTRIES;
+    if (service->log_count < MAX_LOG_ENTRIES) {
+        service->log_count++;
+    }
+
+    airy_mtx_unlock(&service->log_lock);
+    return AIRY_SUCCESS;
+}
+
 int monitor_service_trigger_alert(monitor_service_t *service, const alert_info_t *alert)
 {
     if (!service || !alert) {
         return AIRY_ERR_INVALID_PARAM;
+    }
+
+    if (!service->config.enable_alerting) {
+        /* Alerting disabled: do not enqueue an alert, but keep an audit trail
+         * in the log ring so the event is still observable. */
+        log_info_t log = {0};
+        log.level = (alert->level >= ALERT_LEVEL_ERROR) ? LOG_LEVEL_ERROR : LOG_LEVEL_WARN;
+        log.message = alert->message;
+        log.service_name = alert->service_name;
+        log.timestamp = alert->timestamp;
+        (void)monit_svc_record_log(service, &log);
+        SVC_LOG_WARN("Alert suppressed (enable_alerting=false): %s",
+                     alert->message ? alert->message : "N/A");
+        return AIRY_SUCCESS;
     }
 
     airy_mtx_lock(&service->alert_lock);
@@ -266,19 +326,20 @@ int monitor_service_generate_report(monitor_service_t *service, char **report)
     }
 
     size_t pos = 0;
-    pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos,
-                    "=== AgentRT Monitor Report ===\n"
-                    "Generated at: %llu\n\n",
-                    (unsigned long long)airy_time_wall_ms());
+    pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos,
+                          "=== AgentRT Monitor Report ===\n"
+                          "Generated at: %llu\n\n",
+                          (unsigned long long)airy_time_wall_ms());
 
     airy_mtx_lock(&service->metric_lock);
-    pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "--- Metrics (%zu recorded) ---\n",
-                    service->metric_cache_count);
+    pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos, "--- Metrics (%zu recorded) ---\n",
+                          service->metric_cache_count);
     for (size_t i = 0; i < service->metric_cache_count && pos < MAX_REPORT_SIZE - 256; i++) {
         metric_info_t *m = service->metric_cache[i];
         if (m && m->name) {
-            pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "  %s: %.4f (type=%d, ts=%llu)\n",
-                            m->name, m->value, m->type, (unsigned long long)m->timestamp);
+            pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos,
+                                  "  %s: %.4f (type=%d, ts=%llu)\n", m->name, m->value, m->type,
+                                  (unsigned long long)m->timestamp);
         }
     }
     airy_mtx_unlock(&service->metric_lock);
@@ -289,34 +350,177 @@ int monitor_service_generate_report(monitor_service_t *service, char **report)
         if (!service->alerts[i].is_resolved)
             unresolved++;
     }
-    pos +=
-        snprintf(buf + pos, MAX_REPORT_SIZE - pos, "\n--- Alerts (%zu total, %zu unresolved) ---\n",
-                 service->alert_count, unresolved);
+    pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos,
+                          "\n--- Alerts (%zu total, %zu unresolved) ---\n",
+                          service->alert_count, unresolved);
     const char *level_str[] = {"INFO", "WARNING", "ERROR", "CRITICAL"};
     for (size_t i = 0; i < service->alert_count && pos < MAX_REPORT_SIZE - 256; i++) {
         alert_entry_t *a = &service->alerts[i];
-        pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "  [%s] %s: %s%s\n",
-                        level_str[a->level < ALERT_LEVEL_COUNT ? a->level : 0],
-                        a->alert_id ? a->alert_id : "N/A", a->message ? a->message : "N/A",
-                        a->is_resolved ? " (resolved)" : "");
+        pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos, "  [%s] %s: %s%s\n",
+                              level_str[a->level < ALERT_LEVEL_COUNT ? a->level : 0],
+                              a->alert_id ? a->alert_id : "N/A",
+                              a->message ? a->message : "N/A",
+                              a->is_resolved ? " (resolved)" : "");
     }
     airy_mtx_unlock(&service->alert_lock);
 
     airy_mtx_lock(&service->trace_lock);
-    pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "\n--- Traces (%zu recorded) ---\n",
-                    service->trace_count);
+    pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos, "\n--- Traces (%zu recorded) ---\n",
+                          service->trace_count);
     for (size_t i = 0; i < service->trace_count && pos < MAX_REPORT_SIZE - 256; i++) {
         trace_entry_t *t = &service->traces[i];
-        pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "  %s: %s (status=%d, duration=%llums)\n",
-                        t->trace_id ? t->trace_id : "N/A",
-                        t->operation_name ? t->operation_name : "N/A", t->status,
-                        (unsigned long long)(t->end_time - t->start_time));
+        pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos,
+                              "  %s: %s (status=%d, duration=%llums)\n",
+                              t->trace_id ? t->trace_id : "N/A",
+                              t->operation_name ? t->operation_name : "N/A", t->status,
+                              (unsigned long long)(t->end_time - t->start_time));
     }
     airy_mtx_unlock(&service->trace_lock);
 
-    pos += snprintf(buf + pos, MAX_REPORT_SIZE - pos, "\n--- Logs (%zu entries) ---\n",
-                    service->log_count);
+    pos = safe_fmt_append(buf, MAX_REPORT_SIZE, pos, "\n--- Logs (%zu entries) ---\n",
+                          service->log_count);
 
     *report = buf;
     return AIRY_SUCCESS;
+}
+
+/* Append the buffered remote logs to log_file_path and drain only after a
+ * complete write. A short/failed write keeps the entries in the ring and
+ * reports a WARN; the next flush retries (at worst duplicating the prefix). */
+static void monit_flush_logs(monitor_service_t *service)
+{
+    const char *path = service->config.log_file_path;
+    if (!path || !path[0]) {
+        return;
+    }
+
+    airy_mtx_lock(&service->log_lock);
+    size_t pending = service->log_count;
+    if (pending == 0) {
+        airy_mtx_unlock(&service->log_lock);
+        return;
+    }
+
+    FILE *f = fopen(path, "a");
+    if (!f) {
+        airy_mtx_unlock(&service->log_lock);
+        SVC_LOG_WARN("monit log flush: open %s failed, %zu entries retained", path, pending);
+        return;
+    }
+
+    size_t start = (service->log_write_idx + MAX_LOG_ENTRIES - pending) % MAX_LOG_ENTRIES;
+    size_t written = 0;
+    bool failed = false;
+    for (size_t i = 0; i < pending; i++) {
+        log_entry_t *e = &service->logs[(start + i) % MAX_LOG_ENTRIES];
+        if (!e->message) {
+            written++;
+            continue;
+        }
+        int rc = fprintf(f, "[%llu] level=%d svc=%s %s:%d %s\n",
+                         (unsigned long long)e->timestamp, (int)e->level,
+                         e->service_name ? e->service_name : "-",
+                         e->file ? e->file : "-", e->line, e->message);
+        if (rc < 0) {
+            failed = true;
+            break;
+        }
+        written++;
+    }
+    if (fclose(f) != 0) {
+        failed = true;
+    }
+
+    if (failed) {
+        SVC_LOG_WARN("monit log flush: %s incomplete (%zu/%zu), entries retained", path, written,
+                     pending);
+        airy_mtx_unlock(&service->log_lock);
+        return;
+    }
+
+    for (size_t i = 0; i < pending; i++) {
+        log_entry_t *e = &service->logs[(start + i) % MAX_LOG_ENTRIES];
+        AIRY_FREE(e->message);
+        AIRY_FREE(e->service_name);
+        AIRY_FREE(e->file);
+        AIRY_FREE(e->function);
+        e->message = NULL;
+        e->service_name = NULL;
+        e->file = NULL;
+        e->function = NULL;
+    }
+    service->log_count = 0;
+    service->log_write_idx = 0;
+    airy_mtx_unlock(&service->log_lock);
+
+    SVC_LOG_INFO("monit log flush: %zu entries written to %s", pending, path);
+}
+
+void monit_svc_tick(monitor_service_t *service)
+{
+    if (!service || !service->initialized) {
+        return;
+    }
+
+    const monitor_config_t *cfg = &service->config;
+    uint64_t now = airy_time_wall_ms();
+
+    if (cfg->health_check_interval_ms &&
+        now - service->last_health_ms >= cfg->health_check_interval_ms) {
+        service->last_health_ms = now;
+        health_check_result_t *hr = NULL;
+        if (monitor_service_health_check(service, "monit_d", &hr) == AIRY_SUCCESS && hr) {
+            if (!hr->is_healthy) {
+                SVC_LOG_WARN("monit health check: unhealthy (%s)",
+                             hr->status_message ? hr->status_message : "unknown");
+            }
+            AIRY_FREE(hr->service_name);
+            AIRY_FREE(hr->status_message);
+            AIRY_FREE(hr);
+        }
+    }
+
+    if (cfg->log_flush_interval_ms &&
+        now - service->last_log_flush_ms >= cfg->log_flush_interval_ms) {
+        service->last_log_flush_ms = now;
+        monit_flush_logs(service);
+    }
+
+    if (cfg->alert_check_interval_ms &&
+        now - service->last_alert_ms >= cfg->alert_check_interval_ms) {
+        service->last_alert_ms = now;
+        airy_mtx_lock(&service->alert_lock);
+        size_t unresolved = 0;
+        for (size_t i = 0; i < service->alert_count; i++) {
+            if (!service->alerts[i].is_resolved) {
+                unresolved++;
+            }
+        }
+        airy_mtx_unlock(&service->alert_lock);
+        /* O-80：告警规则周期评估进入生产 tick。此前 am_init 已装配但
+         * am_evaluate_all 全仓零调用，规则永不触发。评估失败不阻断
+         * 巡检（下一周期重试），但需留痕。
+         * 指标喂入（断链另一半）：进程内 heap 占比与 OOM 压力级，
+         * 此前 am_record_metric 全仓零生产调用，规则同样永不触发。
+         * O-57 残留收口：enable_alerting 开关必须真实门控告警引擎
+         * 路径——关闭时不喂入指标、不评估规则（daemon_boot 预装的
+         * 默认规则呈休眠态），仅保留未决告警的盘点留痕。 */
+        if (cfg->enable_alerting) {
+            size_t mem_total = 0, mem_used = 0, mem_peak = 0;
+            airy_mem_stats(&mem_total, &mem_used, &mem_peak);
+            am_record_metric("mem.heap_ratio",
+                             mem_total > 0 ? (double)mem_used / (double)mem_total : 0.0);
+            am_record_metric("oom.pressure_level", (double)airy_oom_get_pressure());
+            /* 返回值是本轮触发的规则数（>= 0），不是错误码：此前 `!= 0` 即
+             * 记「rule evaluation failed」，任何告警触发都附带一条假的
+             * 失败告警。 */
+            int triggered = am_evaluate_all();
+            if (triggered > 0) {
+                SVC_LOG_INFO("monit alert check: %d rule(s) triggered", triggered);
+            }
+        }
+        if (unresolved > 0) {
+            SVC_LOG_WARN("monit alert check: %zu unresolved alerts", unresolved);
+        }
+    }
 }

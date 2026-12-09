@@ -40,6 +40,7 @@
 #include "airy_memory.h"
 #include "error.h"
 #include "platform_misc.h"
+#include "daemon_platform_ext.h"
 
 #include <cjson/cJSON.h>
 
@@ -160,28 +161,18 @@ static void rpc_close_fd(int fd)
  */
 static int rpc_connect(const char *socket_path)
 {
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    /* 地址填充与超长判定收敛在 commons/platform；此处只保留日志与哨兵语义。 */
+    int fd = (int)airy_sock_conn_unix(socket_path, 0);
     if (fd < 0) {
-        SVC_LOG_ERROR("rpc_connect: socket() failed: %s", strerror(errno));
-        return -1;
-    }
-
-    struct sockaddr_un addr;
-    __builtin_memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    /* Use __builtin_strncpy to avoid the compile-time error from BAN-211/235
-     * banning strncpy (same policy as daemons/common/src/platform_compat.c) */
-    __builtin_strncpy(addr.sun_path, socket_path, sizeof(addr.sun_path) - 1);
-
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        int saved_errno = errno;
-        close(fd);
-        /* Return a plain negative sentinel, NOT a negated AIRY_ERR_* code:
-         * error codes are already negative (e.g. AIRY_ERR_NOT_FOUND = -6),
-         * so negating them yields a positive value that callers misread as
-         * a valid fd and send() on it (misleading "send failed" reports). */
-        SVC_LOG_ERROR("rpc_connect: connect(%s) failed: %s", socket_path,
-                      strerror(saved_errno));
+        if (errno == ENAMETOOLONG) {
+            SVC_LOG_ERROR("rpc_connect: socket path too long: %s", socket_path);
+        } else {
+            /* Return a plain negative sentinel, NOT a negated AIRY_ERR_* code:
+             * error codes are already negative (e.g. AIRY_ERR_NOT_FOUND = -6),
+             * so negating them yields a positive value that callers misread as
+             * a valid fd and send() on it (misleading "send failed" reports). */
+            SVC_LOG_ERROR("rpc_connect: connect(%s) failed: %s", socket_path, strerror(errno));
+        }
         return -1;
     }
     return fd;
@@ -226,44 +217,18 @@ static int rpc_send_raw(int fd, const void *buf, int len)
 
 /* Windows daemon IPC：daemon 统一走 TCP 回环（见 daemon_main.h
  * DAEMON_DECLARE_COMMON / parse_args）。socket_path 参数约定为
- * "host:port"（如 "127.0.0.1:8086"），与 gateway 的 AIRY_LLM_TCP_ADDR/PORT
- * 约定一致；CLI/gateway 在 Windows 下传入 TCP 端点。 */
+ * "host:port"（如 "127.0.0.1:8086"），由调用方（CLI 等）在 Windows
+ * 下传入 TCP 端点；守护端点契约见 gateway README（不读 AIRY_LLM_*，
+ * O-13 文档对齐）。 */
 
 /** @brief 解析 "host:port" 并 TCP connect，返回 SOCKET（int）或 -1。 */
 static int rpc_connect(const char *socket_path)
 {
-    char host[128];
-    char port_str[16];
-    const char *colon = socket_path ? strrchr(socket_path, ':') : NULL;
-    if (!colon || colon == socket_path || (size_t)(colon - socket_path) >= sizeof(host) ||
-        strlen(colon + 1) >= sizeof(port_str)) {
-        SVC_LOG_ERROR("rpc_connect: invalid TCP endpoint '%s'", socket_path ? socket_path : "");
-        return -1;
-    }
-    size_t host_len = (size_t)(colon - socket_path);
-    __builtin_memcpy(host, socket_path, host_len);
-    host[host_len] = '\0';
-    strcpy(port_str, colon + 1);
-    uint16_t port = (uint16_t)atoi(port_str);
-    if (port == 0) {
-        SVC_LOG_ERROR("rpc_connect: invalid port in '%s'", socket_path);
-        return -1;
-    }
+    airy_sock_t fd = airy_sock_conn_ep(socket_path, 0);
 
-    SOCKET fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd == INVALID_SOCKET)
-        return -1;
-
-    struct sockaddr_in addr;
-    __builtin_memset(&addr, 0, sizeof(addr));
-    addr.sin_family = AF_INET;
-    addr.sin_port = htons(port);
-    if (inet_pton(AF_INET, host, &addr.sin_addr) <= 0) {
-        addr.sin_addr.s_addr = INADDR_LOOPBACK;
-    }
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        SVC_LOG_ERROR("rpc_connect: connect(%s) failed: %d", socket_path, WSAGetLastError());
-        closesocket(fd);
+    if (fd == AIRY_INVALID_SOCKET) {
+        SVC_LOG_ERROR("rpc_connect: connect(%s) failed: %d", socket_path ? socket_path : "",
+                      WSAGetLastError());
         return -1;
     }
     return (int)fd;

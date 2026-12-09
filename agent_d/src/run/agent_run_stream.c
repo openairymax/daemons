@@ -136,24 +136,25 @@ static void run_take_usage(agent_stream_t *st)
 }
 
 /* 'E'：整条流失败。丢弃已聚合的正文/思考/工具，避免调用方把部分内容
- * 当作可用回复（与 coreloopthree 同一语义）。 */
+ * 当作可用回复（与 coreloopthree 同一语义）。
+ *
+ * L-8：信封 code 只是 JSON-RPC 协议码（-32603 / -32602），真实上游错误码
+ * 在 error.data.err（ErrorModel v1）。两码分开保存：协议码决定文案归因，
+ * 真实码决定可重试性（传输/瞬时 vs 配置类）。 */
 static void run_take_error(agent_stream_t *st)
 {
     cJSON *root = cJSON_Parse(st->frame);
     cJSON *err = root ? cJSON_GetObjectItem(root, "error") : NULL;
     cJSON *code = err ? cJSON_GetObjectItem(err, "code") : NULL;
     cJSON *msg = err ? cJSON_GetObjectItem(err, "message") : NULL;
+    cJSON *data = err ? cJSON_GetObjectItem(err, "data") : NULL;
+    airy_err_t real = 0;
+
     st->error_code = cJSON_IsNumber(code) ? code->valueint : -32602;
-    st->error_class = (int)airy_err_class_of(st->error_code);
-    /* 'err' 是 ErrorModel 的跨进程契约：产生层给出 class 与原始码。存在即
-     * 以它为准（IO/空正文这类未进 err_class 显式表的码靠产生层定性），
-     * 缺键才用上面的数值回退，绝不臆造传输类。 */
-    airy_err_class_t cls;
-    airy_err_t orig;
-    if (root && airy_err_json_get(root, &cls, &orig, NULL, 0, NULL) == 0) {
-        st->error_class = (int)cls;
-        st->error_code = (int)orig;
-    }
+    st->upstream_code = 0;
+    if (cJSON_IsObject(data) && airy_err_json_get(data, NULL, &real, NULL, 0, NULL) == 0 &&
+        real != 0)
+        st->upstream_code = (int)real;
     AIRY_STRNCPY_TERM(st->error_msg,
                       (cJSON_IsString(msg) && msg->valuestring) ? msg->valuestring
                                                                 : "LLM stream error",
@@ -255,35 +256,33 @@ void agent_stream_free(agent_stream_t *st)
     AIRY_MEMSET(st, 0, sizeof(*st));
 }
 
-void agent_stream_feed(agent_stream_t *st, const char *data, size_t len)
+/* 冲刷 [start, end) 的正文；空区间不发事件。 */
+static void run_emit_range(agent_stream_t *st, const char *data, size_t start, size_t end)
 {
-    if (!st || !data || len == 0)
-        return;
+    if (end > start)
+        run_emit_text(st, data + start, end - start);
+}
 
-    size_t i = 0;
-    if (st->frame_tag) {
-        /* 上一 payload 留下的半帧：先补完。 */
-        i = run_frame_drain(st, data, len);
-        if (st->frame_tag || i >= len)
-            return;
+/* 处理上一 payload 末尾挂起的 RS：命中 tag 则开帧；返回 1 表示调用方立即返回。 */
+static int run_feed_prev_rs(agent_stream_t *st, const char *data, size_t len, size_t *i)
+{
+    st->prev_rs = 0;
+    if (!AIRY_LLM_STREAM_IS_TAG(data[*i])) {
+        /* 孤立 RS：不是帧起始，按正文透出（内容不丢失）。 */
+        run_emit_text(st, "\x1e", 1);
+        return 0;
     }
-    if (st->prev_rs) {
-        /* 上一 payload 末尾的 RS：由当前字节判定是否开帧。 */
-        st->prev_rs = 0;
-        if (AIRY_LLM_STREAM_IS_TAG(data[i])) {
-            st->frame_tag = data[i];
-            i++;
-            if (i >= len)
-                return;
-            i += run_frame_drain(st, data + i, len - i);
-            if (st->frame_tag || i >= len)
-                return;
-        } else {
-            /* 孤立 RS：不是帧起始，按正文透出（内容不丢失）。 */
-            run_emit_text(st, "\x1e", 1);
-        }
-    }
+    st->frame_tag = data[*i];
+    (*i)++;
+    if (*i >= len)
+        return 1;
+    *i += run_frame_drain(st, data + *i, len - *i);
+    return (st->frame_tag || *i >= len);
+}
 
+/* 正文与内嵌帧混排区段：RS+tag 开帧，其余字节按正文透出。 */
+static void run_feed_scan(agent_stream_t *st, const char *data, size_t len, size_t i)
+{
     size_t start = i;
     while (i < len) {
         if ((unsigned char)data[i] != AIRY_LLM_STREAM_RS) {
@@ -291,8 +290,7 @@ void agent_stream_feed(agent_stream_t *st, const char *data, size_t len)
             continue;
         }
         if (i + 1 < len && AIRY_LLM_STREAM_IS_TAG(data[i + 1])) {
-            if (i > start)
-                run_emit_text(st, data + start, i - start);
+            run_emit_range(st, data, start, i);
             st->frame_tag = data[i + 1];
             i += 2;
             if (i < len) {
@@ -307,20 +305,35 @@ void agent_stream_feed(agent_stream_t *st, const char *data, size_t len)
         }
         if (i + 1 >= len) {
             /* payload 末尾的 RS：可能跨 payload 开帧，挂起判定。 */
-            if (i > start)
-                run_emit_text(st, data + start, i - start);
+            run_emit_range(st, data, start, i);
             st->prev_rs = 1;
             return;
         }
         /* 孤立 RS + 非 tag 字节：两字节按正文透出。 */
-        if (i > start)
-            run_emit_text(st, data + start, i - start);
+        run_emit_range(st, data, start, i);
         run_emit_text(st, data + i, 2);
         start = i + 2;
         i += 2;
     }
-    if (i > start)
-        run_emit_text(st, data + start, i - start);
+    run_emit_range(st, data, start, i);
+}
+
+void agent_stream_feed(agent_stream_t *st, const char *data, size_t len)
+{
+    if (!st || !data || len == 0)
+        return;
+
+    size_t i = 0;
+    if (st->frame_tag) {
+        /* 上一 payload 留下的半帧：先补完。 */
+        i = run_frame_drain(st, data, len);
+        if (st->frame_tag || i >= len)
+            return;
+    }
+    if (st->prev_rs && run_feed_prev_rs(st, data, len, &i))
+        return;
+
+    run_feed_scan(st, data, len, i);
 }
 
 void agent_stream_on_chunk(const char *data, size_t len, void *ud)
@@ -375,6 +388,6 @@ void agent_stream_take(agent_stream_t *st, agent_stream_result_t *out)
     out->completion_tokens = st->completion_tokens;
     out->cost = st->cost;
     out->error_code = st->error_code;
-    out->error_class = st->error_class;
+    out->upstream_code = st->upstream_code;
     AIRY_STRNCPY_TERM(out->error_msg, st->error_msg, sizeof(out->error_msg));
 }

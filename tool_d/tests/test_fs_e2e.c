@@ -580,6 +580,33 @@ static void test_e2e_path_contract(tool_service_t *svc)
 #endif
 }
 
+/* P1-2：超过读入上限的文件必须拒绝编辑——截断后写回会静默损坏原文件。 */
+static void test_e2e_oversize_edit(tool_service_t *svc)
+{
+    char big[256];
+    snprintf(big, sizeof(big), "%s/big.txt", E2E_DIR);
+    FILE *f = fopen(big, "wb");
+    CHECK(f != NULL);
+    static const char zeros[4096];
+    for (int i = 0; i < (1024 * 1024 / 4096) + 16; i++)
+        CHECK(fwrite(zeros, 1, sizeof(zeros), f) == sizeof(zeros));
+    fclose(f);
+
+    cJSON *p = cJSON_CreateObject();
+    int ret = -999;
+    CHECK(p != NULL);
+    cJSON_AddStringToObject(p, "path", big);
+    cJSON_AddStringToObject(p, "old", "x");
+    cJSON_AddStringToObject(p, "new", "y");
+    tool_result_t *res = run_tool(svc, "fs_edit", "tool_d", p, &ret);
+    cJSON_Delete(p);
+    TEST(ret == AIRY_ERR_INVALID_PARAM && res && res->err_code == AIRY_ERR_INVALID_PARAM,
+         "fs_edit 拒绝超过 1MB 的文件");
+    if (res)
+        tool_result_free(res);
+    remove(big);
+}
+
 int main(void)
 {
     printf("=== t9/2.4.4: 认知层→执行层端到端（tool_service_execute 完整链路）===\n\n");
@@ -618,6 +645,7 @@ int main(void)
     test_e2e_not_found(svc);
     test_e2e_validation(svc);
     test_e2e_path_contract(svc);
+    test_e2e_oversize_edit(svc);
 
     tool_service_destroy(svc);
 

@@ -11,14 +11,13 @@
  */
 
 #include "builtin/builtin_exec_internal.h"
-#include "builtin/builtin_limits_internal.h"
 #include "builtin/builtin_priv_internal.h"
-#include "builtin/builtin_result_internal.h"
 #include "daemon_security.h"
 
 #ifndef _WIN32
 
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 /* 程序白名单：模型传的是短名，这里给出唯一对应的绝对路径与参数族。
@@ -101,36 +100,70 @@ static int priv_str_in(const char *s, const char *const *set)
     return 0;
 }
 
-/* 参数只允许包名/单元名与白名单选项所需的字符集：不含空白、引号、
- * shell 元字符、路径分隔符与控制字符，故本地 rpm 路径安装一并被拒。 */
+/* 允许字符：字母数字，及 . _ + - : @ =（不含空白、引号、shell 元字符、
+ * 路径分隔符与控制字符）。 */
+static int priv_char_ok(unsigned char c)
+{
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+        return 1;
+    switch (c) {
+    case '.': case '_': case '+': case '-': case ':': case '@': case '=':
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* 参数只允许包名/单元名与白名单选项所需的字符集。 */
 static int priv_arg_ok(const char *s)
 {
     if (!s || !s[0] || strlen(s) > PRIV_ARG_MAX_LEN)
         return 0;
-    for (const unsigned char *p = (const unsigned char *)s; *p; ++p) {
-        if ((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
-            (*p >= '0' && *p <= '9'))
-            continue;
-        switch (*p) {
-        case '.': case '_': case '+': case '-': case ':': case '@': case '=':
-            continue;
-        default:
+    for (const unsigned char *p = (const unsigned char *)s; *p; ++p)
+        if (!priv_char_ok(*p))
             return 0;
-        }
-    }
     return 1;
 }
 
-/* 首项必须是动词；其余非选项实参按字符集放行，选项必须在表内。 */
-static int priv_args_ok(const priv_policy_t *rule, const cJSON *args)
+/* 本地安装包路径（0.1.21 手册 B）：离线场景必须能装本机 .rpm，但只放行
+ * 「绝对路径 + .rpm 后缀 + 真实常规文件」这一种形状。路径穿越、相对路径、
+ * 目录与符号链接均拒绝；rpm/dnf 均用 execv 直传，不解析 shell。 */
+static int priv_pkg_path_ok(const priv_prog_t *prog, const char *s)
 {
+    if (!prog || prog->family != PRIV_FAMILY_PKG)
+        return 0;
+    size_t n = s ? strlen(s) : 0;
+    if (n < 5 || n > PRIV_ARG_MAX_LEN || s[0] != '/')
+        return 0;
+    if (strcmp(s + n - 4, ".rpm") != 0 || strstr(s, ".."))
+        return 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p; ++p) {
+        unsigned char c = *p;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))
+            continue;
+        if (c == '/' || c == '.' || c == '_' || c == '+' || c == '-')
+            continue;
+        return 0;
+    }
+    struct stat st;
+    return stat(s, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+/* 首项必须是动词；其余非选项实参按字符集放行，选项必须在表内。 */
+static int priv_args_ok(const priv_prog_t *prog, const cJSON *args)
+{
+    const priv_policy_t *rule = prog ? priv_rule(prog->name) : NULL;
+    if (!rule)
+        return -1;
     int seen_verb = 0;
     int n = cJSON_GetArraySize(args);
     for (int i = 0; i < n; ++i) {
         cJSON *it = cJSON_GetArrayItem(args, i);
-        if (!cJSON_IsString(it) || !priv_arg_ok(it->valuestring))
+        if (!cJSON_IsString(it))
             return -1;
         const char *a = it->valuestring;
+        if (!priv_arg_ok(a) && !priv_pkg_path_ok(prog, a))
+            return -1;
         if (!seen_verb && priv_str_in(a, rule->verbs)) {
             seen_verb = 1;
             continue;
@@ -175,7 +208,7 @@ int priv_plan_build(const char *params_json, priv_plan_t *plan, tool_result_t *r
     int argc = cJSON_GetArraySize(args);
     if (argc > PRIV_MAX_ARGS)
         return btool_fail(res, AIRY_ERR_EXEC_ARGS, "Too many arguments (max %d)", PRIV_MAX_ARGS);
-    if (priv_args_ok(rule, args) != 0)
+    if (priv_args_ok(prog, args) != 0)
         return btool_fail(res, AIRY_ERR_EXEC_ARGS, "Argument rejected by %s policy", name);
 
     plan->program = prog;
@@ -207,13 +240,14 @@ void priv_plan_free(priv_plan_t *plan)
 
 /* 审计资源串：program + 实参，截断到 448 字节内（审计行自身有上限），
  * 参数已通过字符集校验，不含空白以外需要转义的字符。 */
-static void priv_audit(const priv_plan_t *plan, int rc)
+static void priv_audit(const priv_plan_t *plan, int rc, int escalated)
 {
     char res[512];
     size_t off = 0;
     res[0] = '\0';
     if (plan && plan->program) {
-        int n = snprintf(res, sizeof(res) - 128, "%s", plan->program->path);
+        int n = snprintf(res, sizeof(res) - 128, "%s%s", escalated ? "sudo -n " : "",
+                         plan->program->path);
         off = (n > 0) ? (size_t)n : 0;
         for (int i = 1; i <= plan->argc && off < sizeof(res) - 128; ++i) {
             int m = snprintf(res + off, sizeof(res) - 128 - off, " %s", plan->argv[i]);
@@ -235,44 +269,40 @@ static void priv_spawn(void *ctx)
     _exit(127);
 }
 
-int priv_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
+/* sudo 路径：默认 PRIV_SUDO_PATH；AIRY_PRIV_SUDO 可覆盖（容器内 sudo 布局
+ * 差异，以及测试注入不存在的路径以确定性覆盖「提权不可用即拒绝」而不真的
+ * 派生特权进程），空值回落默认。 */
+static const char *priv_sudo_path(void)
 {
-    if (!res)
-        return AIRY_ERR_INVALID_PARAM;
-    if (!priv_enabled()) {
-        priv_audit(NULL, -1);
-        return btool_fail(res, AIRY_ERR_EXEC_PERMISSION,
-                          "Privileged exec channel disabled by %s", PRIV_ENV_SWITCH);
-    }
+    const char *p = getenv(PRIV_ENV_SUDO);
+    return (p && p[0]) ? p : PRIV_SUDO_PATH;
+}
 
-    priv_plan_t plan;
-    int rc = priv_plan_build(params_json, &plan, res);
-    if (rc != AIRY_OK) {
-        priv_audit(&plan, -1);
-        priv_plan_free(&plan);
-        return rc;
-    }
+/* 非 root 守护（用户态安装的常态）经 sudo -n 提权：sudoers 未授权时立即
+ * 失败而不触发密码提示，工具调用不会挂住。程序白名单与参数校验已在上游
+ * 完成，此处只做特权位切换。 */
+static void priv_spawn_sudo(void *ctx)
+{
+    char *const *argv = (char *const *)ctx;
+    execv(argv[0], argv);
+    _exit(127);
+}
 
-    if (geteuid() != 0) {
-        priv_audit(&plan, -1);
-        priv_plan_free(&plan);
-        return btool_fail(res, AIRY_ERR_EXEC_PERMISSION,
-                          "Privileged exec requires root (euid=%ld)",
-                          (long)geteuid());
-    }
-    if (access(plan.program->path, X_OK) != 0) {
-        priv_audit(&plan, -1);
-        priv_plan_free(&plan);
-        return btool_fail(res, AIRY_ERR_EXEC_NOT_FOUND, "Whitelisted program missing: %s",
-                          plan.program->path);
-    }
+static int priv_exec_escalated(const priv_plan_t *plan, uint32_t tmo, tool_result_t *res)
+{
+    char *argv[PRIV_MAX_ARGS + 4];
+    int n = 0;
+    argv[n++] = (char *)priv_sudo_path();
+    argv[n++] = (char *)"-n";
+    argv[n++] = (char *)plan->program->path;
+    for (int i = 1; i <= plan->argc; ++i)
+        argv[n++] = plan->argv[i];
+    argv[n] = NULL;
 
     char *out = NULL;
     int exit_code = -1;
-    uint32_t tmo = timeout_ms ? timeout_ms : BUILTIN_SHELL_TIMEOUT_MS;
-    int pr = builtin_proc_capture(priv_spawn, &plan, NULL, 0, tmo, &out, &exit_code, NULL);
-    priv_audit(&plan, exit_code);
-    priv_plan_free(&plan);
+    int pr = builtin_proc_capture(priv_spawn_sudo, argv, NULL, 0, tmo, &out, &exit_code, NULL, NULL);
+    priv_audit(plan, exit_code, 1);
     if (pr != 0) {
         AIRY_FREE(out);
         return btool_fail(res, AIRY_ERR_EXEC_FAIL, "Failed to spawn privileged command");
@@ -280,64 +310,54 @@ int priv_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
     return btool_finish(res, out, exit_code, "Privileged command");
 }
 
-/* shell_run(privileged=true)：只接受单条简单命令。按空白切分后剥离开头
- * 的 sudo 与其选项，首 token 必须是白名单短名，其余原样作为 argv。命令
- * 不交给 shell；引号、管道、重定向、链式与变量展开在参数字符集校验阶段
- * 即被拒，故这里不做词法解释，避免在工具层复刻一个易错的 shell 解析器。 */
-int priv_run_command(const char *command, uint32_t timeout_ms, tool_result_t *res)
+int priv_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     if (!res)
         return AIRY_ERR_INVALID_PARAM;
-    if (!command || !command[0])
-        return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing string parameter: command");
-    if (strlen(command) >= PRIV_CMD_MAX)
-        return btool_fail(res, AIRY_ERR_EXEC_ARGS, "Privileged command too long");
-
-    char buf[PRIV_CMD_MAX];
-    AIRY_MEMCPY(buf, command, strlen(command) + 1);
-
-    char *tok[PRIV_MAX_ARGS + 2];
-    int nt = 0;
-    char *save = NULL;
-    for (char *p = strtok_r(buf, " \t", &save); p; p = strtok_r(NULL, " \t", &save)) {
-        if (nt >= (int)(sizeof(tok) / sizeof(tok[0])))
-            return btool_fail(res, AIRY_ERR_EXEC_ARGS, "Too many arguments (max %d)",
-                              PRIV_MAX_ARGS);
-        tok[nt++] = p;
+    if (!priv_enabled()) {
+        priv_audit(NULL, -1, 0);
+        return btool_fail(res, AIRY_ERR_EXEC_PERMISSION,
+                          "Privileged exec channel disabled by %s", PRIV_ENV_SWITCH);
     }
 
-    int first = 0;
-    if (nt > 0 && strcmp(tok[0], "sudo") == 0) {
-        first = 1;
-        while (first < nt && tok[first][0] == '-')
-            ++first;
+    priv_plan_t plan;
+    int rc = priv_plan_build(params_json, &plan, res);
+    if (rc != AIRY_OK) {
+        priv_audit(&plan, -1, 0);
+        priv_plan_free(&plan);
+        return rc;
     }
-    if (first >= nt)
-        return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing program in privileged command");
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON *args = root ? cJSON_AddArrayToObject(root, "args") : NULL;
-    if (!root || !args) {
-        cJSON_Delete(root);
-        return btool_fail(res, AIRY_ERR_OUT_OF_MEMORY, "Out of memory");
-    }
-    cJSON_AddStringToObject(root, "program", tok[first]);
-    for (int i = first + 1; i < nt; ++i) {
-        cJSON *it = cJSON_CreateString(tok[i]);
-        if (!it) {
-            cJSON_Delete(root);
-            return btool_fail(res, AIRY_ERR_OUT_OF_MEMORY, "Out of memory");
+    uint32_t tmo = timeout_ms ? timeout_ms : BUILTIN_SHELL_TIMEOUT_MS;
+    if (geteuid() != 0) {
+        const char *sudo = priv_sudo_path();
+        if (access(sudo, X_OK) != 0) {
+            priv_audit(&plan, -1, 0);
+            priv_plan_free(&plan);
+            return btool_fail(res, AIRY_ERR_EXEC_PERMISSION,
+                              "Privileged escalation unavailable: %s", sudo);
         }
-        cJSON_AddItemToArray(args, it);
+        int erc = priv_exec_escalated(&plan, tmo, res);
+        priv_plan_free(&plan);
+        return erc;
+    }
+    if (access(plan.program->path, X_OK) != 0) {
+        priv_audit(&plan, -1, 0);
+        priv_plan_free(&plan);
+        return btool_fail(res, AIRY_ERR_EXEC_NOT_FOUND, "Whitelisted program missing: %s",
+                          plan.program->path);
     }
 
-    char *json = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    if (!json)
-        return btool_fail(res, AIRY_ERR_OUT_OF_MEMORY, "Out of memory");
-    int rc = priv_exec_tool(json, timeout_ms, res);
-    AIRY_FREE(json);
-    return rc;
+    char *out = NULL;
+    int exit_code = -1;
+    int pr = builtin_proc_capture(priv_spawn, &plan, NULL, 0, tmo, &out, &exit_code, NULL, NULL);
+    priv_audit(&plan, exit_code, 0);
+    priv_plan_free(&plan);
+    if (pr != 0) {
+        AIRY_FREE(out);
+        return btool_fail(res, AIRY_ERR_EXEC_FAIL, "Failed to spawn privileged command");
+    }
+    return btool_finish(res, out, exit_code, "Privileged command");
 }
 
 #else /* _WIN32 */
@@ -372,16 +392,6 @@ void priv_plan_free(priv_plan_t *plan)
 int priv_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     (void)params_json;
-    (void)timeout_ms;
-    if (!res)
-        return AIRY_ERR_INVALID_PARAM;
-    return btool_fail(res, AIRY_ERR_EXEC_PERMISSION,
-                      "Privileged exec channel is unavailable on this platform");
-}
-
-int priv_run_command(const char *command, uint32_t timeout_ms, tool_result_t *res)
-{
-    (void)command;
     (void)timeout_ms;
     if (!res)
         return AIRY_ERR_INVALID_PARAM;

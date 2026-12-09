@@ -217,17 +217,24 @@ static void test_capacity_limit(void)
     mem_write_request_t req3 = {.data = "third", .len = 5, .metadata = NULL};
 
     char *r1 = NULL, *r2 = NULL, *r3 = NULL;
-    int wrc1 = mem_service_write(svc, &req1, &r1);
-    assert(wrc1 == AIRY_SUCCESS);
-    int wrc2 = mem_service_write(svc, &req2, &r2);
-    assert(wrc2 == AIRY_SUCCESS);
+    assert(mem_service_write(svc, &req1, &r1) == AIRY_SUCCESS);
+    assert(mem_service_write(svc, &req2, &r2) == AIRY_SUCCESS);
 
-    int ret = mem_service_write(svc, &req3, &r3);
-    assert(ret != AIRY_SUCCESS);
-    assert(r3 == NULL);
+    /* 满则淘汰最旧、保留最新：写入不再失败，历史窗口随轮次滚动。 */
+    assert(mem_service_write(svc, &req3, &r3) == AIRY_SUCCESS);
+    assert(mem_service_count(svc) == 2);
+
+    mem_record_t got;
+    AIRY_MEMSET(&got, 0, sizeof(got));
+    assert(mem_service_get(svc, r1, &got) != AIRY_SUCCESS);
+    assert(mem_service_get(svc, r2, &got) == AIRY_SUCCESS);
+    mem_record_free(&got);
+    assert(mem_service_get(svc, r3, &got) == AIRY_SUCCESS);
+    mem_record_free(&got);
 
     AIRY_FREE(r1);
     AIRY_FREE(r2);
+    AIRY_FREE(r3);
 
     mem_service_destroy(svc);
 
@@ -763,6 +770,19 @@ static char *write_text(mem_service_t *svc, const char *text)
     return id;
 }
 
+static char *write_meta(mem_service_t *svc, const char *text, const char *meta)
+{
+    mem_write_request_t req = {
+        .data = (void *)text,
+        .len = strlen(text),
+        .metadata = meta,
+    };
+    char *id = NULL;
+    assert(mem_service_write(svc, &req, &id) == AIRY_SUCCESS);
+    assert(id != NULL);
+    return id;
+}
+
 static size_t recent_ids(mem_service_t *svc, char *out[], size_t cap)
 {
     mem_recent_item_t *items = NULL;
@@ -952,6 +972,238 @@ static void test_recent_order_after_reload(void)
     printf("    PASSED\n");
 }
 
+/* S-P1-16：按 metadata.conv 过滤，且过滤先于截断——旧会话记录再新也不能
+ * 占满 limit 把本会话挤空；检索同样只在会话内打分。 */
+static void test_recent_conv_scope(void)
+{
+    printf("  test_recent_conv_scope...\n");
+    mem_test_clean_persist();
+    mem_service_t *svc = mem_service_create(16);
+    assert(svc != NULL);
+
+    char *a1 = write_meta(svc, "alpha record one", "{\"conv\":\"sess_a\"}");
+    char *b1 = write_meta(svc, "beta record one", "{\"conv\":\"sess_b\"}");
+    char *a2 = write_meta(svc, "alpha record two", "{\"conv\":\"sess_a\"}");
+
+    mem_recent_item_t *items = NULL;
+    size_t n = 0;
+    assert(mem_recent_scoped(svc, 1, "sess_a", &items, &n) == AIRY_SUCCESS);
+    assert(n == 1);
+    assert(strcmp(items[0].record_id, a2) == 0);
+    mem_recent_items_free(items, n);
+
+    items = NULL;
+    n = 99;
+    assert(mem_recent_scoped(svc, 5, "sess_c", &items, &n) == AIRY_SUCCESS);
+    assert(n == 0);
+    assert(items == NULL);
+
+    mem_search_hit_t *hits = NULL;
+    size_t hit_n = 0;
+    assert(mem_search_scoped(svc, NULL, "sess_a", "record", 5, &hits, &hit_n) == AIRY_SUCCESS);
+    assert(hit_n == 2);
+    mem_search_hits_free(hits, hit_n);
+
+    hits = NULL;
+    hit_n = 0;
+    assert(mem_search_scoped(svc, NULL, NULL, "record", 5, &hits, &hit_n) == AIRY_SUCCESS);
+    assert(hit_n == 3);
+    mem_search_hits_free(hits, hit_n);
+
+    AIRY_FREE(a1);
+    AIRY_FREE(b1);
+    AIRY_FREE(a2);
+    mem_service_destroy(svc);
+    mem_test_clean_persist();
+    printf("    PASSED\n");
+}
+
+/* S-P1-17：租户谓词按 metadata.tenant 隔离；缺键记录归属 default，
+ * 因此未标注的记录不会被显式租户读到。 */
+static void test_recent_tenant_scope(void)
+{
+    printf("  test_recent_tenant_scope...\n");
+    mem_test_clean_persist();
+    mem_service_t *svc = mem_service_create(16);
+    assert(svc != NULL);
+
+    char *t1 = write_meta(svc, "tenant one record", "{\"tenant\":\"acme\"}");
+    char *t2 = write_meta(svc, "tenant two record", "{\"tenant\":\"globex\"}");
+    char *d1 = write_text(svc, "unlabelled record");
+
+    mem_recent_item_t *items = NULL;
+    size_t n = 0;
+    mem_scope_t scope = {0};
+    scope.tenant = "acme";
+    assert(mem_recent_scope(svc, 10, &scope, &items, &n) == AIRY_SUCCESS);
+    assert(n == 1);
+    assert(strcmp(items[0].record_id, t1) == 0);
+    mem_recent_items_free(items, n);
+
+    items = NULL;
+    n = 0;
+    scope.tenant = "default";
+    assert(mem_recent_scope(svc, 10, &scope, &items, &n) == AIRY_SUCCESS);
+    assert(n == 1);
+    assert(strcmp(items[0].record_id, d1) == 0);
+    mem_recent_items_free(items, n);
+
+    mem_search_hit_t *hits = NULL;
+    size_t hit_n = 0;
+    scope.tenant = "globex";
+    assert(mem_search_scope(svc, &scope, "record", 10, &hits, &hit_n) == AIRY_SUCCESS);
+    assert(hit_n == 1);
+    assert(strcmp(hits[0].record_id, t2) == 0);
+    mem_search_hits_free(hits, hit_n);
+
+    hits = NULL;
+    hit_n = 0;
+    scope.tenant = NULL;
+    assert(mem_search_scope(svc, &scope, "record", 10, &hits, &hit_n) == AIRY_SUCCESS);
+    assert(hit_n == 3);
+    mem_search_hits_free(hits, hit_n);
+
+    /* 范围外记录不得占满窗口：最新两条都是 globex，limit=1 的 acme 查询
+     * 仍须取到更早的 acme 记录，而不是返回空。 */
+    char *g2 = write_meta(svc, "globex late one", "{\"tenant\":\"globex\"}");
+    char *g3 = write_meta(svc, "globex late two", "{\"tenant\":\"globex\"}");
+    items = NULL;
+    n = 0;
+    scope.tenant = "acme";
+    assert(mem_recent_scope(svc, 1, &scope, &items, &n) == AIRY_SUCCESS);
+    assert(n == 1);
+    assert(strcmp(items[0].record_id, t1) == 0);
+    mem_recent_items_free(items, n);
+    AIRY_FREE(g2);
+    AIRY_FREE(g3);
+
+    AIRY_FREE(t1);
+    AIRY_FREE(t2);
+    AIRY_FREE(d1);
+    mem_service_destroy(svc);
+    mem_test_clean_persist();
+    printf("    PASSED\n");
+}
+
+/* X8-01a：分页游标可续；X8-02b：范围过滤下翻页不重不漏。
+ * 逐页 limit=1 直到 has_more=false，游标必须严格前进且最终恰好覆盖
+ * sess_a 的全部记录（倒序）。 */
+static void test_recent_page_cursor(void)
+{
+    printf("  test_recent_page_cursor...\n");
+    mem_test_clean_persist();
+    mem_service_t *svc = mem_service_create(16);
+    assert(svc != NULL);
+
+    char *ids[6];
+    for (int k = 0; k < 6; k++) {
+        char text[64];
+        char meta[64];
+        snprintf(text, sizeof(text), "page record %d", k);
+        snprintf(meta, sizeof(meta), "{\"conv\":\"sess_%c\"}", (k % 2) ? 'b' : 'a');
+        ids[k] = write_meta(svc, text, meta);
+    }
+
+    mem_scope_t scope = {0};
+    scope.conv = "sess_a";
+    int64_t before = -1;
+    size_t total = 0;
+    char *seen[4] = {NULL};
+    while (1) {
+        mem_recent_item_t *items = NULL;
+        size_t n = 0;
+        int64_t next = -99;
+        int more = -1;
+        assert(mem_recent_page(svc, 1, &scope, before, &items, &n, &next, &more) == AIRY_SUCCESS);
+        assert(n <= (size_t)1);
+        if (n == 1) {
+            for (size_t j = 0; j < total; j++)
+                assert(strcmp(seen[j], items[0].record_id) != 0);
+            assert(total < (size_t)4);
+            seen[total++] = AIRY_STRDUP(items[0].record_id);
+            mem_recent_items_free(items, n);
+        }
+        assert(more == (next > 0));
+        if (!more)
+            break;
+        assert(before < 0 || next < before);
+        before = next;
+    }
+    assert(total == 3);
+    assert(strcmp(seen[0], ids[4]) == 0);
+    assert(strcmp(seen[1], ids[2]) == 0);
+    assert(strcmp(seen[2], ids[0]) == 0);
+
+    /* 陈旧游标（并发删除后超过总数）按最新一页恢复，不越界。 */
+    mem_recent_item_t *items = NULL;
+    size_t n = 0;
+    int64_t next = -1;
+    int more = -1;
+    scope.conv = NULL;
+    assert(mem_recent_page(svc, 2, &scope, 999, &items, &n, &next, &more) == AIRY_SUCCESS);
+    assert(n == 2);
+    assert(strcmp(items[0].record_id, ids[5]) == 0);
+    assert(strcmp(items[1].record_id, ids[4]) == 0);
+    assert(more == 1);
+    mem_recent_items_free(items, n);
+
+    for (size_t j = 0; j < total; j++)
+        AIRY_FREE(seen[j]);
+    for (int k = 0; k < 6; k++)
+        AIRY_FREE(ids[k]);
+    mem_service_destroy(svc);
+    mem_test_clean_persist();
+    printf("    PASSED\n");
+}
+
+/* X8-01b：页间发生删除时游标仍可续——游标基于写入序号，删除不使其
+ * 漂移，故续页既不重复也不漏段。 */
+static void test_recent_page_resume_after_delete(void)
+{
+    printf("  test_recent_page_resume_after_delete...\n");
+    mem_test_clean_persist();
+    mem_service_t *svc = mem_service_create(16);
+    assert(svc != NULL);
+
+    char *ids[4];
+    for (int k = 0; k < 4; k++) {
+        char text[64];
+        snprintf(text, sizeof(text), "resume record %d", k);
+        ids[k] = write_text(svc, text);
+    }
+
+    mem_scope_t scope = {0};
+    mem_recent_item_t *items = NULL;
+    size_t n = 0;
+    int64_t next = -1;
+    int more = -1;
+    assert(mem_recent_page(svc, 2, &scope, -1, &items, &n, &next, &more) == AIRY_SUCCESS);
+    assert(n == 2 && more == 1);
+    assert(strcmp(items[0].record_id, ids[3]) == 0);
+    assert(strcmp(items[1].record_id, ids[2]) == 0);
+    mem_recent_items_free(items, n);
+
+    /* 删除已返回的 ids[3] 与更早的 ids[0]：游标 2 扫描 [0,2) 仍覆盖
+     * ids[1] 与 ids[0] 的位置（后者已删），不漏 ids[1]。 */
+    assert(mem_service_delete(svc, ids[3]) == AIRY_SUCCESS);
+    assert(mem_service_delete(svc, ids[0]) == AIRY_SUCCESS);
+    items = NULL;
+    n = 0;
+    next = -1;
+    more = -1;
+    assert(mem_recent_page(svc, 2, &scope, 2, &items, &n, &next, &more) == AIRY_SUCCESS);
+    assert(n == 1);
+    assert(strcmp(items[0].record_id, ids[1]) == 0);
+    assert(more == 0 && next == 0);
+    mem_recent_items_free(items, n);
+
+    for (int k = 0; k < 4; k++)
+        AIRY_FREE(ids[k]);
+    mem_service_destroy(svc);
+    mem_test_clean_persist();
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
 
@@ -991,6 +1243,10 @@ int main(void)
     test_recent_order_delete_tail();
     test_recent_order_delete_all();
     test_recent_order_after_reload();
+    test_recent_conv_scope();
+    test_recent_tenant_scope();
+    test_recent_page_cursor();
+    test_recent_page_resume_after_delete();
     printf("=== All tests PASSED ===\n");
     return 0;
 }

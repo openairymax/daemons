@@ -26,6 +26,7 @@
 #include "tool_service.h"
 #include "platform_misc.h"
 #include "platform_process.h"
+#include "cancel_token.h"
 #include "svc_logger.h"
 
 #include <stdlib.h>
@@ -51,6 +52,8 @@ typedef struct pool_job {
     int detached;
     int started; /* worker 已出队取走（等待方据以报告 queued/running） */
     int allow_dangerous; /* D-9：高危放行标记随 job 深拷贝 */
+    char *approval_request_id; /* N-9：预指定审批凭据随 job 深拷贝 */
+    struct airy_cancel_token *cancel_token; /* O-1：BORROW，调用方持有 */
     uint64_t enqueue_ms; /* 入队时刻（排队/等座可见化的时长基准） */
 } pool_job_t;
 
@@ -77,7 +80,8 @@ static char *dup_str(const char *s)
 }
 
 static pool_job_t *job_new(const tool_metadata_t *meta, const char *params_json,
-                           const char *agent_id, int allow_dangerous)
+                           const char *agent_id, int allow_dangerous,
+                           const char *approval_request_id, struct airy_cancel_token *cancel_token)
 {
     pool_job_t *job = (pool_job_t *)AIRY_CALLOC(1, sizeof(pool_job_t));
     if (!job)
@@ -88,7 +92,9 @@ static pool_job_t *job_new(const tool_metadata_t *meta, const char *params_json,
     }
     job->params_json = dup_str(params_json);
     job->agent_id = dup_str(agent_id);
+    job->approval_request_id = dup_str(approval_request_id);
     job->allow_dangerous = allow_dangerous;
+    job->cancel_token = cancel_token;
     return job;
 }
 
@@ -99,6 +105,7 @@ static void job_free(pool_job_t *job)
     tool_metadata_clear(&job->meta);
     AIRY_FREE(job->params_json);
     AIRY_FREE(job->agent_id);
+    AIRY_FREE(job->approval_request_id);
     if (job->detached)
         tool_result_free(job->result); /* detach：真实结果丢弃 */
     AIRY_FREE(job);
@@ -170,8 +177,9 @@ static void *pool_worker(void *arg)
                          qleft);
 
         tool_result_t *res = NULL;
-        int ret = tool_executor_run_ex(p->exec, &job->meta, job->params_json, job->agent_id,
-                                       job->allow_dangerous, &res);
+        int ret = tool_exec_cancel(p->exec, &job->meta, job->params_json, job->agent_id,
+                                           job->allow_dangerous, job->approval_request_id,
+                                           job->cancel_token, &res);
 
         airy_mtx_lock(&p->lock);
         job->ret = ret;
@@ -190,13 +198,10 @@ static void *pool_worker(void *arg)
 
 /* ---------- 池生命周期 ---------- */
 
-executor_pool_t *executor_pool_new(tool_executor_t *exec)
+/* 来源优先级：executor 配置（越界回落内置默认 2）> env 覆盖。
+ * 配置面此前是死字段（无消费点），此处接线后 service 可用它表达部署偏好。 */
+static int pool_resolve_workers(tool_executor_t *exec)
 {
-    if (!exec)
-        return NULL;
-
-    /* 来源优先级：env AIRY_TOOL_EXEC_WORKERS > executor 配置 > 内置默认 2。
-     * 配置面此前是死字段（无消费点），此处接线后 service 可用它表达部署偏好。 */
     int workers = executor_max_workers(exec);
     if (workers < 1 || workers > POOL_WORKER_MAX)
         workers = POOL_WORKER_DEFAULT;
@@ -206,6 +211,15 @@ executor_pool_t *executor_pool_new(tool_executor_t *exec)
         if (v >= 1 && v <= POOL_WORKER_MAX)
             workers = (int)v;
     }
+    return workers;
+}
+
+executor_pool_t *executor_pool_new(tool_executor_t *exec)
+{
+    if (!exec)
+        return NULL;
+
+    int workers = pool_resolve_workers(exec);
 
     executor_pool_t *p = (executor_pool_t *)AIRY_CALLOC(1, sizeof(executor_pool_t));
     if (!p)
@@ -292,11 +306,52 @@ void executor_pool_free(executor_pool_t *p)
 int executor_pool_run(executor_pool_t *p, const tool_metadata_t *meta, const char *params_json,
                       const char *agent_id, tool_result_t **out_result)
 {
-    return executor_pool_run_ex(p, meta, params_json, agent_id, 0, out_result);
+    return executor_pool_run_ex(p, meta, params_json, agent_id, 0, NULL, out_result);
 }
 
-int executor_pool_run_ex(executor_pool_t *p, const tool_metadata_t *meta,
-                         const char *params_json, const char *agent_id, int allow_dangerous,
+/* 等待心跳（社区反馈③）：每 5s 报告等待去向（排队/在跑）、已等时长与
+ * 余量，daemon 日志全程可观测，不再静默悬置。返回下次打点时刻。 */
+static uint64_t pool_wait_tick(const executor_pool_t *p, const pool_job_t *job,
+                               const tool_metadata_t *meta, uint64_t now, uint64_t next_tick,
+                               uint64_t budget)
+{
+    if (now < next_tick)
+        return next_tick;
+    SVC_LOG_INFO("executor_pool: '%s' waiting %llu / %llu ms: %s (queue=%d running=%d)",
+                 meta->id ? meta->id : "?", (unsigned long long)(now - job->enqueue_ms),
+                 (unsigned long long)budget, job->started ? "running" : "queued", p->count,
+                 p->running);
+    return now + WAIT_TICK_MS;
+}
+
+/* 按单调钟实测预算等待 job 完成；超时则置 detached 并返回 1。
+ * cond_timedwait 允许超时过睡（POSIX 语义，macOS 定时器合并 + CI 负载下
+ * 100ms 切片可实睡 135ms+），按切片值累加会系统性低估真实流逝时间，
+ * 预算晚于工具自然完成才生效（取消永不触发）。切片只作唤醒粒度，
+ * deadline 以 airy_time_ms 兜底判定。 */
+static int pool_wait_locked(executor_pool_t *p, pool_job_t *job, const tool_metadata_t *meta,
+                            uint64_t budget)
+{
+    uint64_t deadline = airy_time_ms() + budget;
+    uint64_t next_tick = airy_time_ms() + WAIT_TICK_MS;
+
+    while (!job->done) {
+        uint64_t now = airy_time_ms();
+        if (now >= deadline) {
+            job->detached = 1;
+            return 1;
+        }
+        next_tick = pool_wait_tick(p, job, meta, now, next_tick, budget);
+        uint64_t remain = deadline - now;
+        uint32_t slice = (remain > WAIT_SLICE_MS) ? WAIT_SLICE_MS : (uint32_t)remain;
+        airy_cond_timedwait(&p->done_cond, &p->lock, slice);
+    }
+    return 0;
+}
+
+static int pool_run_impl(executor_pool_t *p, const tool_metadata_t *meta, const char *params_json,
+                         const char *agent_id, int allow_dangerous,
+                         const char *approval_request_id, struct airy_cancel_token *cancel_token,
                          tool_result_t **out_result)
 {
     if (!p || !meta || !out_result)
@@ -304,7 +359,8 @@ int executor_pool_run_ex(executor_pool_t *p, const tool_metadata_t *meta,
     *out_result = NULL;
 
     uint64_t budget = wait_budget_ms(p, meta);
-    pool_job_t *job = job_new(meta, params_json, agent_id, allow_dangerous);
+    pool_job_t *job = job_new(meta, params_json, agent_id, allow_dangerous, approval_request_id,
+                              cancel_token);
     if (!job)
         return AIRY_ERR_OUT_OF_MEMORY;
 
@@ -332,36 +388,13 @@ int executor_pool_run_ex(executor_pool_t *p, const tool_metadata_t *meta,
                      "worker",
                      meta->id ? meta->id : "?", p->count, p->worker_count);
 
-    /* 预算按单调钟实测：cond_timedwait 允许超时过睡（POSIX 语义，
-     * macOS 定时器合并 + CI 负载下 100ms 切片可实睡 135ms+），按切片
-     * 值累加会系统性低估真实流逝时间，预算晚于工具自然完成才生效
-     * （取消永不触发）。切片只作唤醒粒度，deadline 以 airy_time_ms
-     * 兜底判定。 */
-    uint64_t deadline = airy_time_ms() + budget;
-    uint64_t next_tick = airy_time_ms() + WAIT_TICK_MS;
-    int canceled = 0;
-    while (!job->done) {
-        uint64_t now = airy_time_ms();
-        if (now >= deadline) {
-            job->detached = 1;
-            canceled = 1;
-            break;
-        }
-        /* 等待心跳（社区反馈③）：每 5s 报告等待去向（排队/在跑）、已
-         * 等时长与余量，daemon 日志全程可观测，不再静默悬置。 */
-        if (now >= next_tick) {
-            SVC_LOG_INFO("executor_pool: '%s' waiting %llu / %llu ms: %s (queue=%d running=%d)",
-                         meta->id ? meta->id : "?", (unsigned long long)(now - job->enqueue_ms),
-                         (unsigned long long)budget, job->started ? "running" : "queued",
-                         p->count, p->running);
-            next_tick = now + WAIT_TICK_MS;
-        }
-        uint64_t remain = deadline - now;
-        uint32_t slice = (remain > WAIT_SLICE_MS) ? WAIT_SLICE_MS : (uint32_t)remain;
-        airy_cond_timedwait(&p->done_cond, &p->lock, slice);
-    }
+    int canceled = pool_wait_locked(p, job, meta, budget);
 
     if (canceled) {
+        /* O-1：预算耗尽时也向执行面发取消，让可中断的工具（外置进程、
+         * shell/git/priv）真正终止，而不是仅与池脱钩后继续占用资源。 */
+        if (cancel_token)
+            airy_cancel_token_cancel(cancel_token);
         airy_mtx_unlock(&p->lock);
         SVC_LOG_WARN("executor_pool: '%s' still running after budget %llu ms — reporting canceled, "
                      "job detached (tool did not honor its deadline)",
@@ -376,4 +409,21 @@ int executor_pool_run_ex(executor_pool_t *p, const tool_metadata_t *meta,
     job->detached = 0; /* 非 detach 完成：result 已移交，仅释放 job 壳 */
     job_free(job);
     return ret;
+}
+
+int executor_pool_run_ex(executor_pool_t *p, const tool_metadata_t *meta,
+                         const char *params_json, const char *agent_id, int allow_dangerous,
+                         const char *approval_request_id, tool_result_t **out_result)
+{
+    return pool_run_impl(p, meta, params_json, agent_id, allow_dangerous, approval_request_id, NULL,
+                         out_result);
+}
+
+int pool_run_cancel(executor_pool_t *p, const tool_metadata_t *meta,
+                             const char *params_json, const char *agent_id, int allow_dangerous,
+                             const char *approval_request_id,
+                             struct airy_cancel_token *cancel_token, tool_result_t **out_result)
+{
+    return pool_run_impl(p, meta, params_json, agent_id, allow_dangerous, approval_request_id,
+                         cancel_token, out_result);
 }

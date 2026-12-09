@@ -16,6 +16,7 @@
 
 #include "airy_mman.h"
 #include "daemon_errors.h"
+#include "daemon_platform_ext.h"
 #include "airy_memory.h"
 #include "channel_service_internal.h"
 #include "io.h"
@@ -48,10 +49,15 @@ int backend_svc_init(channel_service_t *svc)
     return 0;
 }
 
-void backend_svc_start(channel_service_t *svc)
+int backend_svc_start(channel_service_t *svc)
 {
-    if (svc->config.socket_dir[0])
-        (void)airy_io_mkdir_p(svc->config.socket_dir, 0755);
+    /* O-44：启动前补创目录失败必须上抛，调用方据此保持 running/healthy
+     * 为假；吞掉返回值会让簿记层把「目录不可写」记成「服务已就绪」。 */
+    if (svc->config.socket_dir[0] && airy_io_mkdir_p(svc->config.socket_dir, 0755) != 0) {
+        fprintf(stderr, "channel: mkdir %s failed on start\n", svc->config.socket_dir);
+        return -1;
+    }
+    return 0;
 }
 
 void backend_entry_free(channel_entry_t *entry)
@@ -59,7 +65,11 @@ void backend_entry_free(channel_entry_t *entry)
     if (entry->socket_fd >= 0) {
         close(entry->socket_fd);
         if (entry->info.type == CHANNEL_TYPE_SOCKET && entry->info.endpoint[0]) {
-            unlink(entry->info.endpoint);
+            /* 0.1.21 手册 D：只删自己绑定的节点，避免误删接管者的 endpoint。 */
+            if (!entry->ep_ident ||
+                airy_sock_path_owned(entry->info.endpoint, entry->ep_dev, entry->ep_ino))
+                unlink(entry->info.endpoint);
+            entry->ep_ident = 0;
         }
         entry->socket_fd = -1;
     }
@@ -80,30 +90,14 @@ void backend_entry_free(channel_entry_t *entry)
 
 static int create_socket_channel(channel_entry_t *entry, const char *endpoint)
 {
-    struct sockaddr_un addr;
-    __builtin_memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    AIRY_STRNCPY_TERM(addr.sun_path, endpoint, sizeof(addr.sun_path));
-    (addr.sun_path)[sizeof(addr.sun_path) - 1] = '\0';
-
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    /* 清理陈旧节点 → bind → listen 收敛在 commons/platform。 */
+    int fd = (int)airy_sock_bind_unix(endpoint, 128, 0);
     if (fd < 0) {
-        AIRY_ERROR(AIRY_ERR_IO, "socket creation failed");
-        return AIRY_ERR_IO;
-    }
-
-    unlink(endpoint);
-
-    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        close(fd);
-        AIRY_ERROR(AIRY_ERR_IO, "bind failed on endpoint");
-        return AIRY_ERR_IO;
-    }
-
-    if (listen(fd, 128) < 0) {
-        close(fd);
-        unlink(endpoint);
-        AIRY_ERROR(AIRY_ERR_IO, "listen failed on endpoint");
+        if (errno == ENAMETOOLONG) {
+            AIRY_ERROR(AIRY_ERR_INVALID_PARAM, "channel endpoint too long");
+            return AIRY_ERR_INVALID_PARAM;
+        }
+        AIRY_ERROR(AIRY_ERR_IO, "bind/listen failed on endpoint");
         return AIRY_ERR_IO;
     }
 
@@ -113,6 +107,8 @@ static int create_socket_channel(channel_entry_t *entry, const char *endpoint)
     }
 
     entry->socket_fd = fd;
+    entry->ep_ident =
+        airy_sock_path_ident(endpoint, &entry->ep_dev, &entry->ep_ino) == 0;
     return 0;
 }
 

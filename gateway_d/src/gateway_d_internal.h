@@ -14,11 +14,12 @@
 #define GATEWAY_D_INTERNAL_H
 
 #include "atomic_compat.h"
+#include "gateway_business_handler.h"
 #include "gateway_service.h"
 
 struct gw_mcp_server;
 struct gw_proto_router;
-struct gateway_dispatch_ctx_s;
+struct gateway_business_ctx_s;
 
 /**
  * @brief 解析命令行参数并写入服务配置。
@@ -41,8 +42,22 @@ void gw_acl_register_defaults(void);
  */
 
 /** @brief 平台启动：corekern 首启链接 + PEP/IPC/heapstore 平台服务发布；
- *        corekern 失败降级为平台回退（非致命）。须在服务装配之前调用。 */
-void gw_plat_boot(void);
+ *        corekern 失败降级为平台回退（非致命），安全穹顶失败返回 -1。
+ *        须在服务装配之前调用，非 0 应终止进程。 */
+int gw_plat_boot(void);
+
+/**
+ * @brief 服务装配：创建/初始化、namespace 独占门禁、业务上下文与协议
+ *        路由接线、入口处理器注册、服务启动。
+ *
+ * @p *service / *biz / *router 在装配过程中逐步回填，失败时已创建对象由
+ * 调用方统一经 gw_teardown 拆除；@p *started 仅在服务真正启动后置 true。
+ * @return 0 成功；-1 失败
+ */
+int gw_service_bringup(gateway_service_t *service,
+                       const gateway_service_config_t *config,
+                       gateway_business_ctx_t **biz, gw_proto_router_t **router,
+                       gateway_entry_ctx_t *entry, bool *started);
 
 /** @brief L2 <ns>.shutdown 停机回调：原子清 @p user_data 指向的存活旗标
  *        （主循环在 1s poll 内退出，与信号路径同语义）。 */
@@ -58,7 +73,7 @@ void gw_sig_install(atomic_int *running);
  * @return 0 成功；-1 失败（调用方统一走 gw_teardown 拆除）
  */
 int gw_proto_wire(struct gw_proto_router *router,
-                  struct gateway_dispatch_ctx_s *dispatch_ctx);
+                  struct gateway_business_ctx_s *biz);
 
 /** @brief 打印实际生效端点摘要并发起 SD 注册（service start 成功后调用）。 */
 void gw_sd_announce(gateway_service_t service);
@@ -72,7 +87,7 @@ void gw_health_tick(gateway_service_t service);
  *        socket 面、IPC/heapstore/cupolas ops 与 log。
  */
 void gw_teardown(gateway_service_t service, struct gw_proto_router *router,
-                 struct gateway_dispatch_ctx_s *dispatch_ctx, bool started);
+                 struct gateway_business_ctx_s *biz, bool started);
 
 #ifndef _WIN32
 

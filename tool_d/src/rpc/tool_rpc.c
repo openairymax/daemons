@@ -26,6 +26,7 @@
 #include "core/tool_contract.h"
 #include "job/tool_job.h"
 #include "platform_time.h"
+#include "rpc/tool_service_internal.h"
 #include "verify/tool_verify.h"
 
 static void handle_register(cJSON *params, int id, airy_sock_t fd);
@@ -36,6 +37,7 @@ static void handle_health_check(int id, airy_sock_t fd);
 static void handle_stats(int id, airy_sock_t fd);
 static void handle_pending(int id, airy_sock_t fd);
 static void handle_approve(cJSON *params, int id, airy_sock_t fd);
+static void rpc_appr_probe(cJSON *params, int id, airy_sock_t fd);
 static void handle_submit(cJSON *params, int id, airy_sock_t fd);
 static void handle_poll(cJSON *params, int id, airy_sock_t fd);
 static void handle_cancel(cJSON *params, int id, airy_sock_t fd);
@@ -75,6 +77,8 @@ DAEMON_RPC_SHELL0(health_check, handle_health_check)
 DAEMON_RPC_SHELL0(get_stats, handle_stats)
 DAEMON_RPC_SHELL0(pending, handle_pending)
 DAEMON_RPC_SHELL(approve, handle_approve)
+/* N-9：审批干跑——只判会不会走到交互等待，agent 循环据此先亮凭据。 */
+DAEMON_RPC_SHELL(approval_probe, rpc_appr_probe)
 DAEMON_RPC_SHELL(submit, handle_submit)
 DAEMON_RPC_SHELL(poll, handle_poll)
 DAEMON_RPC_SHELL(cancel, handle_cancel)
@@ -170,7 +174,7 @@ static void handle_get(cJSON *params, int id, airy_sock_t client_fd)
 
     tool_metadata_t *meta = tool_service_get(g_service, tid);
     if (!meta) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_METHOD_NOT_FOUND, "Tool not found", id);
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_NOT_FOUND, "Tool not found", id);
         return;
     }
 
@@ -223,6 +227,52 @@ static void put_tool_err(cJSON *result, airy_err_t code, const char *diag, const
     cJSON_Delete(ctx);
 }
 
+/* 有结果：成功/失败都按业务结果封装（失败附 {class,code,diag} 三元组）。 */
+static void exec_fill_result(cJSON *result, tool_result_t *res, int ret, const char *job_id,
+                             const char *tid)
+{
+    int ok = tool_result_ok(res);
+    /* 业务失败（err_code 非 0）没有外层 errno 承载时，用结果自身的
+     * err_code 提升为 error_code；此前一律填 0，调用方只能看到失败。 */
+    airy_err_t ecode = ok ? ret
+                          : (ret != AIRY_OK ? ret
+                                            : (res->err_code != 0 ? res->err_code
+                                                                  : AIRY_ERR_GENERIC_FAIL));
+    cJSON_AddNumberToObject(result, "success", ok ? 1 : 0);
+    if (res->output)
+        cJSON_AddStringToObject(result, "output", res->output);
+    if (res->error)
+        cJSON_AddStringToObject(result, "error", res->error);
+    cJSON_AddNumberToObject(result, "exit_code", res->exit_code);
+    cJSON_AddNumberToObject(result, "err_code", (double)res->err_code);
+    cJSON_AddNumberToObject(result, "error_code", (double)ecode);
+    if (res->approval[0])
+        cJSON_AddStringToObject(result, "approval", res->approval);
+    if (res->sandbox[0])
+        cJSON_AddStringToObject(result, "sandbox", res->sandbox);
+    if (job_id[0])
+        cJSON_AddStringToObject(result, "job_id", job_id);
+    if (!ok) {
+        put_tool_err(result, ecode, res->error ? res->error : airy_err_str(ecode), tid);
+        SVC_LOG_ERROR("Tool execution failed: %s (err_code=%d)", tid, (int)res->err_code);
+    }
+    tool_result_free(res);
+}
+
+/* 无结果（服务层拒绝）：统一失败封装。 */
+static void exec_fill_fail(cJSON *result, int ret, const char *tid)
+{
+    const char *emsg = airy_err_str(ret);
+    if (!emsg || !emsg[0])
+        emsg = "Execution failed";
+    cJSON_AddNumberToObject(result, "success", 0);
+    cJSON_AddStringToObject(result, "error", emsg);
+    cJSON_AddNumberToObject(result, "exit_code", -1);
+    cJSON_AddNumberToObject(result, "error_code", ret);
+    put_tool_err(result, ret, emsg, tid);
+    SVC_LOG_ERROR("Tool execution rejected: %s (error=%d)", tid, ret);
+}
+
 static void handle_execute(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *tid = get_string_field(params, "tool_id", NULL);
@@ -232,9 +282,15 @@ static void handle_execute(cJSON *params, int id, airy_sock_t client_fd)
      * subject; when absent, fall back to the "tool_d" default (existing
      * behavior unchanged). */
     const char *agent_id = get_string_field(params, "agent_id", NULL);
+    /* V-05 两分账：audit_id 是留痕主体（会话/运行实例），只进作业台账；
+     * ACL 与审批仍按 agent_id（命名代理）判定。缺位时审计回落授权主体。 */
+    const char *audit_id = get_string_field(params, "audit_id", NULL);
     /* D-9：高危工具（shell_run/tool_create/包管理类命令）需逐次审批；
      * 调用方可显式 allow_dangerous 声明接受风险（仍写审计留痕）。 */
     int allow_dangerous = get_bool_field(params, "allow_dangerous", false);
+    /* N-9：调用方预指定的审批凭据（先 probe 亮凭据，再带同一凭据提交）。
+     * 缺位时审批等待由 tool_d 自生成 pending 键，行为不变。 */
+    const char *approval_request_id = get_string_field(params, "approval_request_id", NULL);
 
     JSONRPC_REQUIRE(tid && jparams, client_fd,
                     "Invalid execute params: tool_id and params required", id);
@@ -251,6 +307,8 @@ static void handle_execute(cJSON *params, int id, airy_sock_t client_fd)
                                   .params_json = params_json,
                                   .stream = 0,
                                   .agent_id = agent_id,
+                                  .audit_id = audit_id,
+                                  .approval_request_id = approval_request_id,
                                   .allow_dangerous = allow_dangerous};
 
     tool_result_t *res = NULL;
@@ -260,8 +318,11 @@ static void handle_execute(cJSON *params, int id, airy_sock_t client_fd)
      * 响应回带 job_id，jobs show 可还原命令/退出码/耗时/审批人。 */
     char job_id[TOOL_JOB_ID_MAX] = {0};
     if (g_jobs && res)
-        (void)tooljob_record(g_jobs, tid, agent_id ? agent_id : "tool_d", params_json, res,
-                             started_ms, job_id, sizeof(job_id));
+        (void)tooljob_record(g_jobs, tid,
+                             (audit_id && audit_id[0]) ? audit_id
+                                                       : (agent_id && agent_id[0] ? agent_id
+                                                                                 : "tool_d"),
+                             params_json, res, started_ms, job_id, sizeof(job_id));
     AIRY_FREE((void *)params_json);
 
     /* Error layering: a JSON-RPC error envelope is reserved for protocol /
@@ -279,44 +340,10 @@ static void handle_execute(cJSON *params, int id, airy_sock_t client_fd)
         return;
     }
 
-    if (res) {
-        int ok = tool_result_ok(res);
-        /* 业务失败（err_code 非 0）没有外层 errno 承载时，用结果自身的
-         * err_code 提升为 error_code；此前一律填 0，调用方只能看到失败。 */
-        airy_err_t ecode = ok ? ret
-                              : (ret != AIRY_OK ? ret
-                                                : (res->err_code != 0 ? res->err_code
-                                                                      : AIRY_ERR_GENERIC_FAIL));
-        cJSON_AddNumberToObject(result, "success", ok ? 1 : 0);
-        if (res->output)
-            cJSON_AddStringToObject(result, "output", res->output);
-        if (res->error)
-            cJSON_AddStringToObject(result, "error", res->error);
-        cJSON_AddNumberToObject(result, "exit_code", res->exit_code);
-        cJSON_AddNumberToObject(result, "err_code", (double)res->err_code);
-        cJSON_AddNumberToObject(result, "error_code", (double)ecode);
-        if (res->approval[0])
-            cJSON_AddStringToObject(result, "approval", res->approval);
-        if (res->sandbox[0])
-            cJSON_AddStringToObject(result, "sandbox", res->sandbox);
-        if (job_id[0])
-            cJSON_AddStringToObject(result, "job_id", job_id);
-        if (!ok) {
-            put_tool_err(result, ecode, res->error ? res->error : airy_err_str(ecode), tid);
-            SVC_LOG_ERROR("Tool execution failed: %s (err_code=%d)", tid, (int)res->err_code);
-        }
-        tool_result_free(res);
-    } else {
-        const char *emsg = airy_err_str(ret);
-        if (!emsg || !emsg[0])
-            emsg = "Execution failed";
-        cJSON_AddNumberToObject(result, "success", 0);
-        cJSON_AddStringToObject(result, "error", emsg);
-        cJSON_AddNumberToObject(result, "exit_code", -1);
-        cJSON_AddNumberToObject(result, "error_code", ret);
-        put_tool_err(result, ret, emsg, tid);
-        SVC_LOG_ERROR("Tool execution rejected: %s (error=%d)", tid, ret);
-    }
+    if (res)
+        exec_fill_result(result, res, ret, job_id, tid);
+    else
+        exec_fill_fail(result, ret, tid);
 
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
@@ -353,6 +380,7 @@ static void handle_submit(cJSON *params, int id, airy_sock_t client_fd)
     const char *tid = get_string_field(params, "tool_id", NULL);
     cJSON *jparams = jsonrpc_get_object_param(params, "params");
     const char *agent_id = get_string_field(params, "agent_id", NULL);
+    const char *audit_id = get_string_field(params, "audit_id", NULL);
     int timeout = get_int_field(params, "timeout_sec", 0);
     int allow_dangerous = get_bool_field(params, "allow_dangerous", false);
     char job_id[TOOL_JOB_ID_MAX];
@@ -374,6 +402,7 @@ static void handle_submit(cJSON *params, int id, airy_sock_t client_fd)
                                   .params_json = params_json,
                                   .stream = 0,
                                   .agent_id = agent_id,
+                                  .audit_id = audit_id,
                                   .timeout_sec = timeout,
                                   .allow_dangerous = allow_dangerous};
     ret = tooljob_submit(g_jobs, &req, timeout, job_id, sizeof(job_id));
@@ -507,6 +536,49 @@ static void handle_approve(cJSON *params, int id, airy_sock_t client_fd)
     } else {
         JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Failed to resolve approval", id);
     }
+}
+
+/* N-9：审批干跑。返回 {"needed":bool,"timeout_ms":n}——needed=true 表示
+ * 这次调用会走到交互等待且交互已启用，调用方应先把凭据亮给界面、再带
+ * approval_request_id 提交真实执行；false（含工具不存在）表示无等待窗口，
+ * 真实执行仍会经审批门 fail-closed。params 与真实执行同形，干跑才与
+ * 后续审批判定一致。 */
+static void rpc_appr_probe(cJSON *params, int id, airy_sock_t client_fd)
+{
+    TOOLRPC_REQUIRE_SERVICE(client_fd, id);
+    const char *tid = get_string_field(params, "tool_id", NULL);
+    cJSON *jparams = params ? cJSON_GetObjectItemCaseSensitive(params, "params") : NULL;
+    const char *agent_id = get_string_field(params, "agent_id", NULL);
+    int allow_dangerous = get_bool_field(params, "allow_dangerous", false);
+    JSONRPC_REQUIRE(tid && jparams && cJSON_IsObject(jparams), client_fd,
+                    "Invalid probe params: tool_id and params required", id);
+
+    char *params_json = cJSON_PrintUnformatted(jparams);
+    if (!params_json) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "JSON serialization failed", id);
+        return;
+    }
+    char *probe = tool_approval_probe(g_service, tid, params_json, agent_id,
+                                              allow_dangerous);
+    AIRY_FREE((void *)params_json);
+    if (!probe) {
+        cJSON *result = cJSON_CreateObject();
+        if (!result) {
+            JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Out of memory", id);
+            return;
+        }
+        cJSON_AddBoolToObject(result, "needed", false);
+        cJSON_AddNumberToObject(result, "timeout_ms", 0);
+        JSONRPC_SEND_SUCCESS(client_fd, result, id);
+        return;
+    }
+    cJSON *result = cJSON_Parse(probe);
+    AIRY_FREE(probe);
+    if (!result) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Probe serialization failed", id);
+        return;
+    }
+    JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
 /* C-17：完成判据复核。只读取证，逐项回传 {expect, actual, pass}；不注册

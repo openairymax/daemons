@@ -121,6 +121,10 @@ char *resp_usage_json(const llm_response_t *resp)
         cJSON_AddStringToObject(root, "finish_reason", resp->finish_reason);
     timings_add(root, resp);
     cap_add(root, resp);
+    if (resp->input_truncated) {
+        cJSON_AddBoolToObject(root, "input_truncated", true);
+        cJSON_AddNumberToObject(root, "input_dropped_messages", resp->input_dropped_messages);
+    }
 
     char *json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
@@ -153,6 +157,11 @@ char *response_to_json(const llm_response_t *resp)
      * 同风格，完备回答零噪声）；机制只报告事实，处置归调用方策略侧。 */
     if (llm_finish_is_truncated(resp->finish_reason))
         cJSON_AddBoolToObject(root, "truncated", true);
+    /* 输入侧裁剪与输出截断分账：前者丢的是历史消息，后者是生成上限。 */
+    if (resp->input_truncated) {
+        cJSON_AddBoolToObject(root, "input_truncated", true);
+        cJSON_AddNumberToObject(root, "input_dropped_messages", resp->input_dropped_messages);
+    }
 
     cap_add(root, resp);
 

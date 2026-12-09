@@ -34,16 +34,16 @@
 /* 建立到 UNIX 端点的一次性连接：0 成功；失败返回 IO/TIMEOUT 且 fd 已关闭。 */
 static int chan_connect(const char *endpoint, int with_rcv, int *out_fd)
 {
-    struct sockaddr_un addr;
-    __builtin_memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    AIRY_STRNCPY_TERM(addr.sun_path, endpoint, sizeof(addr.sun_path));
-    addr.sun_path[sizeof(addr.sun_path) - 1] = '\0';
-
-    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    /* 地址填充与超长判定收敛在 commons/platform；此处只保留超时设置。 */
+    int fd = (int)airy_sock_conn_unix(endpoint, 0);
     if (fd < 0) {
-        AIRY_ERROR(AIRY_ERR_IO, "client socket creation failed");
-        return AIRY_ERR_IO;
+        if (errno == ENAMETOOLONG) {
+            AIRY_ERROR(AIRY_ERR_INVALID_PARAM, "channel endpoint too long");
+            return AIRY_ERR_INVALID_PARAM;
+        }
+        int rc = (errno == EAGAIN || errno == ETIMEDOUT) ? AIRY_ERR_TIMEOUT : AIRY_ERR_IO;
+        AIRY_ERROR(rc, "channel endpoint connect failed");
+        return rc;
     }
     struct timeval tv;
     tv.tv_sec = 3;
@@ -51,11 +51,6 @@ static int chan_connect(const char *endpoint, int with_rcv, int *out_fd)
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
     if (with_rcv)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-        int rc = (errno == EAGAIN || errno == ETIMEDOUT) ? AIRY_ERR_TIMEOUT : AIRY_ERR_IO;
-        close(fd);
-        return rc;
-    }
     *out_fd = fd;
     return 0;
 }
@@ -97,12 +92,34 @@ static int chan_pipe_send(const char *endpoint, const void *data, size_t data_le
     return 0;
 }
 
+/* 读满 n 字节，处理短读与 EINTR：0 成功，-1 帧内截断，-2 无数据（EOF/EAGAIN）。 */
+static int chan_read_exact(int fd, void *buf, size_t n)
+{
+    size_t off = 0;
+    while (off < n) {
+        ssize_t r = read(fd, (char *)buf + off, n - off);
+        if (r > 0) {
+            off += (size_t)r;
+            continue;
+        }
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (off == 0 && (r == 0 || errno == EAGAIN || errno == EWOULDBLOCK))
+            return -2;
+        return -1;
+    }
+    return 0;
+}
+
 /* 读一帧 [net_len][payload]；zero_rc 覆盖读空与零长，len > max_len 报溢出。 */
 static int chan_read_frame(int fd, uint32_t max_len, int zero_rc, void **out, size_t *out_len)
 {
     uint32_t net_len = 0;
-    if (read(fd, &net_len, sizeof(net_len)) <= 0)
+    int hdr = chan_read_exact(fd, &net_len, sizeof(net_len));
+    if (hdr == -2)
         return zero_rc;
+    if (hdr != 0)
+        return AIRY_ERR_IO;
     uint32_t len = ntohl(net_len);
     if (len > max_len)
         return AIRY_ERR_OVERFLOW;
@@ -111,13 +128,12 @@ static int chan_read_frame(int fd, uint32_t max_len, int zero_rc, void **out, si
     void *buf = AIRY_MALLOC(len);
     if (!buf)
         return AIRY_ERR_OUT_OF_MEMORY;
-    ssize_t got = read(fd, buf, len);
-    if (got <= 0) {
+    if (chan_read_exact(fd, buf, len) != 0) {
         AIRY_FREE(buf);
-        return zero_rc;
+        return AIRY_ERR_IO;
     }
     *out = buf;
-    *out_len = (size_t)got;
+    *out_len = (size_t)len;
     return 0;
 }
 
@@ -260,8 +276,14 @@ int channel_service_receive(channel_service_t *svc, const char *channel_id, void
             airy_mtx_unlock(&svc->lock);
             return 0;
         }
+        size_t header_size = sizeof(uint32_t) * 2;
+        if (header_size > shm_size) {
+            airy_mtx_unlock(&svc->lock);
+            AIRY_ERROR(AIRY_ERR_OVERFLOW, "shm buffer too small for header");
+            return AIRY_ERR_OVERFLOW;
+        }
         uint32_t len = *msg_len;
-        if (len == 0 || len > shm_size - sizeof(uint32_t) * 2) {
+        if (len == 0 || len > shm_size - header_size) {
             airy_mtx_unlock(&svc->lock);
             AIRY_ERROR(AIRY_ERR_OVERFLOW, "shm message length overflow");
             return AIRY_ERR_OVERFLOW;
@@ -271,7 +293,7 @@ int channel_service_receive(channel_service_t *svc, const char *channel_id, void
             airy_mtx_unlock(&svc->lock);
             return AIRY_ERR_OUT_OF_MEMORY;
         }
-        __builtin_memcpy(buf, (char *)shm_ptr + sizeof(uint32_t) * 2, len);
+        __builtin_memcpy(buf, (char *)shm_ptr + header_size, len);
         atomic_thread_fence(memory_order_seq_cst);
         *msg_flag = 0;
         *out_data = buf;

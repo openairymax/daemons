@@ -22,7 +22,14 @@
 #include "svc_logger.h"
 
 #include <cjson/cJSON.h>
+#include <stdlib.h>
 #include <string.h>
+/* MSVC 无 <strings.h>（C1083）且无 strcasecmp：映射为 _stricmp */
+#if defined(_WIN32)
+#define strcasecmp _stricmp
+#else
+#include <strings.h>
+#endif
 
 #define ROADMAP_PERSIST_SUBDIR "agentrt/roadmap"
 #define ROADMAP_L2_FILE "l2_semantic_cache.json"
@@ -39,7 +46,11 @@ int roadmap_rpc_init(void)
     AIRY_STRNCPY_TERM(cfg.current_step, "entry", sizeof(cfg.current_step));
     cfg.ttl_days = 7;
     cfg.theta_rs = 550; /* permille；与 CLI/roadmap_sched 默认一致 */
-    cfg.enable_multi_plan = false;
+    /* O-102: 未显式指定时读取 AIRY_MULTI_PLAN（1/true/on）作为默认值 */
+    const char *multi_plan_env = getenv("AIRY_MULTI_PLAN");
+    cfg.enable_multi_plan = (multi_plan_env && (!strcasecmp(multi_plan_env, "1") ||
+                                                !strcasecmp(multi_plan_env, "true") ||
+                                                !strcasecmp(multi_plan_env, "on")));
 
     /* L2 语义缓存独立持久化（与 CLI 共用同一数据路径，跨进程共享缓存） */
     static char persist_path[512];
@@ -332,25 +343,18 @@ static void on_roadmap_status_method(cJSON *params, int id, void *user_data)
     roadmap_on_status(params, id, *(airy_sock_t *)user_data);
 }
 
-/* 方法面单点声明：名称与处理器成对，注册与日志同源，避免漏注册。 */
-static const method_desc_t ROADMAP_METHODS[] = {
-    {"plan", on_roadmap_plan_method},
-    {"absorb", on_roadmap_absorb_method},
-    {"roadmap_cancel", on_roadmap_cancel_method},
-    {"roadmap_replan", on_roadmap_replan_method},
-    {"roadmap_status", on_roadmap_status_method},
-};
-
-void roadmap_rpc_register(void *disp)
+int roadmap_rpc_register(void *disp)
 {
-    method_dispatcher_t *d = (method_dispatcher_t *)disp;
-    if (!d)
-        return;
-    int rc = disp_register_all(d, ROADMAP_METHODS,
-                               sizeof(ROADMAP_METHODS) / sizeof(ROADMAP_METHODS[0]));
-    if (rc != 0) {
-        SVC_LOG_ERROR("roadmap_rpc: method table rejected (rc=%d)", rc);
-        return;
-    }
-    SVC_LOG_INFO("roadmap_rpc: registered roadmap methods (plan/absorb/cancel/replan/status)");
+    static const method_desc_t methods[] = {
+        {"plan", on_roadmap_plan_method},
+        {"absorb", on_roadmap_absorb_method},
+        {"roadmap_cancel", on_roadmap_cancel_method},
+        {"roadmap_replan", on_roadmap_replan_method},
+        {"roadmap_status", on_roadmap_status_method},
+    };
+    int rc = disp_register_all((method_dispatcher_t *)disp, methods,
+                               sizeof(methods) / sizeof(methods[0]));
+    if (rc == 0)
+        SVC_LOG_INFO("roadmap_rpc: registered plan/absorb/cancel/replan/status");
+    return rc;
 }

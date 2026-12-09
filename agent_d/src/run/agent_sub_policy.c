@@ -63,6 +63,15 @@ int sub_depth(void)
     return g_depth;
 }
 
+void sub_depth_seed(int depth)
+{
+    if (depth < 0)
+        depth = 0;
+    if (depth > AGENT_SUB_DEPTH_CAP)
+        depth = AGENT_SUB_DEPTH_CAP;
+    g_depth = depth;
+}
+
 int sub_enter(void)
 {
     if (g_depth >= sub_limits().max_depth)
@@ -89,9 +98,7 @@ int sub_slot_try(void)
 
 void sub_slot_drop(void)
 {
-    /* 归还槽位；多余调用不得把计数压到负值，否则后续配额被额外放宽。 */
-    if (airy_atomic_fetch_sub(&g_live, 1) <= 0)
-        airy_atomic_fetch_add(&g_live, 1);
+    airy_atomic_fetch_sub(&g_live, 1);
 }
 
 int sub_is_tool(const char *name)

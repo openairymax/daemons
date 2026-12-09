@@ -44,12 +44,44 @@ static void metrics_tick(airy_event_loop_t *loop, uint64_t timer_id, void *user_
     prometheus_gauge_set("airy_monit_scrape_errors", (double)scrape_errors);
 }
 
+/* Base cadence for the periodic subsystem tick: the smallest configured
+ * health/log/alert interval (metrics has its own timer). */
+static uint32_t monit_tick_iv(const monitor_config_t *cfg)
+{
+    if (!cfg) {
+        return 1000;
+    }
+    uint32_t iv = 0;
+    const uint32_t cand[3] = {cfg->health_check_interval_ms, cfg->log_flush_interval_ms,
+                              cfg->alert_check_interval_ms};
+    for (size_t i = 0; i < 3; i++) {
+        if (cand[i] && (!iv || cand[i] < iv)) {
+            iv = cand[i];
+        }
+    }
+    return iv ? iv : 1000;
+}
+
+static void monit_tick(airy_event_loop_t *loop, uint64_t timer_id, void *user_data)
+{
+    (void)loop;
+    (void)timer_id;
+    (void)user_data;
+    monit_svc_tick(g_service);
+}
+
 int svc_prepare(const char *config_path)
 {
     g_service_start_time = (uint64_t)time(NULL);
 
     SVC_LOG_INFO("Monitor service starting, manager=%s",
                  config_path ? config_path : "agentrt/manager/service/monit_d/monit.yaml");
+    /* 本户不解析配置文件：显式声明 config_path 被忽略，实际使用内建默认值，
+     * 避免运维修改文件后误以为已生效。 */
+    if (config_path && config_path[0]) {
+        SVC_LOG_WARN("config_path=%s is not parsed by monit_d; built-in defaults are used",
+                     config_path);
+    }
 
     monitor_config_t config = {.metrics_collection_interval_ms = 5000,
                                .health_check_interval_ms = 10000,
@@ -67,6 +99,11 @@ int svc_prepare(const char *config_path)
         return -1;
     }
     SVC_LOG_INFO("Monitor service created successfully");
+
+    const monitor_config_t *cfg = monit_svc_config(g_service);
+    if (cfg && cfg->metrics_storage_path && cfg->metrics_storage_path[0]) {
+        (void)airy_mkdir_p(cfg->metrics_storage_path);
+    }
 
     if (prometheus_exporter_init("monit_d") == 0) {
         int metrics_ret = prometheus_exporter_register_required_metrics();
@@ -94,8 +131,16 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
 {
     (void)bsd;
 
-    daemon_event_driver_add_timer(driver, METRICS_REPORT_INTERVAL_MS, metrics_tick, NULL);
-    SVC_LOG_INFO("C-L10: Metrics report timer registered (30s interval)");
+    const monitor_config_t *cfg = monit_svc_config(g_service);
+    uint32_t metrics_iv = (cfg && cfg->metrics_collection_interval_ms > 0)
+                              ? cfg->metrics_collection_interval_ms
+                              : METRICS_REPORT_INTERVAL_MS;
+    daemon_event_driver_add_timer(driver, metrics_iv, metrics_tick, NULL);
+    SVC_LOG_INFO("C-L10: Metrics report timer registered (%ums interval)", metrics_iv);
+
+    uint32_t tick_iv = monit_tick_iv(cfg);
+    daemon_event_driver_add_timer(driver, tick_iv, monit_tick, NULL);
+    SVC_LOG_INFO("Monitor periodic tick registered (%ums interval)", tick_iv);
     return 0;
 }
 
@@ -112,8 +157,9 @@ void svc_destroy(void)
 
 /* observe / info 方法族走动态注册（内建模块，不入 manifest
  * methods 静态表）；注册时点由生成态 main 在静态表落库后调用。 */
-void svc_attach(void *dispatcher)
+int svc_attach(void *dispatcher)
 {
-    observe_rpc_register(dispatcher);
-    info_rpc_register(dispatcher);
+    if (observe_rpc_register(dispatcher) != 0)
+        return -1;
+    return info_rpc_register(dispatcher);
 }

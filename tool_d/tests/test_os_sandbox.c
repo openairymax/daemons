@@ -24,6 +24,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/ptrace.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -222,6 +223,54 @@ static void test_require_landlock_env(void)
      * contract under test. */
 }
 
+/* 读取子进程内的 RLIMIT_NOFILE，验证资源上限确实被 apply 落实。 */
+static int act_nofile(void)
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) != 0) {
+        return 1;
+    }
+    return rl.rlim_cur == 64 ? 0 : 1;
+}
+
+/* P1-21：四个资源旋钮此前从未由环境填充，rlimit 形同虚设。 */
+static void test_rlimit_env(void)
+{
+    printf("== test_rlimit_env ==\n");
+    os_sandbox_cfg_t cfg;
+    setenv("AIRY_TOOL_SANDBOX_MEM_MB", "256", 1);
+    setenv("AIRY_TOOL_SANDBOX_NOFILE", "64", 1);
+    setenv("AIRY_TOOL_SANDBOX_NPROC", "32", 1);
+    setenv("AIRY_TOOL_SANDBOX_CPU_SEC", "5", 1);
+    os_sandbox_cfg_from_env(&cfg);
+    CHECK(cfg.mem_limit_mb == 256, "mem limit parsed");
+    CHECK(cfg.nofile_limit == 64, "nofile limit parsed");
+    CHECK(cfg.nproc_limit == 32, "nproc limit parsed");
+    CHECK(cfg.cpu_limit_sec == 5, "cpu limit parsed");
+
+    setenv("AIRY_TOOL_SANDBOX_MEM_MB", "0", 1);
+    setenv("AIRY_TOOL_SANDBOX_NOFILE", "abc", 1);
+    setenv("AIRY_TOOL_SANDBOX_NPROC", "-3", 1);
+    setenv("AIRY_TOOL_SANDBOX_CPU_SEC", "999999999999999999999", 1);
+    os_sandbox_cfg_from_env(&cfg);
+    CHECK(cfg.mem_limit_mb == 0, "zero means unlimited");
+    CHECK(cfg.nofile_limit == 0, "non-numeric rejected");
+    CHECK(cfg.nproc_limit == 0, "negative rejected");
+    CHECK(cfg.cpu_limit_sec == 0, "overflow rejected");
+
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.mode = OS_SANDBOX_MODE_WORKSPACE;
+    cfg.net_access = 1;
+    cfg.nofile_limit = 64;
+    snprintf(cfg.workspace, sizeof(cfg.workspace), "%s", k_ws);
+    CHECK(run_in_sandbox(&cfg, act_nofile) == 0, "rlimit applied to sandboxed child");
+
+    unsetenv("AIRY_TOOL_SANDBOX_MEM_MB");
+    unsetenv("AIRY_TOOL_SANDBOX_NOFILE");
+    unsetenv("AIRY_TOOL_SANDBOX_NPROC");
+    unsetenv("AIRY_TOOL_SANDBOX_CPU_SEC");
+}
+
 static void test_workspace_mode(void)
 {
     printf("== test_workspace_mode ==\n");
@@ -350,6 +399,29 @@ static void test_fs_confine(void)
     unsetenv("AIRY_TOOL_SANDBOX_WORKSPACE");
 }
 
+/* Landlock 缺失时的失败关闭矩阵：本机通常具备 Landlock，直接跑
+ * os_sandbox_apply 无法覆盖 ll_ok=0，故对纯判据做参数化验证。 */
+static void test_landlock_gate(void)
+{
+    printf("== test_landlock_gate ==\n");
+    os_sandbox_cfg_t cfg = {0};
+
+    cfg.mode = OS_SANDBOX_MODE_STRICT;
+    CHECK(osb_precheck(0, &cfg) == -1, "strict without Landlock fails closed");
+    CHECK(osb_precheck(1, &cfg) == 0, "strict with Landlock is allowed");
+
+    cfg.mode = OS_SANDBOX_MODE_WORKSPACE;
+    cfg.require_landlock = 1;
+    CHECK(osb_precheck(0, &cfg) == -1, "require_landlock without Landlock fails closed");
+    CHECK(osb_precheck(1, &cfg) == 0, "require_landlock with Landlock is allowed");
+    cfg.require_landlock = 0;
+    CHECK(osb_precheck(0, &cfg) == 0, "workspace degrades without Landlock");
+
+    cfg.mode = OS_SANDBOX_MODE_OFF;
+    cfg.require_landlock = 1;
+    CHECK(osb_precheck(0, &cfg) == 0, "off mode never refuses");
+}
+
 int main(void)
 {
     /* CI-2：PID 隔离，避免 ctest -j 并行互踩 */
@@ -358,8 +430,10 @@ int main(void)
     mkdir(k_ws, 0755);
 
     test_landlock_available();
+    test_landlock_gate();
     test_env_config();
     test_require_landlock_env();
+    test_rlimit_env();
     test_workspace_mode();
     test_strict_mode();
     test_off_mode();

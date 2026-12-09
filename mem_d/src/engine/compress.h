@@ -5,11 +5,15 @@
  * @file compress.h
  * @brief 提示词压缩（Prompt Compression，mem.compress 命名空间）。
  *
- * 实现 AirymaxRT 14-prompt-compression.md 分层级联（L1 → L2）：
+ * 实现 AirymaxRT 14-prompt-compression.md 分层级联（L1 → L2 → L3）：
  *   - L1 规则裁剪（默认开）：tool_result 超长截断、超轮数丢最早轮、精确去重
  *   - L2 抽取式摘要（默认关，须过 A/B 门禁再灰度）：历史轮次抽取关键句
  *     （位置加权 + 高频术语 + 指令动词）。默认关闭以免高风险改写默认生效，
  *     门禁未过一律保持关闭（fail-closed，见 compress_gate_t）。
+ *   - L3 LLM 摘要（默认关，与 L2 共用门禁）：经注入式摘要器
+ *     （compress_summarize_fn，mem_d 侧接 llm.complete 快模型）对历史窗口
+ *     生成结构化摘要，以 compressed 块替换原始消息。摘要器失败或不省
+ *     token 时回滚，兜底层不阻断压缩主路径。
  *   - 保护规则：system / tool_def / 当前请求（最后一条 user）永不压缩
  *   - 与台账联动：plan 返回被压缩条目，调用方 ledger.mark(COMPRESSED) +
  *     ledger.append(compressed 块)，全程可回放（14-prompt-compression.md §4.4）
@@ -41,11 +45,12 @@ extern "C" {
 
 /** @brief 单条目压缩动作。 */
 typedef enum {
-    COMPRESS_ACTION_NONE = 0, /**< 不压缩（保护条目 / 无需处理） */
-    COMPRESS_ACTION_TRUNCATE, /**< L1：tool_result 超长截断 */
-    COMPRESS_ACTION_EXTRACT,  /**< L2：抽取式摘要替换原文 */
-    COMPRESS_ACTION_DROP,     /**< L1：超轮数丢弃最早轮 */
-    COMPRESS_ACTION_DEDUP     /**< L1：文本精确哈希去重（保留首条） */
+    COMPRESS_ACTION_NONE = 0,      /**< 不压缩（保护条目 / 无需处理） */
+    COMPRESS_ACTION_TRUNCATE,      /**< L1：tool_result 超长截断 */
+    COMPRESS_ACTION_EXTRACT,       /**< L2：抽取式摘要替换原文 */
+    COMPRESS_ACTION_DROP,          /**< L1：超轮数丢弃最早轮 */
+    COMPRESS_ACTION_DEDUP,         /**< L1：文本精确哈希去重（保留首条） */
+    COMPRESS_ACTION_SUMMARIZE      /**< L3：LLM 摘要（首条 repl 为压缩块，其余折叠） */
 } compress_action_t;
 
 /** @brief L2（抽取式摘要）A/B 灰度门禁输入。 */
@@ -55,6 +60,19 @@ typedef struct {
     double ttft_ms;        /**< 实测首字延迟 ms；< 0 表示数据不可用 */
 } compress_gate_t;
 
+/**
+ * @brief L3 摘要器注入契约。
+ *
+ * 输入候选窗口拼接文本，返回 malloc'd（AIRY 分配器）摘要文本；失败返回
+ * NULL（compress 层跳过 L3，不阻断主路径）。返回值所有权归 compress 层
+ * （AIRY_FREE 释放），实现方必须用 AIRY_MALLOC/AIRY_STRDUP 分配。
+ *
+ * @param text 历史窗口候选条目拼接文本（非 NULL、非空）
+ * @param user_data 创建配置时注入的上下文（可为 NULL）
+ * @return 摘要文本（AIRY 分配）/ NULL 失败
+ */
+typedef char *(*compress_summarize_fn)(const char *text, void *user_data);
+
 /** @brief 压缩配置。 */
 typedef struct {
     size_t max_tool_tokens; /**< L1：tool_result token 上限（默认 1024） */
@@ -62,7 +80,10 @@ typedef struct {
     int l1_enabled;         /**< L1 开关（默认开） */
     int l2_enabled;         /**< L2 开关（默认关；还须过 gate 才生效） */
     int dedup;              /**< 去重开关（默认开） */
-    compress_gate_t gate;   /**< L2 A/B 门禁输入（默认全关 → fail-closed） */
+    compress_gate_t gate;   /**< L2/L3 共用 A/B 门禁输入（默认全关 → fail-closed） */
+    int l3_enabled;         /**< L3 开关（默认关；还须过 gate 且摘要器就位） */
+    compress_summarize_fn summarize_fn; /**< L3 摘要器（NULL → L3 不参与） */
+    void *summarize_ud;     /**< 摘要器上下文（透传） */
 } compress_config_t;
 
 /** @brief 压缩候选条目（调用方提供原文）。 */
@@ -99,6 +120,9 @@ int mem_compress_gate_pass(const compress_gate_t *gate);
  *
  * L2 生效条件为 `cfg->l2_enabled` 且 gate 放行（mem_compress_gate_pass）；
  * 二者任一不满足则 L2 不参与（默认配置下 L2 不生效）。
+ *
+ * L3 生效条件为 `cfg->l3_enabled` 且 gate 放行且 `cfg->summarize_fn` 就位，
+ * 于 L1/L2 之后仍超预算时兜底触发；摘要器失败或不省 token 时不产生 L3 动作。
  *
  * @param ledger          台账（用于预算/轮次依据；可为 NULL 时预算视为 0）
  * @param session_id      会话 ID（预算查询用，可为 NULL）

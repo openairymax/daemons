@@ -338,25 +338,14 @@ airy_err_t network_http_get(network_connection_t *connection, const char *path,
                             network_http_response_t *response);
 
 /**
- * @brief Perform an HTTP POST request
- * @param connection Connection handle
- * @param path Request path
- * @param content_type Content-Type
- * @param body Request body
- * @param body_len Request body length
- * @param response [out] HTTP response
- * @return Error code
- */
-airy_err_t network_http_post(network_connection_t *connection, const char *path,
-                             const char *content_type, const void *body, size_t body_len,
-                             network_http_response_t *response);
-
-/**
  * @brief Free HTTP response resources
  * @param response HTTP response structure
  */
 void network_http_response_free(network_http_response_t *response);
 
+/* 连接池 API：当前生产路径未接线，仅由 tests/test_net.c 覆盖（连接复用
+ * 机制的内部实现）。接入调用方前不得对外暴露；如需下线应连同实现与
+ * 测试一并删除，不得留下无调用方的两套连接管理。 */
 /**
  * @brief Create a connection pool
  * @param config Base network configuration
