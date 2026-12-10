@@ -390,7 +390,7 @@ typedef struct {
  * @param count Output parameter, returns the entry count
  * @return 0 on success, non-zero error code
  */
-int monitor_service_list_traces(monitor_service_t *service, monitor_trace_info_t **out,
+int monitor_traces(monitor_service_t *service, monitor_trace_info_t **out,
                                 size_t *count);
 
 /** @brief 活跃轨迹表的查表操作类别（monit_trace_apply）。 */

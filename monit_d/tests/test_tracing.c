@@ -295,7 +295,7 @@ static void test_trace_list(void)
 
     monitor_trace_info_t *list = NULL;
     size_t count = 0;
-    ret = monitor_service_list_traces(svc, &list, &count);
+    ret = monitor_traces(svc, &list, &count);
     assert(ret == 0);
     assert(count == 1);
     assert(list != NULL);
@@ -309,7 +309,7 @@ static void test_trace_list(void)
     monitor_service_end_agent_trace(svc, trace, AGENT_STATE_COMPLETED);
     list = NULL;
     count = 0;
-    ret = monitor_service_list_traces(svc, &list, &count);
+    ret = monitor_traces(svc, &list, &count);
     assert(ret == 0);
     assert(count == 1);
     assert(list[0].end_time > 0);

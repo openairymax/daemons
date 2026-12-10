@@ -551,7 +551,7 @@ int monitor_service_get_active_agents(monitor_service_t *service, char ***agent_
     return AIRY_SUCCESS;
 }
 
-int monitor_service_list_traces(monitor_service_t *service, monitor_trace_info_t **out,
+int monitor_traces(monitor_service_t *service, monitor_trace_info_t **out,
                                 size_t *count)
 {
     if (!service || !out || !count) {
