@@ -71,7 +71,7 @@ static void sched_dag_batch_worker(void *arg)
      * the executor call, and the outcome feeds back into agent selection. */
     const uint64_t t0 = airy_time_wall_ms();
     if (item->agent_id && svc->executor)
-        (void)sched_agent_busy(svc, item->agent_id);
+        (void)sched_busy(svc, item->agent_id);
     int dret = svc->executor ?
                    svc->executor(exec_role, goal, item->dag->workspace_dir,
                                  dag_node_budget(item->dag, node), &output) :
@@ -274,7 +274,7 @@ static void sched_dag_run_one(sched_service_t *svc)
     char *output = NULL;
     const uint64_t t0 = airy_time_wall_ms();
     if (svc->executor)
-        (void)sched_agent_busy(svc, role);
+        (void)sched_busy(svc, role);
     int dret = svc->executor ? svc->executor(role, goal, dag->workspace_dir,
                                              dag_node_budget(dag, node), &output) :
                                AIRY_ERR_SVC_NOT_READY;

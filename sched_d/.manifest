@@ -40,7 +40,7 @@
     { "name": "rpc", "sources": ["rpc/sched_rpc_handlers.c"] },
     { "name": "dispatch", "sources": ["dispatch/sched_dispatch.c"] },
     { "name": "roadmap", "sources": ["roadmap/roadmap_rpc.c"] },
-    { "name": "service", "sources": ["service/sched_service_impl.c", "service/sched_service_agent.c", "service/sched_service_task.c", "service/sched_service_worker.c"] },
+    { "name": "service", "sources": ["service/sched_service_impl.c", "service/sched_service_agent.c", "service/sched_service_score.c", "service/sched_service_task.c", "service/sched_service_worker.c"] },
     { "name": "dag", "sources": ["dag/sched_dag_impl.c", "dag/sched_dag_engine.c", "dag/sched_dag_worker.c", "dag/sched_dag_parse.c"] }
   ]
 }

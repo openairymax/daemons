@@ -51,7 +51,7 @@ static void test_inflight_ema(void)
     sched_service_t *svc = make_svc(SCHED_STRATEGY_WEIGHTED);
     reg(svc, "a", 0.5f, 1.0f);
 
-    assert(sched_agent_busy(svc, "a") == 0);
+    assert(sched_busy(svc, "a") == 0);
     assert(svc->agent_inflight[0] == 1);
     assert(near(svc->agents[0]->load_factor, 0.25f));
 
@@ -99,8 +99,8 @@ static void test_unregister_compacts(void)
     sched_service_t *svc = make_svc(SCHED_STRATEGY_WEIGHTED);
     reg(svc, "a", 0.5f, 1.0f);
     reg(svc, "b", 0.5f, 1.0f);
-    assert(sched_agent_busy(svc, "a") == 0);
-    assert(sched_agent_busy(svc, "b") == 0);
+    assert(sched_busy(svc, "a") == 0);
+    assert(sched_busy(svc, "b") == 0);
 
     assert(sched_service_unregister_agent(svc, "a") == 0);
     assert(svc->agent_count == 1);

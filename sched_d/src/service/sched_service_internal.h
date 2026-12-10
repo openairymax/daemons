@@ -85,7 +85,7 @@ struct sched_service {
     uint64_t total_success;
     int initialized;
     /* Adaptive agent statistics, parallel to agents[]: in-flight executions
-     * maintained by sched_agent_busy()/sched_feedback(), and the number of
+     * maintained by sched_busy()/sched_feedback(), and the number of
      * feedback samples that seed the exponential moving averages. */
     uint32_t agent_inflight[AIRY_CAP_MAX_AGENTS];
     uint32_t agent_samples[AIRY_CAP_MAX_AGENTS];
@@ -165,5 +165,11 @@ int sched_dag_validate_and_build(cJSON *root, sched_dag_t **out_dag);
  * and the service shutdown sweep (sched_service_impl.c), so no call site
  * can drift from the struct layout. */
 void sched_dag_free(sched_dag_t *dag);
+
+/* 策略评分域（sched_service_score.c）：按配置策略返回候选评分函数。 */
+typedef float (*sched_score_fn)(const sched_service_t *service,
+                                const sched_task_info_t *task_info,
+                                const agent_info_t *agent, size_t candidate_index);
+sched_score_fn sched_strategy_score(sched_service_t *service);
 
 #endif /* AIRY_RT_SCHED_SERVICE_INTERNAL_H */

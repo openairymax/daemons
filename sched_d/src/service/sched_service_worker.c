@@ -135,7 +135,7 @@ static void *sched_worker_thread(void *arg)
                 /* Adaptive accounting: the agent is in flight for exactly the
                  * duration of the executor call; the terminal path below
                  * releases it together with the outcome feedback. */
-                (void)sched_agent_busy(svc, selected);
+                (void)sched_busy(svc, selected);
                 sret = svc->executor(sel->selected_agent_id, rec->task_description, NULL,
                                      rec->timeout_ms, &output);
                 if (sret != AIRY_SUCCESS || !output) {

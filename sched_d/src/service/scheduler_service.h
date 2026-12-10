@@ -214,7 +214,7 @@ int sched_service_health_check(sched_service_t *service, bool *health_status);
  * @param agent_id Agent about to execute
  * @return 0 on success; AIRY_ERR_NOT_FOUND unknown agent
  */
-int sched_agent_busy(sched_service_t *service, const char *agent_id);
+int sched_busy(sched_service_t *service, const char *agent_id);
 
 /**
  * @brief Feed back a real execution outcome for an agent (adaptive scheduling).

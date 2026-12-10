@@ -13,6 +13,7 @@ set(SCHED_D_SOURCES
     src/roadmap/roadmap_rpc.c
     src/service/sched_service_impl.c
     src/service/sched_service_agent.c
+    src/service/sched_service_score.c
     src/service/sched_service_task.c
     src/service/sched_service_worker.c
     src/dag/sched_dag_impl.c
