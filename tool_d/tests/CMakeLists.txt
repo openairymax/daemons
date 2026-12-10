@@ -54,6 +54,7 @@ set(TOOL_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_envcheck.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_compat.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sandbox/os_sandbox.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/sandbox/os_sandbox_rlimit.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sandbox/os_sandbox_linux.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sandbox/os_sandbox_mac.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sandbox/os_sandbox_win.c
