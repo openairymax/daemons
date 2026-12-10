@@ -13,12 +13,13 @@
 
 #include "airy_memory.h"
 #include "error.h"
+#include "param_validator.h"
 #include "svc_logger.h"
 
 #include <string.h>
 #include <time.h>
 
-static void trace_start_rpc(cJSON *params, int id, airy_sock_t client_fd)
+void trace_start_rpc(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *agent_id = get_string_field(params, "agent_id", NULL);
     JSONRPC_REQUIRE(agent_id, client_fd, "Missing agent_id", id);
@@ -48,7 +49,7 @@ static void trace_start_rpc(cJSON *params, int id, airy_sock_t client_fd)
     SVC_LOG_DEBUG("Trace started: trace_id=%s agent_id=%s", trace->trace_id, agent_id);
 }
 
-static void trace_upd_rpc(cJSON *params, int id, airy_sock_t client_fd)
+void trace_upd_rpc(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *trace_id = get_string_field(params, "trace_id", NULL);
     JSONRPC_REQUIRE(trace_id, client_fd, "Missing trace_id", id);
@@ -77,7 +78,7 @@ static void trace_upd_rpc(cJSON *params, int id, airy_sock_t client_fd)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void trace_end_rpc(cJSON *params, int id, airy_sock_t client_fd)
+void trace_end_rpc(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *trace_id = get_string_field(params, "trace_id", NULL);
     JSONRPC_REQUIRE(trace_id, client_fd, "Missing trace_id", id);
@@ -102,7 +103,7 @@ static void trace_end_rpc(cJSON *params, int id, airy_sock_t client_fd)
     SVC_LOG_DEBUG("Trace ended: trace_id=%s state=%d", trace_id, state);
 }
 
-static void trace_exp_rpc(cJSON *params, int id, airy_sock_t client_fd)
+void trace_exp_rpc(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *trace_id = get_string_field(params, "trace_id", NULL);
     JSONRPC_REQUIRE(trace_id, client_fd, "Missing trace_id", id);
@@ -132,7 +133,7 @@ static void trace_exp_rpc(cJSON *params, int id, airy_sock_t client_fd)
 }
 
 /* 列出轨迹摘要；trace_id 可选，作为精确过滤条件。 */
-static void trace_list_rpc(cJSON *params, int id, airy_sock_t client_fd)
+void trace_list_rpc(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *filter = get_string_field(params, "trace_id", NULL);
 
