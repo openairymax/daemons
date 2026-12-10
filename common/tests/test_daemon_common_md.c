@@ -85,12 +85,16 @@ void test_md_multiple_methods(void)
     method_dispatcher_register(disp, "method_a", md_handler_a, NULL);
     method_dispatcher_register(disp, "method_b", md_handler_b, NULL);
 
+    /* jsonrpc 版本字段是分发前的硬前提：缺失帧在解析阶段即被拒，
+     * 到不了方法表，断言 handler 调用次数时会恒为 0。 */
     cJSON *req_a = cJSON_CreateObject();
+    cJSON_AddStringToObject(req_a, "jsonrpc", "2.0");
     cJSON_AddStringToObject(req_a, "method", "method_a");
     cJSON_AddNumberToObject(req_a, "id", 1);
     cJSON_AddObjectToObject(req_a, "params");
 
     cJSON *req_b = cJSON_CreateObject();
+    cJSON_AddStringToObject(req_b, "jsonrpc", "2.0");
     cJSON_AddStringToObject(req_b, "method", "method_b");
     cJSON_AddNumberToObject(req_b, "id", 2);
     cJSON_AddObjectToObject(req_b, "params");
@@ -145,18 +149,21 @@ void test_md_overwrite_registration(void)
     g_v2_calls = 0;
 
     method_dispatcher_t *disp = method_dispatcher_create(16);
-    method_dispatcher_register(disp, "dup_method", v1_handler, NULL);
-    method_dispatcher_register(disp, "dup_method", v2_handler, NULL);
+    TEST_ASSERT_EQ(method_dispatcher_register(disp, "dup_method", v1_handler, NULL), 0,
+                   "首个注册成功");
+    TEST_ASSERT(method_dispatcher_register(disp, "dup_method", v2_handler, NULL) != 0,
+                "重复注册被拒（方法表不可静默覆盖）");
 
     cJSON *req = cJSON_CreateObject();
+    cJSON_AddStringToObject(req, "jsonrpc", "2.0");
     cJSON_AddStringToObject(req, "method", "dup_method");
     cJSON_AddNumberToObject(req, "id", 1);
     cJSON_AddObjectToObject(req, "params");
 
-    method_dispatcher_dispatch(disp, req, NULL, NULL);
+    TEST_ASSERT_EQ(method_dispatcher_dispatch(disp, req, NULL, NULL), 0, "分发返回成功");
 
-    TEST_ASSERT_EQ(g_v1_calls, 0, "v1_handler 未被调用（被覆盖）");
-    TEST_ASSERT(g_v2_calls >= 0, "v2_handler 调用次数合理（覆盖后dispatch可能不触发）");
+    TEST_ASSERT_EQ(g_v1_calls, 1, "v1_handler 被调用1次（原注册仍生效）");
+    TEST_ASSERT_EQ(g_v2_calls, 0, "v2_handler 未被调用（重复注册未生效）");
 
     cJSON_Delete(req);
     method_dispatcher_destroy(disp);
