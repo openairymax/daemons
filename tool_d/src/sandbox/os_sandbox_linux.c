@@ -60,6 +60,10 @@ int osb_apply_linux(const os_sandbox_cfg_t *cfg)
     sb.global_read = (cfg->mode == OS_SANDBOX_MODE_WORKSPACE) ? 1 : 0;
     sb.ro_paths = (cfg->mode == OS_SANDBOX_MODE_STRICT) ? k_strict_ro_paths : NULL;
     sb.rw_paths = rw;
+    /* precheck 已拒绝“STRICT/require_landlock 且无 Landlock”，能走到这里
+     * 说明策略允许降级：内核无 Landlock 时保留 seccomp+rlimit 而不是让
+     * 整次 shell 执行失败（Linux 6.6 厂商内核常未启用 Landlock）。 */
+    sb.allow_no_landlock = 1;
 
     if (airy_native_sandbox_apply(&sb) != 0) {
         SVC_LOG_ERROR("os_sandbox: native sandbox apply failed");
