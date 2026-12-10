@@ -16,9 +16,6 @@
  * a strategy means one table row plus one function below, and the dispatch
  * loop never changes. Unknown enum values fall back to sched_score_default,
  * matching the previous switch default. */
-typedef float (*sched_score_fn)(const sched_service_t *service,
-                                const sched_task_info_t *task_info,
-                                const agent_info_t *agent, size_t candidate_index);
 
 static float sched_score_weighted(const sched_service_t *service,
                                   const sched_task_info_t *task_info,
@@ -85,7 +82,7 @@ static const struct {
  * planner model wired in this build, so it degrades honestly to WEIGHTED with
  * a single warning instead of silently ranking on a model that does not
  * exist. */
-static sched_score_fn sched_strategy_score(sched_service_t *service)
+sched_score_fn sched_strategy_score(sched_service_t *service)
 {
     sched_strategy_t strategy = service->config.strategy;
     if (strategy == SCHED_STRATEGY_ML_BASED) {
