@@ -57,17 +57,54 @@ static void sched_mac_sync_agent(sched_service_t *service, const agent_info_t *a
     }
 }
 
+/* Weight of a fresh feedback sample in the success/latency moving averages:
+ * a fast enough response to a change in agent health (five samples dominate
+ * the prior) while a single outlier cannot swing selection. */
+#define SCHED_EMA_ALPHA 0.2f
+
+/* Load denominator when DAG parallelism is not configured: with the serial
+ * queue worker a single running task must not look like a saturated agent. */
+#define SCHED_AGENT_CONC_FALLBACK 4u
+
+/* Index of agent_id in agents[], or agent_count when absent. Caller holds
+ * service->lock. */
+static size_t sched_agent_idx(const sched_service_t *service, const char *agent_id)
+{
+    for (size_t i = 0; i < service->agent_count; i++) {
+        if (strcmp(service->agents[i]->agent_id, agent_id) == 0)
+            return i;
+    }
+    return service->agent_count;
+}
+
+/* Recompute load_factor from the in-flight count and re-sync the agent to
+ * mac_framework so delegation selection sees the same pressure. Caller holds
+ * service->lock (inner mac lock is nested in the established order). */
+static void sched_stat_sync(sched_service_t *service, size_t index)
+{
+    uint32_t cap = service->dag_max_parallel ? service->dag_max_parallel :
+                                                  SCHED_AGENT_CONC_FALLBACK;
+    float load = (float)service->agent_inflight[index] / (float)cap;
+
+    service->agents[index]->load_factor = load > 1.0f ? 1.0f : load;
+    sched_mac_sync_agent(service, service->agents[index]);
+}
+
 /* Refresh the scheduling fields of the agent matching agent_info->agent_id
  * in place, then re-sync it to mac_framework. Returns true when a matching
  * agent was found. Caller keeps ownership of service->lock and of the
- * subsequent unlock/return. */
+ * subsequent unlock/return. Observed statistics only overwrite the learned
+ * values when the caller explicitly reports them: heartbeat-style
+ * re-registration must not erase what real executions taught the scheduler. */
 static bool sched_refresh(sched_service_t *service, const agent_info_t *agent_info)
 {
     for (size_t i = 0; i < service->agent_count; i++) {
         if (strcmp(service->agents[i]->agent_id, agent_info->agent_id) == 0) {
-            service->agents[i]->load_factor = agent_info->load_factor;
-            service->agents[i]->success_rate = agent_info->success_rate;
-            service->agents[i]->avg_response_time_ms = agent_info->avg_response_time_ms;
+            if (agent_info->reports_stats) {
+                service->agents[i]->load_factor = agent_info->load_factor;
+                service->agents[i]->success_rate = agent_info->success_rate;
+                service->agents[i]->avg_response_time_ms = agent_info->avg_response_time_ms;
+            }
             service->agents[i]->is_available = agent_info->is_available;
             service->agents[i]->weight = agent_info->weight;
             sched_mac_sync_agent(service, service->agents[i]);
@@ -75,6 +112,65 @@ static bool sched_refresh(sched_service_t *service, const agent_info_t *agent_in
         }
     }
     return false;
+}
+
+int sched_agent_busy(sched_service_t *service, const char *agent_id)
+{
+    if (!service || !agent_id || !service->initialized)
+        return AIRY_ERR_INVALID_PARAM;
+
+    airy_mtx_lock(&service->lock);
+    size_t idx = sched_agent_idx(service, agent_id);
+    if (idx == service->agent_count) {
+        airy_mtx_unlock(&service->lock);
+        return AIRY_ERR_NOT_FOUND;
+    }
+    if (service->agent_inflight[idx] < UINT32_MAX)
+        service->agent_inflight[idx]++;
+    sched_stat_sync(service, idx);
+    airy_mtx_unlock(&service->lock);
+    return 0;
+}
+
+int sched_feedback(sched_service_t *service, const char *agent_id, bool ok, uint64_t latency_ms)
+{
+    if (!service || !agent_id || !service->initialized)
+        return AIRY_ERR_INVALID_PARAM;
+
+    airy_mtx_lock(&service->lock);
+    size_t idx = sched_agent_idx(service, agent_id);
+    if (idx == service->agent_count) {
+        airy_mtx_unlock(&service->lock);
+        return AIRY_ERR_NOT_FOUND;
+    }
+
+    agent_info_t *agent = service->agents[idx];
+    float sample = ok ? 1.0f : 0.0f;
+    uint32_t latency = latency_ms > UINT32_MAX ? UINT32_MAX : (uint32_t)latency_ms;
+    if (service->agent_samples[idx] == 0) {
+        /* First observation seeds the average directly: no history exists to
+         * dilute, and a zero-initialized EMA would keep a good agent at zero. */
+        agent->success_rate = sample;
+        agent->avg_response_time_ms = latency;
+    } else {
+        agent->success_rate =
+            agent->success_rate * (1.0f - SCHED_EMA_ALPHA) + sample * SCHED_EMA_ALPHA;
+        float ema = (float)agent->avg_response_time_ms * (1.0f - SCHED_EMA_ALPHA) +
+                    (float)latency * SCHED_EMA_ALPHA;
+        agent->avg_response_time_ms = (uint32_t)ema;
+    }
+    if (service->agent_samples[idx] < UINT32_MAX)
+        service->agent_samples[idx]++;
+    if (service->agent_inflight[idx] > 0)
+        service->agent_inflight[idx]--;
+
+    sched_stat_sync(service, idx);
+    SVC_LOG_DEBUG("sched: feedback agent=%s ok=%d latency=%u ms -> success=%.2f "
+                  "avg_ms=%u load=%.2f",
+                  agent->agent_id, ok ? 1 : 0, latency, (double)agent->success_rate,
+                  agent->avg_response_time_ms, (double)agent->load_factor);
+    airy_mtx_unlock(&service->lock);
+    return 0;
 }
 
 int sched_service_register_agent(sched_service_t *service, const agent_info_t *agent_info)
@@ -132,7 +228,10 @@ int sched_service_register_agent(sched_service_t *service, const agent_info_t *a
     new_agent->is_available = agent_info->is_available;
     new_agent->weight = agent_info->weight;
 
-    service->agents[service->agent_count++] = new_agent;
+    service->agents[service->agent_count] = new_agent;
+    service->agent_inflight[service->agent_count] = 0;
+    service->agent_samples[service->agent_count] = 0;
+    service->agent_count++;
     SVC_LOG_INFO("sched: agent registered: id=%s name=%s avail=%d weight=%.2f "
                  "success_rate=%.2f load=%.2f (total_agents=%zu)",
                  new_agent->agent_id, new_agent->agent_name, new_agent->is_available,
@@ -166,6 +265,8 @@ int sched_service_unregister_agent(sched_service_t *service, const char *agent_i
 
             for (size_t j = i; j < service->agent_count - 1; j++) {
                 service->agents[j] = service->agents[j + 1];
+                service->agent_inflight[j] = service->agent_inflight[j + 1];
+                service->agent_samples[j] = service->agent_samples[j + 1];
             }
             service->agent_count--;
             airy_mtx_unlock(&service->lock);
@@ -211,16 +312,6 @@ static float sched_score_rr(const sched_service_t *service,
     return slot == candidate_index ? 100.0f : 0.0f;
 }
 
-static float sched_score_ml_based(const sched_service_t *service,
-                                  const sched_task_info_t *task_info,
-                                  const agent_info_t *agent, size_t candidate_index)
-{
-    (void)service;
-    (void)task_info;
-    (void)candidate_index;
-    return agent->success_rate * (1.0f - agent->load_factor);
-}
-
 static float sched_score_priority(const sched_service_t *service,
                                   const sched_task_info_t *task_info,
                                   const agent_info_t *agent, size_t candidate_index)
@@ -255,12 +346,26 @@ static const struct {
 } SCHED_STRATEGY_TABLE[] = {
     {SCHED_STRATEGY_WEIGHTED, sched_score_weighted},
     {SCHED_STRATEGY_ROUND_ROBIN, sched_score_rr},
-    {SCHED_STRATEGY_ML_BASED, sched_score_ml_based},
     {SCHED_STRATEGY_PRIORITY_BASED, sched_score_priority},
 };
 
-static sched_score_fn sched_strategy_score(sched_strategy_t strategy)
+/* Resolve the scoring function for the configured strategy. ML_BASED has no
+ * planner model wired in this build, so it degrades honestly to WEIGHTED with
+ * a single warning instead of silently ranking on a model that does not
+ * exist. */
+static sched_score_fn sched_strategy_score(sched_service_t *service)
 {
+    sched_strategy_t strategy = service->config.strategy;
+    if (strategy == SCHED_STRATEGY_ML_BASED) {
+        if (!service->ml_warned) {
+            service->ml_warned = true;
+            SVC_LOG_WARN("sched: ML_BASED requested without a planner model "
+                         "(enable_ml_strategy=%d, ml_model_path=%s); degrade to WEIGHTED",
+                         service->config.enable_ml_strategy ? 1 : 0,
+                         service->config.ml_model_path ? service->config.ml_model_path : "(none)");
+        }
+        strategy = SCHED_STRATEGY_WEIGHTED;
+    }
     for (size_t k = 0; k < sizeof(SCHED_STRATEGY_TABLE) / sizeof(SCHED_STRATEGY_TABLE[0]); k++) {
         if (SCHED_STRATEGY_TABLE[k].strategy == strategy)
             return SCHED_STRATEGY_TABLE[k].score;
@@ -292,7 +397,7 @@ int sched_service_schedule_task(sched_service_t *service, const sched_task_info_
 
     /* The strategy is fixed for the whole scan: resolve the scoring function
      * once, outside the candidate loop. */
-    sched_score_fn score_fn = sched_strategy_score(service->config.strategy);
+    sched_score_fn score_fn = sched_strategy_score(service);
 
     for (size_t i = 0; i < service->agent_count; i++) {
         if (!service->agents[i]->is_available)

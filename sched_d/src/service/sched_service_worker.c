@@ -132,6 +132,10 @@ static void *sched_worker_thread(void *arg)
                              sel->selected_agent_id);
                 /* 执行链事件（2.8b）：任务开始执行 → progress 事件。 */
                 sched_hall_progress(rec->task_id, "task_started", (int)rec->priority);
+                /* Adaptive accounting: the agent is in flight for exactly the
+                 * duration of the executor call; the terminal path below
+                 * releases it together with the outcome feedback. */
+                (void)sched_agent_busy(svc, selected);
                 sret = svc->executor(sel->selected_agent_id, rec->task_description, NULL,
                                      rec->timeout_ms, &output);
                 if (sret != AIRY_SUCCESS || !output) {
@@ -186,6 +190,14 @@ static void *sched_worker_thread(void *arg)
                           rec->error ? rec->error : "unknown");
         }
         airy_mtx_unlock(&svc->lock);
+
+        /* Feed the real terminal outcome back into agent selection: success
+         * rate and latency move as exponential averages, the in-flight count
+         * is released, and both are re-synced to mac_framework. */
+        if (rec->selected_agent_id && svc->executor) {
+            (void)sched_feedback(svc, rec->selected_agent_id,
+                                 rec->status == SCHED_TASK_STATUS_COMPLETED, exec_elapsed_ms);
+        }
 
         /* 执行链事件（2.8b）：任务终态 → result 事件（completed/failed/canceled）。
          * best-effort，绝不影响任务结果回写。 */

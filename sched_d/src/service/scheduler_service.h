@@ -100,6 +100,11 @@ typedef struct {
     uint32_t avg_response_time_ms;
     bool is_available;
     float weight;
+    /* true when load_factor/success_rate/avg_response_time_ms carry observed
+     * values from the caller. Re-registration without this flag keeps the
+     * statistics the scheduler derived from real executions, instead of
+     * resetting them to the registration defaults. */
+    bool reports_stats;
 } agent_info_t;
 
 /** @brief Scheduling result. */
@@ -198,6 +203,33 @@ int sched_service_get_stats(sched_service_t *service, void **stats);
  * @return 0 on success, non-zero error code
  */
 int sched_service_health_check(sched_service_t *service, bool *health_status);
+
+/**
+ * @brief Account one in-flight task for an agent before dispatch.
+ * @details Increments the agent's in-flight count and recomputes load_factor
+ *          from it, so concurrent selections and health checks observe real
+ *          pressure. Must be paired with sched_feedback() on the terminal
+ *          path.
+ * @param service Service handle
+ * @param agent_id Agent about to execute
+ * @return 0 on success; AIRY_ERR_NOT_FOUND unknown agent
+ */
+int sched_agent_busy(sched_service_t *service, const char *agent_id);
+
+/**
+ * @brief Feed back a real execution outcome for an agent (adaptive scheduling).
+ * @details success_rate and avg_response_time_ms are updated as exponential
+ *          moving averages over actual terminal outcomes and measured latency;
+ *          the in-flight count is released and drives load_factor. The new
+ *          statistics are re-synced to mac_framework so delegation selection
+ *          observes them.
+ * @param service Service handle
+ * @param agent_id Agent that executed the task
+ * @param ok true when the task reached the COMPLETED terminal state
+ * @param latency_ms Measured execution latency in milliseconds
+ * @return 0 on success; AIRY_ERR_NOT_FOUND unknown agent
+ */
+int sched_feedback(sched_service_t *service, const char *agent_id, bool ok, uint64_t latency_ms);
 
 /**
  * @brief Submit a task (async queue): returns immediately after enqueue;

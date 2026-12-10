@@ -95,9 +95,21 @@ static void handle_register_agent(cJSON *params, int id, airy_sock_t client_fd)
         return;
     }
 
-    info.load_factor = get_double_field(agent_json, "load_factor", 0.0);
-    info.success_rate = get_double_field(agent_json, "success_rate", 0.0);
-    info.avg_response_time_ms = get_int_field(agent_json, "avg_response_time_ms", 0);
+    info.reports_stats = cJSON_HasObjectItem(agent_json, "load_factor") ||
+                         cJSON_HasObjectItem(agent_json, "success_rate") ||
+                         cJSON_HasObjectItem(agent_json, "avg_response_time_ms");
+    if (info.reports_stats) {
+        info.load_factor = get_double_field(agent_json, "load_factor", 0.0);
+        info.success_rate = get_double_field(agent_json, "success_rate", 0.0);
+        info.avg_response_time_ms = get_int_field(agent_json, "avg_response_time_ms", 0);
+    } else {
+        /* No observed statistics reported: start from a neutral prior instead
+         * of zero, so a fresh agent stays selectable and the scheduler's own
+         * execution feedback becomes its evidence. */
+        info.load_factor = 0.0f;
+        info.success_rate = 0.5f;
+        info.avg_response_time_ms = 0;
+    }
     info.is_available = get_bool_field(agent_json, "is_available", false);
     info.weight = get_double_field(agent_json, "weight", 1.0);
 

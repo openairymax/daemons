@@ -67,10 +67,19 @@ static void sched_dag_batch_worker(void *arg)
     const char *goal = item->input ? item->input : sched_dag_agent_input(item->dag, node);
     char *output = NULL;
     const char *exec_role = item->agent_id ? item->agent_id : AGENT_VOCAB_FALLBACK;
+    /* Adaptive accounting on the delegation path: the node is in flight for
+     * the executor call, and the outcome feeds back into agent selection. */
+    const uint64_t t0 = airy_time_wall_ms();
+    if (item->agent_id && svc->executor)
+        (void)sched_agent_busy(svc, item->agent_id);
     int dret = svc->executor ?
                    svc->executor(exec_role, goal, item->dag->workspace_dir,
                                  dag_node_budget(item->dag, node), &output) :
                    AIRY_ERR_SVC_NOT_READY;
+    if (item->agent_id && svc->executor) {
+        (void)sched_feedback(svc, item->agent_id, dret == AIRY_SUCCESS,
+                             airy_time_wall_ms() - t0);
+    }
 
     if (svc->mac && node->id) {
         mac_framework_complete_task(svc->mac, node->id,
@@ -263,9 +272,14 @@ static void sched_dag_run_one(sched_service_t *svc)
     airy_mtx_unlock(&svc->lock);
 
     char *output = NULL;
+    const uint64_t t0 = airy_time_wall_ms();
+    if (svc->executor)
+        (void)sched_agent_busy(svc, role);
     int dret = svc->executor ? svc->executor(role, goal, dag->workspace_dir,
                                              dag_node_budget(dag, node), &output) :
                                AIRY_ERR_SVC_NOT_READY;
+    if (svc->executor)
+        (void)sched_feedback(svc, role, dret == AIRY_SUCCESS, airy_time_wall_ms() - t0);
     AIRY_FREE(goal_buf);
 
     airy_mtx_lock(&svc->lock);

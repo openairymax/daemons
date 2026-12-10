@@ -84,6 +84,14 @@ struct sched_service {
     uint64_t total_tasks_scheduled;
     uint64_t total_success;
     int initialized;
+    /* Adaptive agent statistics, parallel to agents[]: in-flight executions
+     * maintained by sched_agent_busy()/sched_feedback(), and the number of
+     * feedback samples that seed the exponential moving averages. */
+    uint32_t agent_inflight[AIRY_CAP_MAX_AGENTS];
+    uint32_t agent_samples[AIRY_CAP_MAX_AGENTS];
+    /* One-shot warning latch: ML_BASED requested without a wired planner
+     * model degrades to WEIGHTED and logs the reason exactly once. */
+    bool ml_warned;
 
     task_record_t *tasks[AIRY_CAP_MAX_TASKS];
     size_t task_count;
