@@ -280,6 +280,46 @@ static void test_agent_trace_export(void)
     printf("    PASSED\n");
 }
 
+static void test_trace_list(void)
+{
+    printf("  test_trace_list...\n");
+
+    monitor_service_t *svc = NULL;
+    int ret = monitor_service_create(NULL, &svc);
+    assert(ret == 0);
+
+    agent_execution_trace_t *trace = NULL;
+    ret = monitor_service_start_agent_trace(svc, "agent_list", "task_list", NULL, &trace);
+    assert(ret == 0);
+    assert(trace != NULL);
+
+    monitor_trace_info_t *list = NULL;
+    size_t count = 0;
+    ret = monitor_service_list_traces(svc, &list, &count);
+    assert(ret == 0);
+    assert(count == 1);
+    assert(list != NULL);
+    assert(strncmp(list[0].trace_id, "trace-", 6) == 0);
+    assert(strcmp(list[0].operation_name, "task_list") == 0);
+    assert(strcmp(list[0].service_name, "agent_list") == 0);
+    assert(list[0].start_time > 0);
+    assert(list[0].end_time == 0);
+    AIRY_FREE(list);
+
+    monitor_service_end_agent_trace(svc, trace, AGENT_STATE_COMPLETED);
+    list = NULL;
+    count = 0;
+    ret = monitor_service_list_traces(svc, &list, &count);
+    assert(ret == 0);
+    assert(count == 1);
+    assert(list[0].end_time > 0);
+    AIRY_FREE(list);
+
+    monitor_service_destroy(svc);
+
+    printf("    PASSED\n");
+}
+
 static void test_agent_active_agents(void)
 {
     printf("  test_agent_active_agents...\n");
@@ -339,6 +379,7 @@ int main(void)
     test_agent_loop_iteration_limit();
     test_agent_loop_default_config();
     test_agent_trace_export();
+    test_trace_list();
     test_agent_active_agents();
     test_agent_state_enum();
 

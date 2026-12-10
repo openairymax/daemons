@@ -21,6 +21,7 @@
 #include "param_validator.h"
 #include "svc_logger.h"
 
+#include <string.h>
 #include <time.h>
 
 static void handle_record_metric(cJSON *params, int id, airy_sock_t client_fd);
@@ -38,6 +39,7 @@ static void handle_trace_start(cJSON *params, int id, airy_sock_t client_fd);
 static void handle_trace_update(cJSON *params, int id, airy_sock_t client_fd);
 static void handle_trace_end(cJSON *params, int id, airy_sock_t client_fd);
 static void handle_trace_export(cJSON *params, int id, airy_sock_t client_fd);
+static void handle_trace_list(cJSON *params, int id, airy_sock_t client_fd);
 
 DAEMON_RPC_SHELL(record_metric, handle_record_metric)
 DAEMON_RPC_SHELL(record_log, handle_record_log)
@@ -61,6 +63,7 @@ DAEMON_RPC_SHELL(trace_start, handle_trace_start)
 DAEMON_RPC_SHELL(trace_update, handle_trace_update)
 DAEMON_RPC_SHELL(trace_end, handle_trace_end)
 DAEMON_RPC_SHELL(trace_export, handle_trace_export)
+DAEMON_RPC_SHELL(trace_list, handle_trace_list)
 
 static void handle_record_metric(cJSON *params, int id, airy_sock_t client_fd)
 {
@@ -467,5 +470,56 @@ static void handle_trace_export(cJSON *params, int id, airy_sock_t client_fd)
     cJSON_AddStringToObject(result, "data", data);
     cJSON_AddNumberToObject(result, "size", (double)size);
     AIRY_FREE(data);
+    JSONRPC_SEND_SUCCESS(client_fd, result, id);
+}
+
+/* 列出轨迹摘要；trace_id 可选，作为精确过滤条件。 */
+static void handle_trace_list(cJSON *params, int id, airy_sock_t client_fd)
+{
+    const char *filter = get_string_field(params, "trace_id", NULL);
+
+    monitor_trace_info_t *list = NULL;
+    size_t count = 0;
+    int ret = monitor_service_list_traces(g_service, &list, &count);
+    if (ret != AIRY_SUCCESS) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "List traces failed", id);
+        return;
+    }
+
+    cJSON *arr = cJSON_CreateArray();
+    if (!arr) {
+        AIRY_FREE(list);
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Out of memory", id);
+        return;
+    }
+
+    size_t emitted = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (filter && strcmp(list[i].trace_id, filter) != 0)
+            continue;
+        cJSON *item = cJSON_CreateObject();
+        if (!item)
+            break;
+        cJSON_AddStringToObject(item, "trace_id", list[i].trace_id);
+        cJSON_AddStringToObject(item, "operation_name", list[i].operation_name);
+        cJSON_AddStringToObject(item, "service_name", list[i].service_name);
+        cJSON_AddNumberToObject(item, "start_time", (double)list[i].start_time);
+        cJSON_AddNumberToObject(item, "end_time", (double)list[i].end_time);
+        cJSON_AddNumberToObject(item, "status", (double)list[i].status);
+        cJSON_AddNumberToObject(item, "span_count", (double)list[i].span_count);
+        cJSON_AddBoolToObject(item, "active", list[i].end_time == 0);
+        cJSON_AddItemToArray(arr, item);
+        emitted++;
+    }
+    AIRY_FREE(list);
+
+    cJSON *result = cJSON_CreateObject();
+    if (!result) {
+        cJSON_Delete(arr);
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Out of memory", id);
+        return;
+    }
+    cJSON_AddNumberToObject(result, "count", (double)emitted);
+    cJSON_AddItemToObject(result, "traces", arr);
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }

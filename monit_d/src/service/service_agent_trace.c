@@ -551,6 +551,51 @@ int monitor_service_get_active_agents(monitor_service_t *service, char ***agent_
     return AIRY_SUCCESS;
 }
 
+int monitor_service_list_traces(monitor_service_t *service, monitor_trace_info_t **out,
+                                size_t *count)
+{
+    if (!service || !out || !count) {
+        return AIRY_ERR_INVALID_PARAM;
+    }
+    *out = NULL;
+    *count = 0;
+
+    airy_mtx_lock(&service->trace_lock);
+    size_t total = service->trace_count;
+    if (total == 0) {
+        airy_mtx_unlock(&service->trace_lock);
+        return AIRY_SUCCESS;
+    }
+
+    monitor_trace_info_t *snap =
+        (monitor_trace_info_t *)AIRY_CALLOC(total, sizeof(monitor_trace_info_t));
+    if (!snap) {
+        airy_mtx_unlock(&service->trace_lock);
+        return AIRY_ENOMEM;
+    }
+
+    for (size_t i = 0; i < total; i++) {
+        const trace_entry_t *e = &service->traces[i];
+        if (e->trace_id)
+            snprintf(snap[i].trace_id, sizeof(snap[i].trace_id), "%s", e->trace_id);
+        if (e->operation_name)
+            snprintf(snap[i].operation_name, sizeof(snap[i].operation_name), "%s",
+                     e->operation_name);
+        if (e->service_name)
+            snprintf(snap[i].service_name, sizeof(snap[i].service_name), "%s", e->service_name);
+        snap[i].start_time = e->start_time;
+        snap[i].end_time = e->end_time;
+        snap[i].status = e->status;
+        snap[i].span_count = e->span_count;
+    }
+
+    *out = snap;
+    *count = total;
+
+    airy_mtx_unlock(&service->trace_lock);
+    return AIRY_SUCCESS;
+}
+
 /* 在持 trace_lock 前提下按 trace_id 找活跃槽位；-1 表示未命中。 */
 static int trace_slot_locked(monitor_service_t *service, const char *trace_id)
 {

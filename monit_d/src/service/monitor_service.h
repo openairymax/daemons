@@ -371,6 +371,28 @@ int monitor_service_export_agent_trace(monitor_service_t *service, agent_executi
  */
 int monitor_service_get_active_agents(monitor_service_t *service, char ***agent_ids, size_t *count);
 
+/** @brief 一条轨迹的只读快照（定点数组，脱离服务锁后仍有效）。 */
+typedef struct {
+    char trace_id[64];
+    char operation_name[128];
+    char service_name[64];
+    uint64_t start_time;
+    uint64_t end_time;
+    int status;
+    size_t span_count;
+} monitor_trace_info_t;
+
+/**
+ * @brief 列出已记录的全部轨迹（含已结束），供观测面导出。
+ *
+ * @param service Monitoring-service handle
+ * @param out Output parameter, returns the snapshot array (OWNER, AIRY_FREE)
+ * @param count Output parameter, returns the entry count
+ * @return 0 on success, non-zero error code
+ */
+int monitor_service_list_traces(monitor_service_t *service, monitor_trace_info_t **out,
+                                size_t *count);
+
 /** @brief 活跃轨迹表的查表操作类别（monit_trace_apply）。 */
 typedef enum {
     MONIT_TRACE_OP_UPDATE = 0, /**< 推进状态 */
