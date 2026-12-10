@@ -18,6 +18,6 @@ static const daemon_op_t SVC_OPS[] = {
 };
 
 DAEMON_MAIN(monit_d, MONIT_D, "monitor", "AIRY_MONIT_D_DEBUG",
-            "monitor", "monitor,core", 17, 64, 2, 4, 128, 0,
+            "monitor", "monitor,core", 18, 64, 2, 4, 128, 0,
             svc_activate, svc_attach, svc_teardown_noop,
             daemon_dome_init_pep, daemon_dome_cleanup)

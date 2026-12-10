@@ -61,7 +61,8 @@ void svc_destroy(void);
     X("trace_start", m_trace_start) \
     X("trace_update", m_trace_update) \
     X("trace_end", m_trace_end) \
-    X("trace_export", m_trace_export)
+    X("trace_export", m_trace_export) \
+    X("trace_list", m_trace_list)
 
 #define SVC_MONIT_D_METHODS(X) \
     SVC_MONIT_D_RPC_METHODS(X) \
