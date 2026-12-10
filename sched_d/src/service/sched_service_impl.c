@@ -15,6 +15,7 @@
  */
 
 #include "sched_service_internal.h"
+#include "dag/sched_dag_internal.h"
 #include "svc_logger.h"
 #include "platform.h"
 #include "thread_pool.h"
