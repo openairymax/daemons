@@ -25,6 +25,21 @@
 #include <stdint.h>
 #include <string.h>
 
+static int win_job_ui(HANDLE job)
+{
+    /* UI restrictions live in their own information class; the extended
+     * limit structure has no such field (C2039 on every SDK). */
+    JOBOBJECT_BASIC_UI_RESTRICTIONS ui;
+    memset(&ui, 0, sizeof(ui));
+    ui.UIRestrictionsClass =
+        JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAYSETTINGS |
+        JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES |
+        JOB_OBJECT_UILIMIT_READCLIPBOARD | JOB_OBJECT_UILIMIT_WRITECLIPBOARD |
+        JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS;
+    return SetInformationJobObject(job, JobObjectBasicUIRestrictions, &ui,
+                                   sizeof(ui)) ? 0 : -1;
+}
+
 static int win_job_set(HANDLE job, const os_sandbox_cfg_t *cfg)
 {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
@@ -45,22 +60,20 @@ static int win_job_set(HANDLE job, const os_sandbox_cfg_t *cfg)
         flags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
     }
     if (cfg->cpu_limit_sec > 0) {
-        li.PerProcessUserTimeLimit.QuadPart =
+        li.BasicLimitInformation.PerProcessUserTimeLimit.QuadPart =
             (LONGLONG)cfg->cpu_limit_sec * 10000000LL;
         flags |= JOB_OBJECT_LIMIT_PROCESS_TIME;
     }
-    if (cfg->mode == OS_SANDBOX_MODE_STRICT) {
-        li.BasicLimitInformation.UIRestrictionsClass =
-            JOB_OBJECT_UILIMIT_DESKTOP | JOB_OBJECT_UILIMIT_DISPLAY |
-            JOB_OBJECT_UILIMIT_GLOBALATOMS | JOB_OBJECT_UILIMIT_HANDLES |
-            JOB_OBJECT_UILIMIT_READCLIPBOARD |
-            JOB_OBJECT_UILIMIT_WRITECLIPBOARD |
-            JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS;
-    }
 
     li.BasicLimitInformation.LimitFlags = flags;
-    return SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li,
-                                   sizeof(li)) ? 0 : -1;
+    if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li,
+                                 sizeof(li))) {
+        return -1;
+    }
+    if (cfg->mode == OS_SANDBOX_MODE_STRICT && win_job_ui(job) != 0) {
+        return -1;
+    }
+    return 0;
 }
 
 int osb_job_attach(void *proc, const os_sandbox_cfg_t *cfg, void **job)
