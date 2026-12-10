@@ -13,57 +13,11 @@
 // Fail-closed: STRICT or require_landlock without Landlock is rejected
 // before any partial isolation is applied.
 
-#include "os_sandbox.h"
+#include "os_sandbox_internal.h"
 #include "platform_sandbox.h"
 #include "svc_logger.h"
 
 #if defined(__linux__)
-
-#include <stdint.h>
-#include <sys/resource.h>
-
-static int osb_rlimit(const os_sandbox_cfg_t *cfg)
-{
-    struct rlimit rl;
-
-    rl.rlim_cur = 0;
-    rl.rlim_max = 0;
-    (void)setrlimit(RLIMIT_CORE, &rl);
-
-    if (cfg->mem_limit_mb > 0) {
-        uint64_t mb = cfg->mem_limit_mb;
-        if (mb > (UINT64_MAX >> 20)) {
-            mb = UINT64_MAX >> 20;
-        }
-        rl.rlim_cur = (rlim_t)(mb << 20);
-        rl.rlim_max = rl.rlim_cur;
-        if (setrlimit(RLIMIT_AS, &rl) != 0) {
-            return -1;
-        }
-    }
-    if (cfg->nofile_limit > 0) {
-        rl.rlim_cur = cfg->nofile_limit;
-        rl.rlim_max = cfg->nofile_limit;
-        if (setrlimit(RLIMIT_NOFILE, &rl) != 0) {
-            return -1;
-        }
-    }
-    if (cfg->nproc_limit > 0) {
-        rl.rlim_cur = cfg->nproc_limit;
-        rl.rlim_max = cfg->nproc_limit;
-        if (setrlimit(RLIMIT_NPROC, &rl) != 0) {
-            return -1;
-        }
-    }
-    if (cfg->cpu_limit_sec > 0) {
-        rl.rlim_cur = cfg->cpu_limit_sec;
-        rl.rlim_max = cfg->cpu_limit_sec;
-        if (setrlimit(RLIMIT_CPU, &rl) != 0) {
-            return -1;
-        }
-    }
-    return 0;
-}
 
 /* STRICT 模式只读白名单：系统可执行/库/配置目录 + /dev（设备节点；
  * /dev/null 的写在共用 rw 尾表中单独叠加）。 */
@@ -84,7 +38,7 @@ int osb_apply_linux(const os_sandbox_cfg_t *cfg)
         return -1;
     }
 
-    if (osb_rlimit(cfg) != 0) {
+    if (osb_rl_apply(cfg, 1) != 0) {
         SVC_LOG_ERROR("os_sandbox: rlimit apply failed");
         return -1;
     }

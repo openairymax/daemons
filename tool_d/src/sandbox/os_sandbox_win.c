@@ -16,7 +16,7 @@
 // Fail-closed: if the job cannot be created, configured or assigned, the
 // caller refuses to run the command.
 
-#include "os_sandbox.h"
+#include "os_sandbox_internal.h"
 #include "svc_logger.h"
 
 #if defined(_WIN32)

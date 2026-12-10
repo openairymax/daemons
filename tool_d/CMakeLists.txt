@@ -77,6 +77,7 @@ set(TOOL_SERVICE_SOURCES
     src/builtin/builtin_compat.c
     src/approval/tool_interactive_approval.c
     src/sandbox/os_sandbox.c
+    src/sandbox/os_sandbox_rlimit.c
     src/sandbox/os_sandbox_linux.c
     src/sandbox/os_sandbox_mac.c
     src/sandbox/os_sandbox_win.c

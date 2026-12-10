@@ -22,7 +22,7 @@
 // seatbelt profiles on macOS, a job object on Windows. fs confinement is
 // cross-platform and lexical.
 
-#include "os_sandbox.h"
+#include "os_sandbox_internal.h"
 #include "airy_memory.h"
 #include "svc_logger.h"
 
@@ -112,14 +112,6 @@ void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg)
     cfg->nproc_limit = (uint32_t)env_pos("AIRY_TOOL_SANDBOX_NPROC", UINT32_MAX);
     cfg->cpu_limit_sec = (uint32_t)env_pos("AIRY_TOOL_SANDBOX_CPU_SEC", UINT32_MAX);
 }
-
-#if defined(__linux__)
-int osb_apply_linux(const os_sandbox_cfg_t *cfg);
-#elif defined(__APPLE__)
-int osb_apply_mac(const os_sandbox_cfg_t *cfg);
-#elif defined(_WIN32)
-int osb_apply_win(const os_sandbox_cfg_t *cfg);
-#endif
 
 int os_sandbox_apply(const os_sandbox_cfg_t *cfg)
 {

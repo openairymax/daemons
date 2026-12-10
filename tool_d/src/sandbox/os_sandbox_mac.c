@@ -13,16 +13,14 @@
 // Fail-closed: a profile that cannot be applied rejects the execution instead
 // of falling back to an unsandboxed child.
 
-#include "os_sandbox.h"
+#include "os_sandbox_internal.h"
 #include "svc_logger.h"
 
 #if defined(__APPLE__)
 
 #include <sandbox.h>
 #include <stdarg.h>
-#include <stdint.h>
 #include <stdio.h>
-#include <sys/resource.h>
 
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -60,38 +58,6 @@ static int mac_quote(char *buf, size_t cap, size_t *off, const char *path)
         }
     }
     return mac_append(buf, cap, off, "\"");
-}
-
-static int mac_rlimit(const os_sandbox_cfg_t *cfg)
-{
-    struct rlimit rl;
-
-    rl.rlim_cur = 0;
-    rl.rlim_max = 0;
-    (void)setrlimit(RLIMIT_CORE, &rl);
-
-    if (cfg->nofile_limit > 0) {
-        rl.rlim_cur = cfg->nofile_limit;
-        rl.rlim_max = cfg->nofile_limit;
-        if (setrlimit(RLIMIT_NOFILE, &rl) != 0) {
-            return -1;
-        }
-    }
-    if (cfg->nproc_limit > 0) {
-        rl.rlim_cur = cfg->nproc_limit;
-        rl.rlim_max = cfg->nproc_limit;
-        if (setrlimit(RLIMIT_NPROC, &rl) != 0) {
-            return -1;
-        }
-    }
-    if (cfg->cpu_limit_sec > 0) {
-        rl.rlim_cur = cfg->cpu_limit_sec;
-        rl.rlim_max = cfg->cpu_limit_sec;
-        if (setrlimit(RLIMIT_CPU, &rl) != 0) {
-            return -1;
-        }
-    }
-    return 0;
 }
 
 static const char *const k_mac_ro[] = {
@@ -165,7 +131,7 @@ int osb_apply_mac(const os_sandbox_cfg_t *cfg)
     if (osb_precheck(1, cfg) != 0) {
         return -1;
     }
-    if (mac_rlimit(cfg) != 0) {
+    if (osb_rl_apply(cfg, 0) != 0) {
         SVC_LOG_ERROR("os_sandbox: rlimit apply failed");
         return -1;
     }
