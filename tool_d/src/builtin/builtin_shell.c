@@ -79,6 +79,7 @@ typedef struct {
     const char *cmd;
     const char *cwd;
     const os_sandbox_cfg_t *sandbox;
+    const char *sh;
 } shell_ctx_t;
 
 static void shell_spawn(void *ctx)
@@ -90,8 +91,41 @@ static void shell_spawn(void *ctx)
         if (os_sandbox_apply(c->sandbox) != 0)
             _exit(126);
     }
-    execl("/bin/sh", "sh", "-c", c->cmd, (char *)NULL);
+    execl(c->sh, c->sh, "-c", c->cmd, (char *)NULL);
     _exit(127);
+}
+
+/* 严格语义需要 pipefail，而 pipefail 并非 POSIX：Ubuntu 24.04 的 dash
+ * 0.5.12-6 把 `set -o pipefail` 当非法选项，sh 立即以状态 2 退出——整条
+ * 命令连同输出全部丢失（不是命令失败，是解释器拒绝执行）。故严格模式
+ * 改由 bash 承载（pipefail 完整且各发行版普遍预装）；确实没有 bash 的
+ * 最小系统退回 sh 并只保留 set -e，同时告警一次，不把「不支持」伪装成
+ * 「命令失败」。 */
+static const char *strict_shell(int *has_pipefail)
+{
+    static const char *cached_path;
+    static int cached_pf = -1;
+
+    if (cached_pf < 0) {
+        static const char *const kBashPaths[] = {"/bin/bash", "/usr/bin/bash"};
+        size_t i;
+        cached_path = NULL;
+        for (i = 0; i < sizeof(kBashPaths) / sizeof(kBashPaths[0]); i++) {
+            if (access(kBashPaths[i], X_OK) == 0) {
+                cached_path = kBashPaths[i];
+                cached_pf = 1;
+                break;
+            }
+        }
+        if (!cached_path) {
+            cached_path = "/bin/sh";
+            cached_pf = 0;
+            SVC_LOG_WARN("shell strict: bash not found; strict mode degrades to "
+                         "set -e without pipefail");
+        }
+    }
+    *has_pipefail = cached_pf;
+    return cached_path;
 }
 
 /**
@@ -100,9 +134,10 @@ static void shell_spawn(void *ctx)
  * Thin wrapper over the shared process-capture engine: the fork/pipe/poll/
  * waitpid ritual, timeout enforcement and output cap live in
  * builtin_proc_capture, while the child-side setup (workspace chdir + sandbox
- * + /bin/sh -c) is the shell_spawn strategy callback. Commands exceeding
+ * + shell -c) is the shell_spawn strategy callback. Commands exceeding
  * timeout_ms get SIGKILLed so tool_d never blocks forever.
- * @param cmd           Command string (interpreted by /bin/sh -c)
+ * @param cmd           Command string (interpreted by `sh -c`, or `bash -c`
+ *                      when strict semantics need pipefail)
  * @param cwd           Optional working directory for the child process
  *                      (NULL/empty keeps tool_d's cwd; the child chdir()s
  *                      into it before exec so relative paths in the command
@@ -114,13 +149,13 @@ static void shell_spawn(void *ctx)
  * @param sandbox       When non-NULL, apply the OS-level sandbox before exec in
  *                      the child (Landlock/seccomp/rlimit, affecting only the
  *                      command process and its descendants, not tool_d itself)
- * @param strict        C-24 POSIX strict semantics: prepend `set -e` and
- *                      `set -o pipefail` so a failing command aborts the
- *                      script and any failing pipeline stage surfaces in the
- *                      exit code. Pass 0 to restore plain `sh -c` semantics
- *                      (per-tool `shell_strict=0`). Ignored on Windows,
- *                      whose cmd.exe has no equivalent (exit code is still
- *                      propagated unchanged).
+ * @param strict        C-24 strict semantics: prepend `set -e` and (when the
+ *                      interpreter supports it) `set -o pipefail` so a failing
+ *                      command aborts the script and any failing pipeline stage
+ *                      surfaces in the exit code. Pass 0 to restore plain
+ *                      `sh -c` semantics (per-tool `shell_strict=0`). Ignored
+ *                      on Windows, whose cmd.exe has no equivalent (exit code
+ *                      is still propagated unchanged).
  * @return 0 on success, non-zero on failure (fork/pipe/OOM)
  */
 int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_code,
@@ -131,19 +166,25 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
      * - set -e：首个失败命令即终止，sh 不再继续执行后续命令并把最后一条
      *   的 0 当成功；
      * - pipefail：管道中任一环失败都反映到退出码，否则 `false | true` 为 0。
-     * 两者都是 POSIX sh 的标准语义，不依赖 bash。 */
+     * pipefail 不是 POSIX（dash 旧版直接拒绝），故严格模式由 strict_shell
+     * 选定能承载它的解释器，前缀随解释器能力裁剪。 */
+    const char *sh = "/bin/sh";
     char *wrapped = NULL;
     const char *cmd_use = cmd;
     if (strict) {
-        static const char k_strict[] = "set -e\nset -o pipefail\n";
-        size_t need = sizeof(k_strict) - 1 + strlen(cmd) + 1;
+        static const char k_base[] = "set -e\n";
+        static const char k_pf[] = "set -o pipefail\n";
+        int has_pf = 0;
+        sh = strict_shell(&has_pf);
+        size_t need = sizeof(k_base) - 1 + (has_pf ? sizeof(k_pf) - 1 : 0) +
+                      strlen(cmd) + 1;
         wrapped = (char *)AIRY_MALLOC(need);
         if (!wrapped)
             return -1;
-        snprintf(wrapped, need, "%s%s", k_strict, cmd);
+        snprintf(wrapped, need, "%s%s%s", k_base, has_pf ? k_pf : "", cmd);
         cmd_use = wrapped;
     }
-    shell_ctx_t c = {cmd_use, cwd, sandbox};
+    shell_ctx_t c = {cmd_use, cwd, sandbox, sh};
     int rc = builtin_proc_capture(shell_spawn, &c, NULL, 0, timeout_ms, out, exit_code,
                                   out_truncated, out_timed_out);
     AIRY_FREE(wrapped);
