@@ -77,6 +77,9 @@ set(TOOL_SERVICE_SOURCES
     src/builtin/builtin_compat.c
     src/approval/tool_interactive_approval.c
     src/sandbox/os_sandbox.c
+    src/sandbox/os_sandbox_linux.c
+    src/sandbox/os_sandbox_mac.c
+    src/sandbox/os_sandbox_win.c
     # plugin_d → tool_d 整编——插件 dlopen 引擎随迁
     src/plugin/plugin_service.c
     src/plugin/plugin_discovery.c

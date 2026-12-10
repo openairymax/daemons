@@ -49,8 +49,10 @@ static int sh_pipe(HANDLE *rd, HANDLE *wr)
     return 0;
 }
 
-/* 启动 cmd.exe /S /C <cmd>。成功 0；无法启动返回 1（对应 POSIX sh 127）。 */
-static int sh_spawn(const char *cmd, const char *cwd, HANDLE wr, PROCESS_INFORMATION *pi)
+/* 启动 cmd.exe /S /C <cmd>。成功 0；无法启动返回 1（对应 POSIX sh 127）；
+ * 沙箱作业无法建立时返回 2（对应 POSIX 126），子进程终止且不运行命令。 */
+static int sh_spawn(const char *cmd, const char *cwd, HANDLE wr, PROCESS_INFORMATION *pi,
+                    const os_sandbox_cfg_t *sandbox, void **job)
 {
     STARTUPINFOA si;
     AIRY_MEMSET(&si, 0, sizeof(si));
@@ -66,14 +68,35 @@ static int sh_spawn(const char *cmd, const char *cwd, HANDLE wr, PROCESS_INFORMA
     if (!line)
         return -1;
     /* /S 保留 cmd 原始引号语义，/C 执行后退出；CREATE_NO_WINDOW 避免弹窗。
-     * lpCurrentDirectory 使相对路径按任务工作区解析（对应 POSIX 子进程 chdir）。 */
+     * lpCurrentDirectory 使相对路径按任务工作区解析（对应 POSIX 子进程 chdir）。
+     * 启用沙箱时以挂起态创建，作业绑定成功后才恢复执行（fail-closed）。 */
     snprintf(line, cap, "cmd.exe /S /C %s", cmd);
-    BOOL spawned = CreateProcessA(NULL, line, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL,
+    DWORD flags = CREATE_NO_WINDOW;
+    int sandboxed = (sandbox && sandbox->mode != OS_SANDBOX_MODE_OFF);
+    if (sandboxed)
+        flags |= CREATE_SUSPENDED;
+    BOOL spawned = CreateProcessA(NULL, line, NULL, NULL, TRUE, flags, NULL,
                                   (cwd && cwd[0]) ? cwd : NULL, &si, pi);
     AIRY_FREE(line);
-    if (!spawned)
+    if (!spawned) {
         AIRY_MEMSET(pi, 0, sizeof(*pi));
-    return spawned ? 0 : 1;
+        return 1;
+    }
+    if (!sandboxed)
+        return 0;
+
+    if (osb_job_attach(pi->hProcess, sandbox, job) != 0 ||
+        ResumeThread(pi->hThread) == (DWORD)-1) {
+        TerminateProcess(pi->hProcess, 1);
+        WaitForSingleObject(pi->hProcess, INFINITE);
+        osb_job_close(*job);
+        *job = NULL;
+        CloseHandle(pi->hThread);
+        CloseHandle(pi->hProcess);
+        AIRY_MEMSET(pi, 0, sizeof(*pi));
+        return 2;
+    }
+    return 0;
 }
 
 /* 搬运子进程待读输出：1 表示消费了一块，0 表示管道暂无数据，-1 表示管道断开。 */
@@ -111,7 +134,6 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
                       uint32_t timeout_ms, int *out_truncated, int *out_timed_out,
                       const os_sandbox_cfg_t *sandbox, int strict)
 {
-    (void)sandbox; /* Windows 无 OS 级沙箱（模式恒为 OFF） */
     (void)strict;  /* cmd.exe 无 set -e / pipefail 语义，退出码原样透传 */
     *out = NULL;
     *exit_code = -1;
@@ -123,15 +145,16 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
     sh_win_t w;
     AIRY_MEMSET(&w, 0, sizeof(w));
     HANDLE wr = NULL;
+    void *job = NULL;
     if (sh_pipe(&w.rd, &wr) != 0)
         return -1;
-    int rc = sh_spawn(cmd, cwd, wr, &w.pi);
+    int rc = sh_spawn(cmd, cwd, wr, &w.pi, sandbox, &job);
     CloseHandle(wr); /* 写端由子进程持有 */
     if (rc != 0) {
         CloseHandle(w.rd);
         if (rc < 0)
             return -1;
-        *exit_code = 127; /* 命令不可运行（对应 POSIX sh 127） */
+        *exit_code = (rc == 2) ? 126 : 127;
         return 0;
     }
 
@@ -141,6 +164,7 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
         TerminateProcess(w.pi.hProcess, 1);
         CloseHandle(w.pi.hThread);
         CloseHandle(w.pi.hProcess);
+        osb_job_close(job);
         CloseHandle(w.rd);
         return -1;
     }
@@ -178,6 +202,8 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
     CloseHandle(w.rd);
     CloseHandle(w.pi.hThread);
     CloseHandle(w.pi.hProcess);
+    /* 作业关闭即回收仍存活的后代（KILL_ON_JOB_CLOSE）。 */
+    osb_job_close(job);
 
     sh_out(&w, timed_out, (int)proc_exit, out, exit_code, out_truncated);
     if (out_timed_out)

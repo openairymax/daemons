@@ -56,15 +56,31 @@ typedef struct {
  * Invalid or out-of-range values are logged and treated as 0 (unlimited). */
 void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg);
 
-/* Call after fork, before exec: apply rlimit + seccomp + Landlock.
+/* Call before executing the sandboxed command.
+ * Linux: applied in the child after fork, before exec - rlimit + seccomp +
+ * Landlock. macOS: seatbelt profile applied in the child before exec.
+ * Windows: the calling process is attached to a job object (the parent
+ * shell runner attaches the created child instead, see osb_job_attach).
  * Returns 0 on success; negative on failure (fail-closed: the caller
  * should refuse to execute).
  * Note: mode==STRICT returns failure when Landlock is unavailable (strict
  * mode does not allow degradation); mode==WORKSPACE degrades gracefully
  * when Landlock is unavailable (returns 0, logs a warning) unless
  * cfg->require_landlock is set, in which case it fails closed. The same
- * knob applies to the non-Linux / no-Landlock-support builds. */
+ * knob applies to the no-Landlock-support builds. */
 int os_sandbox_apply(const os_sandbox_cfg_t *cfg);
+
+#ifdef _WIN32
+/* Windows mechanism: create a job object holding the resolved resource and
+ * UI limits, then assign `proc` to it. `proc` must be a suspended process
+ * handle; the caller resumes it after a successful attach. On success
+ * `*job` receives the job handle and must be released with osb_job_close()
+ * once the child exits. mode==OFF leaves `*job` NULL and returns 0.
+ * Returns 0 on success, -1 when the job cannot be created, configured or
+ * assigned (fail-closed). */
+int osb_job_attach(void *proc, const os_sandbox_cfg_t *cfg, void **job);
+void osb_job_close(void *job);
+#endif
 
 /* Pure fail-closed gate: with ll_ok describing the Landlock probe, returns
  * -1 when the requested policy cannot be honoured without Landlock (STRICT

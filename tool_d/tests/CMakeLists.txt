@@ -54,6 +54,9 @@ set(TOOL_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_envcheck.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_compat.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/sandbox/os_sandbox.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/sandbox/os_sandbox_linux.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/sandbox/os_sandbox_mac.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/sandbox/os_sandbox_win.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/approval/tool_interactive_approval.c
     # 0.1.9 M4：plugin_d → tool_d 整编——插件执行域源随迁测试
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/plugin/plugin_service.c
@@ -112,10 +115,14 @@ set(TOOL_TEST_SOURCES
     # S-P1-06: 可配置 provider 配置读取与 JSON 结果解析
     test_web_search.c
 )
-# os_sandbox 测试依赖 Landlock/seccomp/unshare/mount 等 Linux-only 能力，
-# macOS/BSD 上 os_sandbox.c 为空实现（OS_SANDBOX_MODE_OFF），该测试不适用。
+# os_sandbox 的 Linux 用例依赖 Landlock/seccomp/unshare/mount 等内核接口；
+# macOS 与 Windows 各有独立的机制验收用例（seatbelt / job object）。
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND TOOL_TEST_SOURCES test_os_sandbox.c)
+elseif(APPLE)
+    list(APPEND TOOL_TEST_SOURCES test_os_sandbox_mac.c)
+elseif(WIN32)
+    list(APPEND TOOL_TEST_SOURCES test_os_sandbox_win.c)
 endif()
 
 # C-6/R1-a: 有界池端到端验收经 tool_service_execute 全链，慢会话依赖

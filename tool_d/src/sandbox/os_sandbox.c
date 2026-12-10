@@ -17,11 +17,12 @@
 // Fail-closed semantics (require_landlock / STRICT without Landlock) are
 // decided here before handing control to the mechanism layer.
 //
-// Platform support: sandbox enforcement is Linux-only (macOS/Windows keep
-// OS_SANDBOX_MODE_OFF semantics); fs confinement is cross-platform.
+// Platform support: the policy knobs and fail-closed decisions are shared;
+// the mechanism is per platform - Landlock + seccomp + rlimits on Linux,
+// seatbelt profiles on macOS, a job object on Windows. fs confinement is
+// cross-platform and lexical.
 
 #include "os_sandbox.h"
-#include "platform_sandbox.h"
 #include "airy_memory.h"
 #include "svc_logger.h"
 
@@ -29,7 +30,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(_WIN32)
+#include <direct.h>
+#define osb_getcwd _getcwd
+#else
 #include <unistd.h>
+#define osb_getcwd getcwd
+#endif
+
+static int fs_confine_realpath(const char *path, char *out, size_t cap);
 
 /* 平台无关的失败关闭判据：STRICT 模式或显式要求 Landlock 时，缺少
  * Landlock 必须拒绝执行，而不是降级为无沙箱。 */
@@ -41,11 +50,6 @@ int osb_precheck(int ll_ok, const os_sandbox_cfg_t *cfg)
         return -1;
     return 0;
 }
-
-#ifdef __linux__
-
-#include <limits.h>
-#include <sys/resource.h>
 
 /* 解析正整数环境变量：未设置、非数字、非正或超过上限时返回 0，
  * 保持「0 = 不限制」的默认语义，避免把非法配置当成放行或误设。 */
@@ -85,13 +89,10 @@ void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg)
 
     const char *ws = getenv("AIRY_TOOL_SANDBOX_WORKSPACE");
     if (ws && ws[0]) {
-        char real[PATH_MAX];
-        if (realpath(ws, real) != NULL) {
-            snprintf(cfg->workspace, sizeof(cfg->workspace), "%s", real);
-        } else {
+        if (fs_confine_realpath(ws, cfg->workspace, sizeof(cfg->workspace)) != 0) {
             snprintf(cfg->workspace, sizeof(cfg->workspace), "%s", ws);
         }
-    } else if (getcwd(cfg->workspace, sizeof(cfg->workspace)) == NULL) {
+    } else if (osb_getcwd(cfg->workspace, sizeof(cfg->workspace)) == NULL) {
         cfg->workspace[0] = '\0';
     }
 
@@ -112,135 +113,35 @@ void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg)
     cfg->cpu_limit_sec = (uint32_t)env_pos("AIRY_TOOL_SANDBOX_CPU_SEC", UINT32_MAX);
 }
 
-static int os_sandbox_apply_rlimits(const os_sandbox_cfg_t *cfg)
-{
-    struct rlimit rl;
+#if defined(__linux__)
+int osb_apply_linux(const os_sandbox_cfg_t *cfg);
+#elif defined(__APPLE__)
+int osb_apply_mac(const os_sandbox_cfg_t *cfg);
+#elif defined(_WIN32)
+int osb_apply_win(const os_sandbox_cfg_t *cfg);
+#endif
 
-    rl.rlim_cur = 0;
-    rl.rlim_max = 0;
-    (void)setrlimit(RLIMIT_CORE, &rl);
-
-    if (cfg->mem_limit_mb > 0) {
-        uint64_t mb = cfg->mem_limit_mb;
-        if (mb > (UINT64_MAX >> 20)) {
-            mb = UINT64_MAX >> 20;
-        }
-        rl.rlim_cur = (rlim_t)(mb << 20);
-        rl.rlim_max = rl.rlim_cur;
-        if (setrlimit(RLIMIT_AS, &rl) != 0) {
-            return -1;
-        }
-    }
-    if (cfg->nofile_limit > 0) {
-        rl.rlim_cur = cfg->nofile_limit;
-        rl.rlim_max = cfg->nofile_limit;
-        if (setrlimit(RLIMIT_NOFILE, &rl) != 0) {
-            return -1;
-        }
-    }
-    if (cfg->nproc_limit > 0) {
-        rl.rlim_cur = cfg->nproc_limit;
-        rl.rlim_max = cfg->nproc_limit;
-        if (setrlimit(RLIMIT_NPROC, &rl) != 0) {
-            return -1;
-        }
-    }
-    if (cfg->cpu_limit_sec > 0) {
-        rl.rlim_cur = cfg->cpu_limit_sec;
-        rl.rlim_max = cfg->cpu_limit_sec;
-        if (setrlimit(RLIMIT_CPU, &rl) != 0) {
-            return -1;
-        }
-    }
-    return 0;
-}
-
-/* STRICT 模式只读白名单：系统可执行/库/配置目录 + /dev（设备节点；
- * /dev/null 的写在共用 rw 尾表中单独叠加）。 */
-static const char *const k_strict_ro_paths[] = {
-    "/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32", "/libx32", "/etc", "/opt", "/dev", NULL,
-};
-
-/* 两模式共用写路径尾表：/tmp（临时文件）+ /dev/null（shell 重定向
- * 常规目标）；workspace 头插在 apply 中，空 workspace 时仅尾表生效。 */
-static const char *const k_rw_tail[] = { "/tmp", "/dev/null", NULL };
-
-/* Policy mapping (§204): cfg -> airy_native_sandbox_t, then delegate to
- * the commons mechanism. Fail-closed decisions (STRICT / require_landlock
- * without Landlock) stay here; the mechanism degrades per-layer. */
 int os_sandbox_apply(const os_sandbox_cfg_t *cfg)
 {
     if (!cfg || cfg->mode == OS_SANDBOX_MODE_OFF) {
         return 0;
     }
-
-    int ll_ok = airy_native_sandbox_landlock_available();
-    if (osb_precheck(ll_ok, cfg) != 0) {
-        SVC_LOG_ERROR("os_sandbox: mode=%d requires Landlock, unavailable",
-                      (int)cfg->mode);
-        return -1;
-    }
-
-    if (os_sandbox_apply_rlimits(cfg) != 0) {
-        SVC_LOG_ERROR("os_sandbox: rlimit apply failed");
-        return -1;
-    }
-
-    const char *rw[4];
-    size_t n = 0;
-    if (cfg->workspace[0]) {
-        rw[n++] = cfg->workspace;
-    }
-    for (size_t i = 0; k_rw_tail[i] != NULL; i++) {
-        rw[n++] = k_rw_tail[i];
-    }
-    rw[n] = NULL;
-
-    airy_native_sandbox_t sb;
-    airy_native_sandbox_init(&sb);
-    sb.enabled = 1;
-    sb.deny_network = !cfg->net_access;
-    sb.global_read = (cfg->mode == OS_SANDBOX_MODE_WORKSPACE) ? 1 : 0;
-    sb.ro_paths = (cfg->mode == OS_SANDBOX_MODE_STRICT) ? k_strict_ro_paths : NULL;
-    sb.rw_paths = rw;
-
-    if (airy_native_sandbox_apply(&sb) != 0) {
-        SVC_LOG_ERROR("os_sandbox: native sandbox apply failed");
-        return -1;
-    }
-    if (!ll_ok) {
-        SVC_LOG_WARN("os_sandbox: Landlock unavailable, degraded to "
-                     "seccomp-only isolation; set "
-                     "AIRY_TOOL_SANDBOX_REQUIRE_LANDLOCK=1 to fail closed "
-                     "instead");
-    }
-    return 0;
-}
-
-#else /* !__linux__ */
-void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg)
-{
-    AIRY_MEMSET(cfg, 0, sizeof(*cfg));
-    cfg->mode = OS_SANDBOX_MODE_OFF;
-}
-
-int os_sandbox_apply(const os_sandbox_cfg_t *cfg)
-{
+#if defined(__linux__)
+    return osb_apply_linux(cfg);
+#elif defined(__APPLE__)
+    return osb_apply_mac(cfg);
+#elif defined(_WIN32)
+    return osb_apply_win(cfg);
+#else
     if (osb_precheck(0, cfg) != 0) {
-        SVC_LOG_ERROR("os_sandbox: mode=%d requires Landlock, unsupported on "
-                      "this platform, refusing to run",
+        SVC_LOG_ERROR("os_sandbox: mode=%d has no mechanism on this platform, "
+                      "refusing to run",
                       (int)cfg->mode);
         return -1;
     }
-    if (cfg && cfg->mode != OS_SANDBOX_MODE_OFF) {
-        SVC_LOG_WARN("os_sandbox: non-Linux platform, sandbox unavailable "
-                     "(requested mode=%d); tool execution runs unsandboxed",
-                     (int)cfg->mode);
-    }
     return 0;
+#endif
 }
-
-#endif /* __linux__ */
 
 /* ------------------------------------------------------------------
  * File-tool path confinement (cross-platform).
@@ -306,7 +207,7 @@ static int fs_confine_workspace(char *ws, size_t cap)
         int pr = snprintf(ws, cap, "%s", env);
         return (pr >= 0 && (size_t)pr < cap) ? 0 : -1;
     }
-    if (getcwd(ws, cap) == NULL) {
+    if (osb_getcwd(ws, cap) == NULL) {
         return -1;
     }
     return 0;
