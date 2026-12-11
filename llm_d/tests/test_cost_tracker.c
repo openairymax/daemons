@@ -310,6 +310,27 @@ static void test_cost_tracker_flush_window(void)
     printf("    PASSED\n");
 }
 
+/* 空模式串此前会读 model_pattern[-1] 并以此长度做 strncmp。 */
+static void test_cost_tracker_empty_pattern(void)
+{
+    printf("  test_cost_tracker_empty_pattern...\n");
+
+    pricing_rule_t rule;
+    memset(&rule, 0, sizeof(rule));
+    rule.model_pattern = strdup("");
+    rule.input_price_per_k = 9.0;
+    rule.output_price_per_k = 9.0;
+
+    double in = 0.0;
+    double out = 0.0;
+    cost_tracker_price(&rule, 1, "gpt-4", &in, &out);
+    assert(in == 0.001 && out == 0.002);
+
+    free((void *)rule.model_pattern);
+
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=========================================\n");
@@ -323,6 +344,7 @@ int main(void)
     test_cost_tracker_null_param();
     test_cost_tracker_multiple_models();
     test_cost_tracker_rule_matching();
+    test_cost_tracker_empty_pattern();
     test_cost_tracker_flush_window();
 
     printf("\n✅ All cost tracker tests PASSED\n");
