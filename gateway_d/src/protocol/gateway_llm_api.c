@@ -119,11 +119,14 @@ static bool check_rate_limit(gw_llm_api_t *api)
     bool allowed = false;
     airy_mtx_lock(&api->lock);
     time_t now = time(NULL);
-    if (now - api->window_start >= 60) {
+    /* 墙钟回拨时 now 会小于窗口起点，若不重置窗口则会一直卡在限额直到时钟追回。 */
+    if (now < api->window_start || now - api->window_start >= 60) {
         api->window_start = now;
         api->window_requests = 0;
     }
-    if (api->window_requests < api->config.rate_limit_rpm) {
+    if (api->config.rate_limit_rpm == 0) {
+        allowed = true;
+    } else if (api->window_requests < api->config.rate_limit_rpm) {
         api->window_requests++;
         allowed = true;
     }
