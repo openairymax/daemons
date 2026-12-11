@@ -105,6 +105,7 @@ static const svc_yaml_field_t svc_yaml_fields[] = {
     YF("temperature", temperature, YF_TEMP), YF("top_p", top_p, YF_TOP_P),
     YF_P("input_cost_per_1k", input_cost_per_k, has_input_price),
     YF_P("output_cost_per_1k", output_cost_per_k, has_output_price),
+    YF_P("cached_cost_per_1k", cached_cost_per_k, has_cached_price),
 };
 
 /* vision 等布尔字段的宽松真值：true/1/yes（大小写不敏感）。 */

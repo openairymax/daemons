@@ -180,8 +180,8 @@ static void bph_drop(const char *path)
 int main(void)
 {
     static const pricing_rule_t rules[] = {
-        {"gpt-4o-mini", 0.15, 0.60},
-        {"deepseek*", 0.14, 0.28},
+        {"gpt-4o-mini", 0.15, 0.60, 0.0},
+        {"deepseek*", 0.14, 0.28, 0.0},
     };
     const int rule_count = (int)(sizeof(rules) / sizeof(rules[0]));
 

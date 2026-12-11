@@ -6,7 +6,7 @@
  * @brief LLM pricing-rule extraction from a YAML model config (split from
  *        service_config.c, 2026-08-27): reuse the shared yaml parse state
  *        produced by the commons yaml_minimal node-tree walk to convert
- *        models[].input/output_cost_per_1k into pricing_rule_t entries.
+ *        models[].input/output/cached_cost_per_1k into pricing_rule_t entries.
  *
  * 解析状态经 config/types.h 共享。
  */
@@ -58,6 +58,9 @@ static pricing_rule_t *pricing_fill_rules(const svc_yaml_state_t *st, int n)
         }
         rules[idx].input_price_per_k = st->models[i].input_cost_per_k;
         rules[idx].output_price_per_k = st->models[i].output_cost_per_k;
+        /* 未声明缓存价时落 <=0，由 cost_tracker 按输入价计（不擅自折价）。 */
+        rules[idx].cached_price_per_k =
+            st->models[i].has_cached_price ? st->models[i].cached_cost_per_k : 0.0;
         idx++;
     }
     return rules;
@@ -67,7 +70,7 @@ static pricing_rule_t *pricing_fill_rules(const svc_yaml_state_t *st, int n)
  * @brief Load pricing rules from a YAML model config (model.yaml).
  *
  * 复用 svc_yaml 解析状态机，将 models[].{name, input_cost_per_1k,
- * output_cost_per_1k} 转换为 pricing_rule_t（model_pattern=模型名精确
+ * output_cost_per_1k, cached_cost_per_1k} 转换为 pricing_rule_t（model_pattern=模型名精确
  * 匹配）。未声明价格的模型不产生规则，由 cost_tracker 落默认价。
  *
  * @param config_path YAML 文件路径

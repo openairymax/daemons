@@ -365,6 +365,72 @@ static void test_cost_tracker_load_saturates(void)
     printf("    PASSED\n");
 }
 
+/* 缓存命中折价：cached 部分按 cached_price_per_k 计，其余按 input 价；
+ * 未配置缓存价时整段按 input 价（与仅观测时期一致）；cached > prompt 截断。 */
+static void test_cost_tracker_cached_price(void)
+{
+    printf("  test_cost_tracker_cached_price...\n");
+
+    pricing_rule_t rule;
+    memset(&rule, 0, sizeof(rule));
+    rule.model_pattern = strdup("cache-model");
+    rule.input_price_per_k = 0.03;
+    rule.output_price_per_k = 0.06;
+    rule.cached_price_per_k = 0.003;
+
+    cost_tracker_t *tracker = cost_tracker_create(&rule, 1);
+    assert(tracker != NULL);
+
+    cost_tracker_add(tracker, "cache-model", 1000, 500, 400);
+    cJSON *json = cost_tracker_export(tracker);
+    cJSON *m = cJSON_GetArrayItem(cJSON_GetObjectItem(json, "models"), 0);
+    double cost = cJSON_GetObjectItem(m, "cost_usd")->valuedouble;
+    /* 600*0.03/1000 + 400*0.003/1000 + 500*0.06/1000 = 0.0492 */
+    assert(cost > 0.04919 && cost < 0.04921);
+    cJSON_Delete(json);
+    cost_tracker_destroy(tracker);
+    free((void *)rule.model_pattern);
+
+    memset(&rule, 0, sizeof(rule));
+    rule.model_pattern = strdup("cache-model");
+    rule.input_price_per_k = 0.03;
+    rule.output_price_per_k = 0.06;
+    rule.cached_price_per_k = 0.0; /* 未配置：按输入价 */
+
+    tracker = cost_tracker_create(&rule, 1);
+    assert(tracker != NULL);
+    cost_tracker_add(tracker, "cache-model", 1000, 500, 400);
+    json = cost_tracker_export(tracker);
+    m = cJSON_GetArrayItem(cJSON_GetObjectItem(json, "models"), 0);
+    cost = cJSON_GetObjectItem(m, "cost_usd")->valuedouble;
+    /* 整段 prompt 按输入价：1000*0.03/1000 + 500*0.06/1000 = 0.06 */
+    assert(cost > 0.05999 && cost < 0.06001);
+    cJSON_Delete(json);
+    cost_tracker_destroy(tracker);
+    free((void *)rule.model_pattern);
+
+    memset(&rule, 0, sizeof(rule));
+    rule.model_pattern = strdup("cache-model");
+    rule.input_price_per_k = 0.0;
+    rule.output_price_per_k = 0.0;
+    rule.cached_price_per_k = 0.003;
+
+    tracker = cost_tracker_create(&rule, 1);
+    assert(tracker != NULL);
+    /* cached 明细大于 prompt 时按 prompt 截断，不产生负 token。 */
+    cost_tracker_add(tracker, "cache-model", 100, 0, 500);
+    json = cost_tracker_export(tracker);
+    m = cJSON_GetArrayItem(cJSON_GetObjectItem(json, "models"), 0);
+    cost = cJSON_GetObjectItem(m, "cost_usd")->valuedouble;
+    assert(cost > 0.000299 && cost < 0.000301);
+    cJSON_Delete(json);
+    cost_tracker_destroy(tracker);
+
+    free((void *)rule.model_pattern);
+
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=========================================\n");
@@ -378,6 +444,7 @@ int main(void)
     test_cost_tracker_null_param();
     test_cost_tracker_multiple_models();
     test_cost_tracker_rule_matching();
+    test_cost_tracker_cached_price();
     test_cost_tracker_empty_pattern();
     test_cost_tracker_load_saturates();
     test_cost_tracker_flush_window();

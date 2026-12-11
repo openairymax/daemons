@@ -20,6 +20,10 @@ typedef struct {
     const char *model_pattern;
     double input_price_per_k;
     double output_price_per_k;
+    /* 命中上游前缀缓存的输入单价（models[].cached_cost_per_1k）。
+     * <= 0 表示未配置：该部分按 input_price_per_k 计费，既不优惠也不额外收费，
+     * 避免在没有厂商价目证据时凭空折价。 */
+    double cached_price_per_k;
 } pricing_rule_t;
 
 typedef struct cost_tracker cost_tracker_t;
@@ -35,7 +39,8 @@ int cost_set_rules(cost_tracker_t *ct, const pricing_rule_t *rules, int rule_cou
  * 尾部 '*'；未命中取内置默认价，故默认价只有一处。model 为 NULL 即默认价。 */
 void cost_tracker_price(const pricing_rule_t *rules, int rule_count, const char *model,
                         double *input_price, double *output_price);
-/* cached_tokens 为 prompt 命中上游前缀缓存的明细累计（不改计价，仅观测）。 */
+/* cached_tokens 为 prompt 命中上游前缀缓存的明细累计：计入 prompt_tokens，
+ * 计价时按 cached_price_per_k（未配置则按 input 价），见 cost_tracker_add。 */
 void cost_tracker_add(cost_tracker_t *ct, const char *model, uint32_t prompt_tokens,
                       uint32_t completion_tokens, uint32_t cached_tokens);
 

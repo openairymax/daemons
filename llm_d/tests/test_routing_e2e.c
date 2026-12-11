@@ -39,8 +39,9 @@ static int pass_count = 0;
     } while (0)
 
 static pricing_rule_t mock_rules[] = {
-    {"gpt-4o", 2.50, 10.00},      {"gpt-4o-mini", 0.15, 0.60}, {"claude-sonnet", 3.00, 15.00},
-    {"claude-haiku", 0.25, 1.25}, {"deepseek-v3", 0.14, 0.28}, {"gemini-pro", 0.50, 1.50},
+    {"gpt-4o", 2.50, 10.00, 0.0},      {"gpt-4o-mini", 0.15, 0.60, 0.0},
+    {"claude-sonnet", 3.00, 15.00, 0.0}, {"claude-haiku", 0.25, 1.25, 0.0},
+    {"deepseek-v3", 0.14, 0.28, 0.0},  {"gemini-pro", 0.50, 1.50, 0.0},
 };
 
 static void test_registry_create_and_find(void)

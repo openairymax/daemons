@@ -58,6 +58,7 @@ static pricing_rule_t *rules_dup(const pricing_rule_t *rules, int count)
     for (int i = 0; i < count; ++i) {
         dup[i].input_price_per_k = rules[i].input_price_per_k;
         dup[i].output_price_per_k = rules[i].output_price_per_k;
+        dup[i].cached_price_per_k = rules[i].cached_price_per_k;
         if (rules[i].model_pattern) {
             dup[i].model_pattern = AIRY_STRDUP(rules[i].model_pattern);
             if (!dup[i].model_pattern) {
@@ -91,18 +92,42 @@ static int match_rule(const char *model, const pricing_rule_t *rule)
     return strcmp(model, rule->model_pattern) == 0;
 }
 
-void cost_tracker_price(const pricing_rule_t *rules, int rule_count, const char *model,
-                        double *input_price, double *output_price)
+/* 价格查找的唯一实现：输入/输出/缓存命中三档。命中的规则若未声明缓存单价
+ * （<=0），缓存部分按输入价计，与"仅观测"时期的费用保持一致。 */
+static void price_find(const pricing_rule_t *rules, int rule_count, const char *model,
+                       double *input_price, double *output_price, double *cached_price)
 {
     *input_price = 0.001;
     *output_price = 0.002;
+    *cached_price = *input_price;
     for (int i = 0; i < rule_count; ++i) {
         if (match_rule(model, &rules[i])) {
             *input_price = rules[i].input_price_per_k;
             *output_price = rules[i].output_price_per_k;
+            *cached_price = rules[i].cached_price_per_k > 0.0 ? rules[i].cached_price_per_k
+                                                              : rules[i].input_price_per_k;
             return;
         }
     }
+}
+
+void cost_tracker_price(const pricing_rule_t *rules, int rule_count, const char *model,
+                        double *input_price, double *output_price)
+{
+    double cached_price;
+    price_find(rules, rule_count, model, input_price, output_price, &cached_price);
+}
+
+/* 一次调用的费用：prompt 中命中缓存的部分按缓存价，其余按输入价。
+ * cached 是 prompt 的子集，上游明细异常大于 prompt 时按 prompt 截断，
+ * 避免算出负的未缓存 token 数。 */
+static double cost_of(double in_price, double out_price, double cached_price,
+                      uint32_t prompt_tokens, uint32_t completion_tokens, uint32_t cached_tokens)
+{
+    uint32_t cached = cached_tokens > prompt_tokens ? prompt_tokens : cached_tokens;
+    return ((double)(prompt_tokens - cached) / 1000.0) * in_price +
+           ((double)cached / 1000.0) * cached_price +
+           ((double)completion_tokens / 1000.0) * out_price;
 }
 
 cost_tracker_t *cost_tracker_create(const pricing_rule_t *rules, int rule_count)
@@ -192,9 +217,10 @@ void cost_tracker_add(cost_tracker_t *ct, const char *model, uint32_t prompt_tok
     m->completion_tokens += completion_tokens;
     m->cached_tokens += cached_tokens;
 
-    double in_price, out_price;
-    cost_tracker_price(ct->rules, ct->rule_count, model, &in_price, &out_price);
-    m->cost_usd += (prompt_tokens / 1000.0) * in_price + (completion_tokens / 1000.0) * out_price;
+    double in_price, out_price, cached_price;
+    price_find(ct->rules, ct->rule_count, model, &in_price, &out_price, &cached_price);
+    m->cost_usd += cost_of(in_price, out_price, cached_price, prompt_tokens, completion_tokens,
+                           cached_tokens);
     ++ct->pending;
     ct->dirty = 1;
     airy_mtx_unlock(&ct->lock);

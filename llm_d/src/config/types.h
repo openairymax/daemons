@@ -38,9 +38,12 @@ typedef struct {
      * cost_tracker 的 pricing rules。 */
     double input_cost_per_k;
     double output_cost_per_k;
+    /* 命中上游前缀缓存的输入单价（models[].cached_cost_per_1k），可选。 */
+    double cached_cost_per_k;
     /* 价格是否显式声明：区分"免费模型显式 0"与"字段缺失落默认价"。 */
     int has_input_price;
     int has_output_price;
+    int has_cached_price;
     /* v2 表格格式扩展字段（2026-08-26）：
      * mode / api_format / context_window / max_output / tool_rounds /
      * vision / thinking 来自模型连接表的每行配置。 */
