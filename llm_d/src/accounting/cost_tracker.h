@@ -44,8 +44,6 @@ void cost_tracker_price(const pricing_rule_t *rules, int rule_count, const char 
 void cost_tracker_add(cost_tracker_t *ct, const char *model, uint32_t prompt_tokens,
                       uint32_t completion_tokens, uint32_t cached_tokens);
 
-/* 单次请求成本估算：与 cost_tracker_add 共用同一计价算式（含 cached 折价），
- * 保证响应里的 cost_usd 与账本累计口径一致。 */
 double cost_tracker_estimate(const cost_tracker_t *ct, const char *model, uint32_t prompt_tokens,
                              uint32_t completion_tokens, uint32_t cached_tokens);
 cJSON *cost_tracker_export(cost_tracker_t *ct);

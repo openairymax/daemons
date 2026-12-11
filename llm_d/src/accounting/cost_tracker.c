@@ -229,18 +229,16 @@ void cost_tracker_add(cost_tracker_t *ct, const char *model, uint32_t prompt_tok
 double cost_tracker_estimate(const cost_tracker_t *ct, const char *model, uint32_t prompt_tokens,
                              uint32_t completion_tokens, uint32_t cached_tokens)
 {
-    if (!ct || !model)
-        return 0.0;
+    if (!ct || !model) return 0.0;
     /* 规则表可被 set_rules 换掉，读侧必须与写侧同锁；const 语义下用
      * 显式转换加锁，与 config_unified 的既有做法一致。 */
     airy_mtx_t *lock = (airy_mtx_t *)&ct->lock;
     airy_mtx_lock(lock);
-    double in_price, out_price, cached_price;
-    price_find(ct->rules, ct->rule_count, model, &in_price, &out_price, &cached_price);
+    double ip, op, cp;
+    price_find(ct->rules, ct->rule_count, model, &ip, &op, &cp);
     airy_mtx_unlock(lock);
-    /* 与累计走同一算式：否则同一请求的响应成本与账本成本会不一致 */
-    return cost_of(in_price, out_price, cached_price, prompt_tokens, completion_tokens,
-                   cached_tokens);
+    /* 与累计同一算式：cached 折价会计入，保证两处成本一致 */
+    return cost_of(ip, op, cp, prompt_tokens, completion_tokens, cached_tokens);
 }
 
 cJSON *cost_tracker_export(cost_tracker_t *ct)
