@@ -345,7 +345,9 @@ static void handle_sync_registry(cJSON *params, int id, airy_sock_t client_fd)
 
 static void handle_health_check(int id, airy_sock_t client_fd)
 {
-    reply_health(client_fd, "market_d", true, id);
+    /* 健康 = 服务单例已装配。常量 true 会让 svc_prepare 失败后的守护进程
+     * 仍对外宣告健康，编排层因此不会摘流。 */
+    reply_health(client_fd, "market_d", g_service != NULL, id);
 }
 
 static void handle_get_stats(int id, airy_sock_t client_fd)
