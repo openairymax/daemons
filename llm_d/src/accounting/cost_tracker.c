@@ -391,7 +391,13 @@ static model_cost_t *model_get(cost_tracker_t *ct, const char *name)
 static uint32_t json_u32(const cJSON *item, const char *key)
 {
     const cJSON *v = cJSON_GetObjectItem(item, key);
-    return cJSON_IsNumber(v) ? (uint32_t)v->valuedouble : 0;
+    if (!cJSON_IsNumber(v) || !(v->valuedouble > 0.0))
+        return 0;
+    /* 账目文件可能被外部改写或跨版本迁移；越界值直接强转 uint32_t 会回绕，
+     * 把一笔巨额用量折成很小的数。饱和到上限而不是静默取模。 */
+    if (v->valuedouble >= 4294967295.0)
+        return UINT32_MAX;
+    return (uint32_t)v->valuedouble;
 }
 
 /* 单条历史账目回填：累加而非覆盖，故重复 load 不会抹掉已记的用量。 */

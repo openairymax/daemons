@@ -331,6 +331,40 @@ static void test_cost_tracker_empty_pattern(void)
     printf("    PASSED\n");
 }
 
+/* 账目文件里的越界计数直接强转 uint32_t 会回绕成小数。 */
+static void test_cost_tracker_load_saturates(void)
+{
+    printf("  test_cost_tracker_load_saturates...\n");
+
+    const char *path = "/tmp/airy_cost_overflow_test.json";
+    FILE *f = fopen(path, "w");
+    assert(f != NULL);
+    fputs("{\"models\":[{\"model\":\"gpt-4\",\"prompt_tokens\":5000000000,"
+          "\"completion_tokens\":-12,\"cached_tokens\":1e30,\"cost_usd\":1.0}]}",
+          f);
+    fclose(f);
+
+    cost_tracker_t *tracker = cost_tracker_create(NULL, 0);
+    assert(tracker != NULL);
+    assert(cost_tracker_load(tracker, path) == 0);
+
+    cJSON *json = cost_tracker_export(tracker);
+    assert(json != NULL);
+    cJSON *models = cJSON_GetObjectItem(json, "models");
+    assert(models != NULL && cJSON_GetArraySize(models) == 1);
+    cJSON *m = cJSON_GetArrayItem(models, 0);
+    assert(m != NULL);
+    assert((uint64_t)cJSON_GetObjectItem(m, "prompt_tokens")->valuedouble == 4294967295ULL);
+    assert(cJSON_GetObjectItem(m, "completion_tokens")->valuedouble == 0.0);
+    assert((uint64_t)cJSON_GetObjectItem(m, "cached_tokens")->valuedouble == 4294967295ULL);
+
+    cJSON_Delete(json);
+    cost_tracker_destroy(tracker);
+    (void)remove(path);
+
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=========================================\n");
@@ -345,6 +379,7 @@ int main(void)
     test_cost_tracker_multiple_models();
     test_cost_tracker_rule_matching();
     test_cost_tracker_empty_pattern();
+    test_cost_tracker_load_saturates();
     test_cost_tracker_flush_window();
 
     printf("\n✅ All cost tracker tests PASSED\n");
