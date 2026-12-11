@@ -159,6 +159,26 @@ static void test_rereg_preserves(void)
     printf("re-registration preservation test passed\n\n");
 }
 
+static void test_overload_report(void)
+{
+    printf("=== Testing out-of-range load report ===\n");
+    sched_service_t *svc = make_svc(SCHED_STRATEGY_WEIGHTED);
+    reg(svc, "a", 1.0f, 1.0f);
+    svc->agents[0]->load_factor = 3.0f;
+    sched_task_info_t task = {0};
+    task.task_id = (char *)"t-overload";
+    task.task_description = (char *)"task";
+    task.priority = TASK_PRIORITY_NORMAL;
+    sched_result_t *res = NULL;
+    assert(sched_service_schedule_task(svc, &task, &res) == 0);
+    assert(res->selected_agent_id != NULL);
+    assert(strcmp(res->selected_agent_id, "a") == 0);
+    AIRY_FREE(res->selected_agent_id);
+    AIRY_FREE(res);
+    sched_service_destroy(svc);
+    printf("overload report test passed\n\n");
+}
+
 int main(void)
 {
     int ret = 0;
@@ -167,6 +187,7 @@ int main(void)
     test_unregister_compacts();
     test_ml_degrades();
     test_rereg_preserves();
+    test_overload_report();
     printf("All feedback tests passed!\n");
     return ret;
 }

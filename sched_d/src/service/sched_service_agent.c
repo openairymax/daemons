@@ -21,6 +21,7 @@
 #include "multi_agent_collaboration.h"
 #include <linux/airymax/sched.h>
 
+#include <float.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -300,7 +301,9 @@ int sched_service_schedule_task(sched_service_t *service, const sched_task_info_
     }
 
     agent_info_t *best_agent = NULL;
-    float best_score = -1.0f;
+    /* Any finite candidate score must be able to win; -1 rejected scores
+     * below zero even though the candidate was available. */
+    float best_score = -FLT_MAX;
 
     /* The strategy is fixed for the whole scan: resolve the scoring function
      * once, outside the candidate loop. */

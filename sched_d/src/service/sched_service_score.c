@@ -17,6 +17,16 @@
  * loop never changes. Unknown enum values fall back to sched_score_default,
  * matching the previous switch default. */
 
+/* Agents report their own load; an out-of-range or NaN report must not turn
+ * the ranking negative (a negative score loses to every candidate and can
+ * leave the scheduler with no selection at all). */
+static float sched_clamp01(float v)
+{
+    if (!(v >= 0.0f))
+        return 0.0f;
+    return v > 1.0f ? 1.0f : v;
+}
+
 static float sched_score_weighted(const sched_service_t *service,
                                   const sched_task_info_t *task_info,
                                   const agent_info_t *agent, size_t candidate_index)
@@ -24,7 +34,8 @@ static float sched_score_weighted(const sched_service_t *service,
     (void)service;
     (void)task_info;
     (void)candidate_index;
-    return agent->weight * agent->success_rate * (1.0f - agent->load_factor);
+    return agent->weight * sched_clamp01(agent->success_rate) *
+           (1.0f - sched_clamp01(agent->load_factor));
 }
 
 /* "rr" = round robin (SCHED_RR convention), kept within the 20-byte
@@ -56,7 +67,8 @@ static float sched_score_priority(const sched_service_t *service,
         pw = 2.0f;
     else if (task_info->priority >= TASK_PRIORITY_NORMAL)
         pw = 1.5f;
-    return (agent->weight * agent->success_rate * (1.0f - agent->load_factor)) * pw;
+    return (agent->weight * sched_clamp01(agent->success_rate) *
+            (1.0f - sched_clamp01(agent->load_factor))) * pw;
 }
 
 static float sched_score_default(const sched_service_t *service,
