@@ -233,6 +233,15 @@ static int act_nofile(void)
     return rl.rlim_cur == 64 ? 0 : 1;
 }
 
+static int act_nofile_high(void)
+{
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl) != 0) {
+        return 1;
+    }
+    return rl.rlim_cur <= rl.rlim_max ? 0 : 1;
+}
+
 /* P1-21：四个资源旋钮此前从未由环境填充，rlimit 形同虚设。 */
 static void test_rlimit_env(void)
 {
@@ -264,6 +273,10 @@ static void test_rlimit_env(void)
     cfg.nofile_limit = 64;
     snprintf(cfg.workspace, sizeof(cfg.workspace), "%s", k_ws);
     CHECK(run_in_sandbox(&cfg, act_nofile) == 0, "rlimit applied to sandboxed child");
+
+    cfg.nofile_limit = 1000000000;
+    CHECK(run_in_sandbox(&cfg, act_nofile_high) == 0,
+          "limit above hard cap is clamped, not rejected");
 
     unsetenv("AIRY_TOOL_SANDBOX_MEM_MB");
     unsetenv("AIRY_TOOL_SANDBOX_NOFILE");

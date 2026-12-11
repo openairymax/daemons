@@ -23,8 +23,15 @@ static int rl_set(int resource, rlim_t value)
 {
     struct rlimit rl;
 
+    if (getrlimit(resource, &rl) != 0) {
+        return -1;
+    }
+    /* 配置值是"至多"语义：超过进程 hard limit 时钳到 hard，而不是把
+     * rlim_max 一起抬高触发 EPERM，后者会让沙箱直接拒绝执行。 */
+    if (rl.rlim_max != RLIM_INFINITY && value > rl.rlim_max) {
+        value = rl.rlim_max;
+    }
     rl.rlim_cur = value;
-    rl.rlim_max = value;
     return setrlimit(resource, &rl) == 0 ? 0 : -1;
 }
 
