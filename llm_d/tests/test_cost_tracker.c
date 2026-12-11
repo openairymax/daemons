@@ -387,6 +387,9 @@ static void test_cost_tracker_cached_price(void)
     double cost = cJSON_GetObjectItem(m, "cost_usd")->valuedouble;
     /* 600*0.03/1000 + 400*0.003/1000 + 500*0.06/1000 = 0.0492 */
     assert(cost > 0.04919 && cost < 0.04921);
+    /* 估算与累计必须同口径：响应 cost_usd 不得忽略 cached 折价 */
+    double est = cost_tracker_estimate(tracker, "cache-model", 1000, 500, 400);
+    assert(est > cost - 1e-9 && est < cost + 1e-9);
     cJSON_Delete(json);
     cost_tracker_destroy(tracker);
     free((void *)rule.model_pattern);

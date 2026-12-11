@@ -431,8 +431,8 @@ static void update_cost_tracking(llm_service_t *svc, const char *model, llm_resp
 
     cost_tracker_add(svc->cost, model, resp->prompt_tokens, resp->completion_tokens,
                      resp->cached_tokens);
-    resp->cost_usd =
-        cost_tracker_estimate(svc->cost, model, resp->prompt_tokens, resp->completion_tokens);
+    resp->cost_usd = cost_tracker_estimate(svc->cost, model, resp->prompt_tokens,
+                                           resp->completion_tokens, resp->cached_tokens);
 
     const char *usage_path = llm_usage_state_path();
     if (usage_path)

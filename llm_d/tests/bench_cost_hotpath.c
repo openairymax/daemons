@@ -114,7 +114,7 @@ static void bph_stats(int n, bph_arm_t *out)
 static void bph_request(cost_tracker_t *ct, const char *model, const char *path, int persist)
 {
     cost_tracker_add(ct, model, 128u, 64u, 0u);
-    (void)cost_tracker_estimate(ct, model, 128u, 64u);
+    (void)cost_tracker_estimate(ct, model, 128u, 64u, 0u);
     if (persist)
         (void)cost_tracker_flush(ct, path);
 }
