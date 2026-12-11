@@ -35,22 +35,34 @@ static int env_positive_int(const char *name, int fallback)
     return (int)v;
 }
 
-/* 保守估算：按 UTF-8 字节数 / 4 折算 token（与选路估算同一口径），
- * 宁可高估触发裁剪，也不把超窗请求原样送给上游。 */
+/* 保守估算：ASCII 按 4 字节/token，非 ASCII 码点按 1 token/字。
+ * 纯按字节 /4 会把中文（3 字节/字）低估到 0.75 token/字，预算因此
+ * 系统性偏小，超窗请求仍被原样送给上游。 */
+static uint32_t text_tokens(const char *s)
+{
+    uint32_t ascii = 0;
+    uint32_t wide = 0;
+    if (!s)
+        return 0;
+    for (const unsigned char *p = (const unsigned char *)s; *p; ++p) {
+        if (*p < 0x80)
+            ascii++;
+        else if ((*p & 0xC0) != 0x80) /* UTF-8 首字节计一个码点 */
+            wide++;
+    }
+    return ascii / 4u + wide;
+}
+
 static uint32_t msg_tokens(const llm_message_t *m)
 {
-    size_t bytes = 0;
+    uint32_t tokens = 0;
     if (!m)
         return 0;
-    if (m->role)
-        bytes += strlen(m->role);
-    if (m->content)
-        bytes += strlen(m->content);
-    if (m->reasoning_content)
-        bytes += strlen(m->reasoning_content);
-    if (m->tool_calls_json)
-        bytes += strlen(m->tool_calls_json);
-    return (uint32_t)(bytes / 4u) + LLM_TRIM_MSG_OVERHEAD;
+    tokens += text_tokens(m->role);
+    tokens += text_tokens(m->content);
+    tokens += text_tokens(m->reasoning_content);
+    tokens += text_tokens(m->tool_calls_json);
+    return tokens + LLM_TRIM_MSG_OVERHEAD;
 }
 
 uint32_t llm_budget_tokens(const llm_request_config_t *cfg, uint32_t provider_window)

@@ -159,6 +159,20 @@ int main(void)
         check_int("budget_unknown_window", (long)llm_budget_tokens(&cfg, 0), 0);
     }
 
+    /* 8. 中文按码点估算：22 个汉字 = 66 字节，字节/4 只算 16 token，
+     *    会漏判超窗；按码点应算 22 token 并触发裁剪。 */
+    {
+        const char *cjk = "这是一个用于验证中文分词估算偏低的测试字符串";
+        llm_message_t m[3];
+        set_msg(&m[0], "system", "s", NULL);
+        set_msg(&m[1], "user", cjk, NULL);
+        set_msg(&m[2], "user", cjk, NULL);
+        size_t dropped = llm_trim_messages(m, 3, 50, 1, NULL);
+        check_int("cjk_dropped", (long)dropped, 1);
+        check_true("cjk_system_kept", m[0].role && strcmp(m[0].role, "system") == 0);
+        check_true("cjk_tail_kept", m[1].content && strcmp(m[1].content, cjk) == 0);
+    }
+
     printf("test_input_trim: %d checks, %d failed\n", test_count, fail_count);
     return fail_count == 0 ? 0 : 1;
 }
