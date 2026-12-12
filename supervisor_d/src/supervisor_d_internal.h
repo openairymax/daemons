@@ -107,11 +107,24 @@ typedef struct sup_proc {
     char last_death[128];   /* 最近死因（收割时记录，V13.1 日志判据） */
 } sup_proc_t;
 
-#ifndef _WIN32
-/* ---- 输出泵（A-5）：子进程 stdout/stderr 经 pipe 汇聚到单一 pump 线程，
+/* ---- 输出泵（A-5）：子进程 stdout/stderr 经管道汇聚到单一 pump 线程，
  *      首个字节到达时才惰性创建 <name>.out，无输出 daemon 不留 0 字节
  *      日志；AIRY_PREOPEN_OUT=1 回退旧预开行为（排障/兼容用）。槽位按
- *      procs 下标固定，同槽新一代接管前先读空上一代残留。 ---- */
+ *      procs 下标固定，同槽新一代接管前先读空上一代残留。
+ *      判据两端同源（首个字节才建文件），机制按平台分派：POSIX 用
+ *      pipe+poll，Windows 用 CreatePipe+等待多对象；故 A-5 在两平台都可判。 ---- */
+#ifdef _WIN32
+typedef struct sup_pump {
+    HANDLE rd[SUP_MAX_DAEMONS];              /* 读端，NULL = 空槽 */
+    char out[SUP_MAX_DAEMONS][SUP_PATH_MAX]; /* 惰性 fopen 目标路径 */
+    FILE *fp[SUP_MAX_DAEMONS];               /* NULL = 尚未收到字节 */
+    HANDLE wake;                             /* 自动重置事件：新槽/收摊唤醒 */
+    HANDLE tid;
+    CRITICAL_SECTION lock;
+    int running;
+    int stop;
+} sup_pump_t;
+#else
 typedef struct sup_pump {
     int rfd[SUP_MAX_DAEMONS];                /* 读端，-1 = 空槽 */
     char out[SUP_MAX_DAEMONS][SUP_PATH_MAX]; /* 惰性 fopen 目标路径 */
@@ -146,9 +159,7 @@ typedef struct sup_ctx {
     int ready_said;             /* 就绪边沿已记账（防每拍刷屏） */
     int unready_said;           /* 未就绪缺口已记账（同上） */
     long long ready_deadline;   /* 启动宽限截止：此前不就绪不告警 */
-#ifndef _WIN32
-    sup_pump_t pump;            /* A-5 POSIX 输出泵（Windows 保持预开） */
-#endif
+    sup_pump_t pump;            /* A-5 输出泵（两端同判据，机制按平台分派） */
 } sup_ctx_t;
 
 /* ---- decl.c：期望态声明解析（画像 launch 段 = 期望态 SSoT） ---- */
@@ -185,13 +196,17 @@ void sup_health_tick(sup_ctx_t *ctx, sup_proc_t *p);
 #ifndef _WIN32
 /* ---- proc.c：派生受管进程前的环境隔离（隔离格；子进程分支调用） ---- */
 void sup_env_scrub(const sup_proc_t *p);
+#endif
 
-/* ---- proc.c：输出泵生命周期与接线（A-5；POSIX only） ---- */
+/* ---- out_pump.c：输出泵生命周期与接线（A-5，两端同判据） ---- */
 int sup_pump_start(sup_ctx_t *ctx);
 void sup_pump_stop(sup_ctx_t *ctx);
+#ifdef _WIN32
+int sup_pump_add(sup_ctx_t *ctx, int slot, HANDLE rd, const char *out);
+#else
 int sup_pump_add(sup_ctx_t *ctx, int slot, int rfd, const char *out);
-int sup_preopen_env(void);
 #endif
+int sup_preopen_env(void);
 
 /* ---- net 域：端点机制件自持接口（跨平台裁剪 + WSA/TCP 装配权威） ---- */
 #include "net/sup_net.h"

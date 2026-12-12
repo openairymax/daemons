@@ -81,10 +81,11 @@ int sup_svc_prepare(sup_ctx_t *ctx, int *lfd_out)
     }
 #ifndef _WIN32
     ctx->ctrl_ident = sup_sock_ident(ctx->ctrl_ep, &ctx->ctrl_dev, &ctx->ctrl_ino);
-    /* A-5：输出泵先起再放行派生；失败则 spawn 走旧预开 .out 路径 */
+#endif
+    /* A-5：输出泵先起再放行派生；失败则 spawn 走旧预开 .out 路径。
+     * 两端同判据（首个字节才建文件），Windows 不再固定预开。 */
     if (sup_pump_start(ctx) != 0)
         sup_log("WARN", "output pump unavailable, preopen .out fallback");
-#endif
     /* 这一行只声明期望态已经装载，不代表依赖可用；端到端就绪由
      * sup_ready_tick 在全 CORE 端点可达时单独记账（S-P2-03）。 */
     ctx->ready_deadline = sup_now_ms() + ctx->startup_grace_ms;
@@ -115,9 +116,7 @@ int sup_svc_step(sup_ctx_t *ctx, int lfd)
 void sup_svc_clear(sup_ctx_t *ctx, int lfd)
 {
     sup_shutdown_all(ctx);
-#ifndef _WIN32
     sup_pump_stop(ctx); /* 读空并落盘尾部输出后再收控制口 */
-#endif
     sup_ctrl_close(lfd);
 #ifndef _WIN32
     /* 0.1.21 手册 D：只删除自己绑定的节点；新实例已 rebind 时路径指向
