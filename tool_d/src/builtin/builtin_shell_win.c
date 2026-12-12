@@ -130,6 +130,43 @@ static void sh_out(sh_win_t *w, int timed_out, int proc_exit, char **out, int *e
     *out = w->buf;
 }
 
+/* 等待子进程结束：100ms 轮询兼收输出；超时则终止并以 1 作为退出码。 */
+static int sh_wait(sh_win_t *w, uint32_t timeout_ms, int *timed_out)
+{
+    uint64_t deadline_ms = GetTickCount64() + timeout_ms;
+    while (WaitForSingleObject(w->pi.hProcess, 100) != WAIT_OBJECT_0) {
+        if (GetTickCount64() >= deadline_ms) {
+            *timed_out = 1;
+            break;
+        }
+        while (sh_pump(w) > 0)
+            ;
+    }
+
+    DWORD proc_exit = 0;
+    if (*timed_out) {
+        TerminateProcess(w->pi.hProcess, 1);
+        WaitForSingleObject(w->pi.hProcess, INFINITE);
+        proc_exit = 1;
+    } else {
+        GetExitCodeProcess(w->pi.hProcess, &proc_exit);
+    }
+    return (int)proc_exit;
+}
+
+/* 退出后排空剩余输出（以 BUILTIN_OUTPUT_DRAIN_MS 为界，对应 POSIX 刷尾）。 */
+static void sh_drain(sh_win_t *w)
+{
+    uint64_t deadline_ms = GetTickCount64() + BUILTIN_OUTPUT_DRAIN_MS;
+    while (GetTickCount64() < deadline_ms) {
+        int got = sh_pump(w);
+        if (got < 0)
+            break;
+        if (got == 0)
+            Sleep(10);
+    }
+}
+
 int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_code,
                       uint32_t timeout_ms, int *out_truncated, int *out_timed_out,
                       const os_sandbox_cfg_t *sandbox, int strict)
@@ -170,42 +207,16 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
     }
     w.buf[0] = '\0';
 
-    uint64_t deadline_ms = GetTickCount64() + timeout_ms;
     int timed_out = 0;
-    while (WaitForSingleObject(w.pi.hProcess, 100) != WAIT_OBJECT_0) {
-        if (GetTickCount64() >= deadline_ms) {
-            timed_out = 1;
-            break;
-        }
-        while (sh_pump(&w) > 0)
-            ;
-    }
-
-    DWORD proc_exit = 0;
-    if (timed_out) {
-        TerminateProcess(w.pi.hProcess, 1);
-        WaitForSingleObject(w.pi.hProcess, INFINITE);
-        proc_exit = 1;
-    } else {
-        GetExitCodeProcess(w.pi.hProcess, &proc_exit);
-    }
-
-    /* 退出后排空剩余输出（以 BUILTIN_OUTPUT_DRAIN_MS 为界，对应 POSIX 刷尾）。 */
-    uint64_t drain_deadline_ms = GetTickCount64() + BUILTIN_OUTPUT_DRAIN_MS;
-    while (GetTickCount64() < drain_deadline_ms) {
-        int got = sh_pump(&w);
-        if (got < 0)
-            break;
-        if (got == 0)
-            Sleep(10);
-    }
+    int proc_exit = sh_wait(&w, timeout_ms, &timed_out);
+    sh_drain(&w);
     CloseHandle(w.rd);
     CloseHandle(w.pi.hThread);
     CloseHandle(w.pi.hProcess);
     /* 作业关闭即回收仍存活的后代（KILL_ON_JOB_CLOSE）。 */
     osb_job_close(job);
 
-    sh_out(&w, timed_out, (int)proc_exit, out, exit_code, out_truncated);
+    sh_out(&w, timed_out, proc_exit, out, exit_code, out_truncated);
     if (out_timed_out)
         *out_timed_out = timed_out;
     return 0;
