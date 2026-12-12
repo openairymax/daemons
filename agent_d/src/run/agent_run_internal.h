@@ -15,7 +15,6 @@
 #ifndef AIRY_RT_DAEMON_AGENT_RUN_INTERNAL_H
 #define AIRY_RT_DAEMON_AGENT_RUN_INTERNAL_H
 
-#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
