@@ -8,7 +8,7 @@
  *          unregister, task schedule/get/cancel, DAG submit/status/list/
  *          cancel, stats/health/checkpoint). The m_* entry
  *          points translate the generated method_fn signature to the
- *          protocol-agnostic handle_* helpers; submit/query alias
+ *          protocol-agnostic sch_* helpers; submit/query alias
  *          schedule_task/get_task. Declarations live in the generated
  *          svc_sched_d.h; the static method table in the generated main.c
  *          registers them into the method dispatcher.
@@ -30,35 +30,35 @@
 #include <string.h>
 #include <cjson/cJSON.h>
 
-static void handle_register_agent(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_unregister_agent(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_schedule_task(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_get_task(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_cancel_task(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_dag_submit(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_dag_status(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_dag_list(int id, airy_sock_t client_fd);
-static void handle_dag_cancel(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_get_stats(int id, airy_sock_t client_fd);
-static void handle_health_check(int id, airy_sock_t client_fd);
-static void handle_checkpoint_save(cJSON *params, int id, airy_sock_t client_fd);
+static void sch_reg_agent(cJSON *params, int id, airy_sock_t client_fd);
+static void sch_unreg_agent(cJSON *params, int id, airy_sock_t client_fd);
+static void sch_sched_task(cJSON *params, int id, airy_sock_t client_fd);
+static void sch_get_task(cJSON *params, int id, airy_sock_t client_fd);
+static void sch_cancel_task(cJSON *params, int id, airy_sock_t client_fd);
+static void sch_dag_submit(cJSON *params, int id, airy_sock_t client_fd);
+static void sch_dag_status(cJSON *params, int id, airy_sock_t client_fd);
+static void sch_dag_list(int id, airy_sock_t client_fd);
+static void sch_dag_cancel(cJSON *params, int id, airy_sock_t client_fd);
+static void sch_stats(int id, airy_sock_t client_fd);
+static void sch_health(int id, airy_sock_t client_fd);
+static void sch_ckpt_save(cJSON *params, int id, airy_sock_t client_fd);
 
-DAEMON_RPC_SHELL(register_agent, handle_register_agent)
-DAEMON_RPC_SHELL(unregister_agent, handle_unregister_agent)
-DAEMON_RPC_SHELL(schedule_task, handle_schedule_task)
-DAEMON_RPC_SHELL(get_task, handle_get_task)
-DAEMON_RPC_SHELL(cancel, handle_cancel_task)
-DAEMON_RPC_SHELL(dag_submit, handle_dag_submit)
-DAEMON_RPC_SHELL(dag_status, handle_dag_status)
-DAEMON_RPC_SHELL0(dag_list, handle_dag_list)
-DAEMON_RPC_SHELL(dag_cancel, handle_dag_cancel)
-DAEMON_RPC_SHELL0(get_stats, handle_get_stats)
-DAEMON_RPC_SHELL0(health_check, handle_health_check)
-DAEMON_RPC_SHELL(checkpoint_save, handle_checkpoint_save)
+DAEMON_RPC_SHELL(register_agent, sch_reg_agent)
+DAEMON_RPC_SHELL(unregister_agent, sch_unreg_agent)
+DAEMON_RPC_SHELL(schedule_task, sch_sched_task)
+DAEMON_RPC_SHELL(get_task, sch_get_task)
+DAEMON_RPC_SHELL(cancel, sch_cancel_task)
+DAEMON_RPC_SHELL(dag_submit, sch_dag_submit)
+DAEMON_RPC_SHELL(dag_status, sch_dag_status)
+DAEMON_RPC_SHELL0(dag_list, sch_dag_list)
+DAEMON_RPC_SHELL(dag_cancel, sch_dag_cancel)
+DAEMON_RPC_SHELL0(get_stats, sch_stats)
+DAEMON_RPC_SHELL0(health_check, sch_health)
+DAEMON_RPC_SHELL(checkpoint_save, sch_ckpt_save)
 
 /* 短名别名：submit ≡ schedule_task，query ≡ get_task（历史契约保留） */
-DAEMON_RPC_SHELL(submit, handle_schedule_task)
-DAEMON_RPC_SHELL(query, handle_get_task)
+DAEMON_RPC_SHELL(submit, sch_sched_task)
+DAEMON_RPC_SHELL(query, sch_get_task)
 
 /* 校验并回送序列化结果：js 的所有权在本函数内终结（成功与失败两路都释放） */
 static void reply_json(airy_sock_t fd, char *js, int id, const char *err)
@@ -73,7 +73,7 @@ static void reply_json(airy_sock_t fd, char *js, int id, const char *err)
     obj = NULL;
 }
 
-static void handle_register_agent(cJSON *params, int id, airy_sock_t client_fd)
+static void sch_reg_agent(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *agent_json = jsonrpc_get_object_param(params, "agent");
     JSONRPC_REQUIRE(agent_json, client_fd, "Missing agent object", id);
@@ -130,7 +130,7 @@ static void handle_register_agent(cJSON *params, int id, airy_sock_t client_fd)
     AIRY_FREE(info.agent_name);
 }
 
-static void handle_unregister_agent(cJSON *params, int id, airy_sock_t client_fd)
+static void sch_unreg_agent(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *aid_json = cJSON_GetObjectItem(params, "agent_id");
     JSONRPC_REQUIRE(cJSON_IsString(aid_json) && aid_json->valuestring && *aid_json->valuestring,
@@ -150,7 +150,7 @@ static void handle_unregister_agent(cJSON *params, int id, airy_sock_t client_fd
     SVC_LOG_INFO("Agent unregistered: %s", aid_json->valuestring);
 }
 
-static void handle_schedule_task(cJSON *params, int id, airy_sock_t client_fd)
+static void sch_sched_task(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *task_json = jsonrpc_get_object_param(params, "task");
     JSONRPC_REQUIRE(task_json, client_fd, "Missing task object", id);
@@ -203,7 +203,7 @@ static void handle_schedule_task(cJSON *params, int id, airy_sock_t client_fd)
     AIRY_FREE(assigned_id);
 }
 
-static void handle_get_task(cJSON *params, int id, airy_sock_t client_fd)
+static void sch_get_task(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *tid = cJSON_GetObjectItem(params, "task_id");
     JSONRPC_REQUIRE(cJSON_IsString(tid) && tid->valuestring && *tid->valuestring, client_fd,
@@ -220,7 +220,7 @@ static void handle_get_task(cJSON *params, int id, airy_sock_t client_fd)
     reply_json(client_fd, json_out, id, "Invalid task data");
 }
 
-static void handle_cancel_task(cJSON *params, int id, airy_sock_t client_fd)
+static void sch_cancel_task(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *tid = cJSON_GetObjectItem(params, "task_id");
     JSONRPC_REQUIRE(cJSON_IsString(tid) && tid->valuestring && *tid->valuestring, client_fd,
@@ -247,7 +247,7 @@ static void handle_cancel_task(cJSON *params, int id, airy_sock_t client_fd)
     SVC_LOG_INFO("Task canceled via RPC: %s", tid->valuestring);
 }
 
-static void handle_dag_submit(cJSON *params, int id, airy_sock_t client_fd)
+static void sch_dag_submit(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *dag_json = jsonrpc_get_object_param(params, "dag");
     JSONRPC_REQUIRE(dag_json, client_fd, "Missing dag object", id);
@@ -282,7 +282,7 @@ static void handle_dag_submit(cJSON *params, int id, airy_sock_t client_fd)
     AIRY_FREE(dag_id);
 }
 
-static void handle_dag_status(cJSON *params, int id, airy_sock_t client_fd)
+static void sch_dag_status(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *did = cJSON_GetObjectItem(params, "dag_id");
     JSONRPC_REQUIRE(cJSON_IsString(did) && did->valuestring && *did->valuestring, client_fd,
@@ -299,7 +299,7 @@ static void handle_dag_status(cJSON *params, int id, airy_sock_t client_fd)
     reply_json(client_fd, json_out, id, "Invalid DAG data");
 }
 
-static void handle_dag_list(int id, airy_sock_t client_fd)
+static void sch_dag_list(int id, airy_sock_t client_fd)
 {
     char *json_out = NULL;
     int ret = sched_dag_list_json(g_service, &json_out);
@@ -311,7 +311,7 @@ static void handle_dag_list(int id, airy_sock_t client_fd)
     reply_json(client_fd, json_out, id, "Invalid DAG list data");
 }
 
-static void handle_dag_cancel(cJSON *params, int id, airy_sock_t client_fd)
+static void sch_dag_cancel(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *did = cJSON_GetObjectItem(params, "dag_id");
     JSONRPC_REQUIRE(cJSON_IsString(did) && did->valuestring && *did->valuestring, client_fd,
@@ -338,7 +338,7 @@ static void handle_dag_cancel(cJSON *params, int id, airy_sock_t client_fd)
     SVC_LOG_INFO("DAG canceled via RPC: %s", did->valuestring);
 }
 
-static void handle_get_stats(int id, airy_sock_t client_fd)
+static void sch_stats(int id, airy_sock_t client_fd)
 {
     void *stats_data = NULL;
     int ret = sched_service_get_stats(g_service, &stats_data);
@@ -351,14 +351,14 @@ static void handle_get_stats(int id, airy_sock_t client_fd)
     reply_json(client_fd, (char *)stats_data, id, "Invalid report data");
 }
 
-static void handle_health_check(int id, airy_sock_t client_fd)
+static void sch_health(int id, airy_sock_t client_fd)
 {
     bool healthy = false;
     (void)sched_service_health_check(g_service, &healthy);
     reply_health(client_fd, "sched_d", healthy, id);
 }
 
-static void handle_checkpoint_save(cJSON *params, int id,
+static void sch_ckpt_save(cJSON *params, int id,
                                    airy_sock_t client_fd)
 {
     char *json_out = NULL;
