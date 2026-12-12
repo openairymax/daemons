@@ -26,33 +26,33 @@
 #include <string.h>
 #include <time.h>
 
-static void handle_record_metric(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_record_log(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_get_metrics(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_get_stats(int id, airy_sock_t client_fd);
-static void free_alert_info_list(alert_info_t **alerts, size_t count);
-static void handle_trigger_alert(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_get_alerts(int id, airy_sock_t client_fd);
-static void handle_health_check(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_generate_report(int id, airy_sock_t client_fd);
-static void handle_heartbeat(cJSON *params, int id, airy_sock_t client_fd);
-static void handle_alert_resolve(cJSON *params, int id, airy_sock_t client_fd);
+static void mnt_rec_metric(cJSON *params, int id, airy_sock_t client_fd);
+static void mnt_rec_log(cJSON *params, int id, airy_sock_t client_fd);
+static void mnt_metrics(cJSON *params, int id, airy_sock_t client_fd);
+static void mnt_stats(int id, airy_sock_t client_fd);
+static void mnt_free_alerts(alert_info_t **alerts, size_t count);
+static void mnt_alert_new(cJSON *params, int id, airy_sock_t client_fd);
+static void mnt_alerts(int id, airy_sock_t client_fd);
+static void mnt_health(cJSON *params, int id, airy_sock_t client_fd);
+static void mnt_report(int id, airy_sock_t client_fd);
+static void mnt_beat(cJSON *params, int id, airy_sock_t client_fd);
+static void mnt_alert_fix(cJSON *params, int id, airy_sock_t client_fd);
 
-DAEMON_RPC_SHELL(record_metric, handle_record_metric)
-DAEMON_RPC_SHELL(record_log, handle_record_log)
-DAEMON_RPC_SHELL(get_metrics, handle_get_metrics)
-DAEMON_RPC_SHELL(trigger_alert, handle_trigger_alert)
-DAEMON_RPC_SHELL0(get_alerts, handle_get_alerts)
-DAEMON_RPC_SHELL(health_check, handle_health_check)
-DAEMON_RPC_SHELL0(generate_report, handle_generate_report)
-DAEMON_RPC_SHELL(heartbeat, handle_heartbeat)
+DAEMON_RPC_SHELL(record_metric, mnt_rec_metric)
+DAEMON_RPC_SHELL(record_log, mnt_rec_log)
+DAEMON_RPC_SHELL(get_metrics, mnt_metrics)
+DAEMON_RPC_SHELL(trigger_alert, mnt_alert_new)
+DAEMON_RPC_SHELL0(get_alerts, mnt_alerts)
+DAEMON_RPC_SHELL(health_check, mnt_health)
+DAEMON_RPC_SHELL0(generate_report, mnt_report)
+DAEMON_RPC_SHELL(heartbeat, mnt_beat)
 
 /* L2 协议别名：monit.metrics == get_metrics；monit.alert_raise ==
  * trigger_alert（02-l2-service-protocol.md）。 */
-DAEMON_RPC_SHELL(metrics, handle_get_metrics)
-DAEMON_RPC_SHELL(alert_raise, handle_trigger_alert)
-DAEMON_RPC_SHELL(alert_resolve, handle_alert_resolve)
-DAEMON_RPC_SHELL0(get_stats, handle_get_stats)
+DAEMON_RPC_SHELL(metrics, mnt_metrics)
+DAEMON_RPC_SHELL(alert_raise, mnt_alert_new)
+DAEMON_RPC_SHELL(alert_resolve, mnt_alert_fix)
+DAEMON_RPC_SHELL0(get_stats, mnt_stats)
 
 /* Agent 执行轨迹四方法（O-51）：start/update/end/export 走活跃表按
  * trace_id 索引句柄。 */
@@ -62,7 +62,7 @@ DAEMON_RPC_SHELL(trace_end, trace_end_rpc)
 DAEMON_RPC_SHELL(trace_export, trace_exp_rpc)
 DAEMON_RPC_SHELL(trace_list, trace_list_rpc)
 
-static void handle_record_metric(cJSON *params, int id, airy_sock_t client_fd)
+static void mnt_rec_metric(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *metric_json = jsonrpc_get_object_param(params, "metric");
     JSONRPC_REQUIRE(metric_json, client_fd, "Missing metric object", id);
@@ -94,7 +94,7 @@ static void handle_record_metric(cJSON *params, int id, airy_sock_t client_fd)
     }
 }
 
-static void handle_record_log(cJSON *params, int id, airy_sock_t client_fd)
+static void mnt_rec_log(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *log_json = jsonrpc_get_object_param(params, "log");
     JSONRPC_REQUIRE(log_json, client_fd, "Missing log object", id);
@@ -125,7 +125,7 @@ static void handle_record_log(cJSON *params, int id, airy_sock_t client_fd)
     }
 }
 
-static void handle_get_metrics(cJSON *params, int id, airy_sock_t client_fd)
+static void mnt_metrics(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *filter = get_string_field(params, "metric_name", NULL);
 
@@ -155,7 +155,7 @@ static void handle_get_metrics(cJSON *params, int id, airy_sock_t client_fd)
     JSONRPC_SEND_SUCCESS(client_fd, arr, id);
 }
 
-static void handle_get_stats(int id, airy_sock_t client_fd)
+static void mnt_stats(int id, airy_sock_t client_fd)
 {
     cJSON *result = cJSON_CreateObject();
     cJSON_AddStringToObject(result, "daemon", "monit_d");
@@ -180,7 +180,7 @@ static void handle_get_stats(int id, airy_sock_t client_fd)
             }
             cJSON_AddNumberToObject(result, "alerts", (double)acount);
             cJSON_AddNumberToObject(result, "alerts_resolved", (double)resolved);
-            free_alert_info_list(alerts, acount);
+            mnt_free_alerts(alerts, acount);
         } else {
             cJSON_AddNumberToObject(result, "alerts", 0);
             cJSON_AddNumberToObject(result, "alerts_resolved", 0);
@@ -189,7 +189,7 @@ static void handle_get_stats(int id, airy_sock_t client_fd)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void handle_trigger_alert(cJSON *params, int id, airy_sock_t client_fd)
+static void mnt_alert_new(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *alert_json = jsonrpc_get_object_param(params, "alert");
     JSONRPC_REQUIRE(alert_json, client_fd, "Missing alert object", id);
@@ -220,7 +220,7 @@ static void handle_trigger_alert(cJSON *params, int id, airy_sock_t client_fd)
     }
 }
 
-static void free_alert_info_list(alert_info_t **alerts, size_t count)
+static void mnt_free_alerts(alert_info_t **alerts, size_t count)
 {
     if (!alerts)
         return;
@@ -234,7 +234,7 @@ static void free_alert_info_list(alert_info_t **alerts, size_t count)
     AIRY_FREE(alerts);
 }
 
-static void handle_get_alerts(int id, airy_sock_t client_fd)
+static void mnt_alerts(int id, airy_sock_t client_fd)
 {
     alert_info_t **alerts = NULL;
     size_t count = 0;
@@ -260,12 +260,12 @@ static void handle_get_alerts(int id, airy_sock_t client_fd)
         cJSON_AddItemToArray(arr, a);
     }
 
-    free_alert_info_list(alerts, count);
+    mnt_free_alerts(alerts, count);
 
     JSONRPC_SEND_SUCCESS(client_fd, arr, id);
 }
 
-static void handle_health_check(cJSON *params, int id, airy_sock_t client_fd)
+static void mnt_health(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *service_name = get_string_field(params, "service_name", "unknown");
 
@@ -291,7 +291,7 @@ static void handle_health_check(cJSON *params, int id, airy_sock_t client_fd)
     AIRY_FREE(result);
 }
 
-static void handle_generate_report(int id, airy_sock_t client_fd)
+static void mnt_report(int id, airy_sock_t client_fd)
 {
     char *report = NULL;
     int ret = monitor_service_generate_report(g_service, &report);
@@ -309,7 +309,7 @@ static void handle_generate_report(int id, airy_sock_t client_fd)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void handle_heartbeat(cJSON *params, int id, airy_sock_t client_fd)
+static void mnt_beat(cJSON *params, int id, airy_sock_t client_fd)
 {
     metric_info_t metric = {0};
     metric.name = AIRY_STRDUP("heartbeat");
@@ -335,7 +335,7 @@ static void handle_heartbeat(cJSON *params, int id, airy_sock_t client_fd)
     SVC_LOG_DEBUG("Heartbeat recorded: timestamp=%llu", (unsigned long long)metric.timestamp);
 }
 
-static void handle_alert_resolve(cJSON *params, int id, airy_sock_t client_fd)
+static void mnt_alert_fix(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *alert_id = get_string_field(params, "alert_id", NULL);
     JSONRPC_REQUIRE(alert_id, client_fd, "Missing alert_id", id);
