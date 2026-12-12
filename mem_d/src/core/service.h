@@ -76,5 +76,7 @@ int mem_rec_tenant(const mem_record_entry_t *rec, const char *tenant);
 int mem_rec_copy_out(const mem_record_entry_t *rec, void **out_data, size_t *out_len,
                      char **out_meta);
 void mem_remove_record_at(mem_service_t *svc, size_t idx);
+/* 载入期容量准备：满则淘汰内存里最旧的一条，返回淘汰条数（0/1）。 */
+size_t mem_cap_room(mem_service_t *svc);
 
 #endif /* MEM_SERVICE_INTERNAL_H */

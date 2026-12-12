@@ -382,7 +382,7 @@ static bool mem_record_decode(mem_service_t *svc, const cJSON *root)
 }
 
 /* 逐行切分已清洗的存储内容，坏行跳过不影响其余记录。 */
-static size_t mem_load_lines(mem_service_t *svc, char *content, size_t read_len)
+static size_t mem_load_lines(mem_service_t *svc, char *content, size_t read_len, size_t *dropped)
 {
     size_t loaded = 0;
     char *line = content;
@@ -399,8 +399,14 @@ static size_t mem_load_lines(mem_service_t *svc, char *content, size_t read_len)
             if (!root) {
                 SVC_LOG_WARN("mem_d persist: skip malformed jsonl line");
             } else {
-                if (mem_record_decode(svc, root))
-                    loaded++;
+                /* 坏行不触发淘汰：先淘汰再解析失败，会为一条无效记录丢掉
+                 * 一条有效记忆。 */
+                if (cJSON_IsString(cJSON_GetObjectItem(root, "record_id")) &&
+                    cJSON_IsString(cJSON_GetObjectItem(root, "data"))) {
+                    *dropped += mem_cap_room(svc);
+                    if (mem_record_decode(svc, root))
+                        loaded++;
+                }
                 cJSON_Delete(root);
             }
         }
@@ -481,8 +487,12 @@ void mem_persist_load_existing(mem_service_t *svc)
     (void)mem_tail_repair(svc, &content, &read_len);
     (void)mem_persist_repair_utf8(svc, &content, &read_len);
 
-    size_t loaded = mem_load_lines(svc, content, read_len);
+    size_t dropped = 0;
+    size_t loaded = mem_load_lines(svc, content, read_len, &dropped);
     AIRY_FREE(content);
-    if (loaded > 0)
-        SVC_LOG_INFO("mem_d persist: loaded %zu records from %s", loaded, svc->jsonl_path);
+    if (loaded > 0 || dropped > 0)
+        SVC_LOG_WARN("mem_d persist: loaded %zu records from %s (dropped oldest %zu, cap=%zu)",
+                     loaded, svc->jsonl_path, dropped, svc->max_records);
+    if (dropped > 0)
+        mem_persist_rewrite_all(svc);
 }

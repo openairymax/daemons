@@ -231,10 +231,8 @@ void mem_service_destroy(mem_service_t *svc)
 
 /* ── mem_service_write ───────────────────────────────────────────────── */
 
-/* 容量满：淘汰 created_at 最早的一条（同刻取最早下标，即 FIFO），保留最新。
- * 淘汰后立刻整库重写，使落盘内容与内存活集合同步——否则重启按文件载入
- * 会先填满最早的记录，反而把最近的对话挤掉。 */
-static void mem_evict_oldest(mem_service_t *svc)
+/* created_at 最早的一条（同刻取最早下标，即 FIFO）。 */
+static size_t mem_oldest_idx(const mem_service_t *svc)
 {
     size_t victim = 0;
 
@@ -242,9 +240,34 @@ static void mem_evict_oldest(mem_service_t *svc)
         if (svc->records[i].created_at < svc->records[victim].created_at)
             victim = i;
     }
+    return victim;
+}
+
+/* 载入期容量准备：满则淘汰内存里最旧的一条，返回淘汰条数。文件按写入顺序
+ * 排列，载入期若直接拒绝新行，重启留下的就是最旧一批——与写入端的取舍
+ * 相反，长会话的近期记忆会整批消失。淘汰只改内存，加载后由持久层重写一次
+ * 收敛文件，避免逐行重写退化成 O(n²)。 */
+size_t mem_cap_room(mem_service_t *svc)
+{
+    if (!svc || svc->record_count < svc->max_records)
+        return 0;
+    mem_remove_record_at(svc, mem_oldest_idx(svc));
+    return 1;
+}
+
+/* 容量满：淘汰 created_at 最早的一条，保留最新。淘汰后立刻整库重写，使落盘
+ * 内容与内存活集合同步——否则重启按文件载入会先填满最早的记录，反而把最近
+ * 的对话挤掉。 */
+static void mem_evict_oldest(mem_service_t *svc)
+{
+    size_t victim = mem_oldest_idx(svc);
+
+    /* 容量淘汰是数据丢失，必须对运维可见：日志级别取 WARN 并点名被淘汰的
+     * 记录，否则长会话下的静默丢记忆在外部与「正常运行」无法区分。 */
+    SVC_LOG_WARN("mem_d: capacity reached (cap=%zu), evicting oldest record %s", svc->max_records,
+                 svc->records[victim].record_id ? svc->records[victim].record_id : "?");
     mem_remove_record_at(svc, victim);
     mem_persist_rewrite_all(svc);
-    SVC_LOG_DEBUG("mem_d: capacity reached (cap=%zu), oldest evicted", svc->max_records);
 }
 
 int mem_service_write(mem_service_t *svc, const mem_write_request_t *req, char **out_record_id)
