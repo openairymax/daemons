@@ -47,7 +47,7 @@ typedef struct {
     uint64_t ino;
 } daemon_sock_id_t;
 
-static int daemon_parse_args(int argc, char **argv, const char **config_path, int *use_tcp,
+static int parse_args(int argc, char **argv, const char **config_path, int *use_tcp,
                              void (*print_usage_fn)(const char *))
 {
 #if defined(AIRY_PLATFORM_WINDOWS)
@@ -74,7 +74,7 @@ static int daemon_parse_args(int argc, char **argv, const char **config_path, in
     return 0;
 }
 
-static airy_sock_t daemon_listen_sock(int use_tcp, int tcp_port, const char *unix_path,
+static airy_sock_t listen_sock(int use_tcp, int tcp_port, const char *unix_path,
                                       const char *win_pipe)
 {
     if (use_tcp) {
@@ -113,7 +113,7 @@ void svc_teardown_noop(void)
 {
 }
 
-static int daemon_init_driver(const char *daemon_name, const char *service_type,
+static int init_driver(const char *daemon_name, const char *service_type,
                               const char *socket_path, int tcp_port, const char *tags,
                               int use_tcp, const daemon_event_config_t *ev_config,
                               daemon_event_driver_t **p_event_driver,
@@ -143,7 +143,7 @@ static int daemon_init_driver(const char *daemon_name, const char *service_type,
 
 /* 绑定成功后记录监听点的路径身份；此后被其它实例 unlink/rebind 时，退出
  * 清理能凭 inode 不一致判断出「路径已不属于我」（手册 D）。 */
-static void daemon_capture_sock(const daemon_endpoint_t *ep, daemon_sock_id_t *sock_id)
+static void cap_sock(const daemon_endpoint_t *ep, daemon_sock_id_t *sock_id)
 {
 #if AIRY_PLATFORM_POSIX
     if (!ep->use_tcp && ep->sock_unix && ep->sock_unix[0])
@@ -156,7 +156,7 @@ static void daemon_capture_sock(const daemon_endpoint_t *ep, daemon_sock_id_t *s
 
 /* 只删自己 bind 的那个 inode：旧实例退出晚于新实例 rebind 时，路径已指向
  * 新 sock，此时 unlink 会把新实例的监听点删掉（手册 D）。 */
-static void daemon_unlink_mine(const char *path, const daemon_sock_id_t *sock_id)
+static void unlink_mine(const char *path, const daemon_sock_id_t *sock_id)
 {
 #if AIRY_PLATFORM_POSIX
     if (!path || !path[0] || !sock_id || !sock_id->valid)
@@ -184,7 +184,7 @@ static void daemon_cleanup(daemon_bootstrap_sd_t *bsd,
         daemon_event_driver_destroy(event_driver);
     if (server_fd >= 0)
         airy_sock_close(server_fd);
-    daemon_unlink_mine(unix_socket_path, sock_id);
+    unlink_mine(unix_socket_path, sock_id);
     if (destroy_service)
         destroy_service();
     if (running_lock)
@@ -199,7 +199,7 @@ static void daemon_cleanup(daemon_bootstrap_sd_t *bsd,
  * 栈缓冲会在返回后悬空。 */
 static char g_daemon_log_path[AIRY_PATH_MAX];
 
-static const char *daemon_log_file_path(const char *daemon)
+static const char *log_path(const char *daemon)
 {
     const char *dir = airy_log_dir();
     if (!dir || dir[0] == '\0' || !daemon || daemon[0] == '\0')
@@ -210,7 +210,7 @@ static const char *daemon_log_file_path(const char *daemon)
     return g_daemon_log_path;
 }
 
-static void daemon_sig_install(const daemon_boot_t *boot)
+static void sig_install(const daemon_boot_t *boot)
 {
 #ifdef _WIN32
     SetConsoleCtrlHandler((PHANDLER_ROUTINE)boot->signal_handler, TRUE);
@@ -222,7 +222,7 @@ static void daemon_sig_install(const daemon_boot_t *boot)
 #endif
 }
 
-static void daemon_setup_logging(const daemon_boot_t *boot)
+static void setup_log(const daemon_boot_t *boot)
 {
     log_config_t log_cfg = {0};
     const char *dbg = getenv(boot->env_debug);
@@ -238,7 +238,7 @@ static void daemon_setup_logging(const daemon_boot_t *boot)
     log_cfg.outputs = (1u << LOG_OUTPUT_CONSOLE) | (1u << LOG_OUTPUT_FILE);
     log_cfg.max_file_size = 10 * 1024 * 1024;
     log_cfg.max_backup_count = 5;
-    log_cfg.file_path = daemon_log_file_path(boot->daemon);
+    log_cfg.file_path = log_path(boot->daemon);
     if (!log_cfg.file_path)
         log_cfg.outputs &= ~(1u << LOG_OUTPUT_FILE);
     log_init(&log_cfg);
@@ -248,7 +248,7 @@ static void daemon_setup_logging(const daemon_boot_t *boot)
     daemon_crash();
 }
 
-static void daemon_init_core(const daemon_boot_t *boot)
+static void init_core(const daemon_boot_t *boot)
 {
     /* O-28: 在 airy_init 之前注入真实 persist_ops，core_init 才能调用
      * heapstore 初始化/关闭实现，而非保持空表。 */
@@ -266,7 +266,7 @@ static void daemon_init_core(const daemon_boot_t *boot)
     daemon_observability_init();
 }
 
-static int daemon_sec_guard(const daemon_boot_t *boot)
+static int sec_guard(const daemon_boot_t *boot)
 {
     if (!boot->sec_init || boot->sec_init(boot->daemon) == AIRY_OK)
         return 0;
@@ -281,7 +281,7 @@ static void daemon_init_ops(const daemon_boot_t *boot)
         boot->ops[i].init(boot->daemon);
 }
 
-static void daemon_cleanup_ops(const daemon_boot_t *boot)
+static void clean_ops(const daemon_boot_t *boot)
 {
     for (size_t i = boot->ops_count; i > 0; i--)
         boot->ops[i - 1].cleanup();
@@ -295,7 +295,7 @@ static void daemon_log_addr(const daemon_endpoint_t *ep)
         SVC_LOG_INFO("Listening on %s", ep->sock_unix ? ep->sock_unix : "(unset)");
 }
 
-static int daemon_reg_methods(const daemon_boot_t *boot)
+static int reg_methods(const daemon_boot_t *boot)
 {
     for (size_t i = 0; i < boot->method_count; i++) {
         if (method_dispatcher_register(*boot->dispatcher, boot->methods[i].name,
@@ -312,7 +312,7 @@ static int daemon_reg_methods(const daemon_boot_t *boot)
  * 指标零喂入（am_record_metric 全仓零生产调用）、通道零装配——引擎
  * 装配后永远空转，规则永不触发。此处装配默认规则与 LOG 通道；指标
  * 喂入在 monit_d 巡检 tick（全系统唯一周期评估点）。 */
-static void daemon_boot_alert_defaults(void)
+static void boot_alert_dflt(void)
 {
     am_channel_t log_ch;
     AIRY_MEMSET(&log_ch, 0, sizeof(log_ch));
@@ -357,28 +357,28 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     int use_tcp = 0;
 
     int parse_rc =
-        daemon_parse_args(argc, argv, &config_path, &use_tcp, boot->print_usage);
+        parse_args(argc, argv, &config_path, &use_tcp, boot->print_usage);
     if (parse_rc > 0)
         return parse_rc == 1 ? 0 : 1;
 
     airy_sock_init();
     airy_mtx_init(boot->running_lock);
 
-    daemon_sig_install(boot);
-    daemon_setup_logging(boot);
-    daemon_init_core(boot);
+    sig_install(boot);
+    setup_log(boot);
+    init_core(boot);
 
     /* 告警引擎是所有 daemon 共用的可观测组件，必须在对外服务前就绪；
      * am_init 幂等，失败不阻塞启动但必须记录。 */
     if (am_init(NULL) != 0) {
         SVC_LOG_WARN("Alert manager init failed");
     } else {
-        daemon_boot_alert_defaults();
+        boot_alert_dflt();
     }
 
     /* 安全引导失败必须拒启：带着半初始化的安全层继续监听，会把
      * 「无凭据/无策略」的故障推迟到首个特权请求才暴露。 */
-    if (daemon_sec_guard(boot) != 0) {
+    if (sec_guard(boot) != 0) {
         am_shutdown();
         airy_sock_cleanup();
         return EXIT_FAILURE;
@@ -394,13 +394,13 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     boot->svc_endpoint(&ep, use_tcp);
 
     airy_sock_t server_fd =
-        daemon_listen_sock(ep.use_tcp, ep.tcp_port, ep.sock_unix, ep.sock_win);
+        listen_sock(ep.use_tcp, ep.tcp_port, ep.sock_unix, ep.sock_win);
     if (server_fd < 0) {
         SVC_LOG_ERROR("Failed to create server socket");
         goto fail_svc;
     }
     daemon_sock_id_t sock_id = {0, 0, 0};
-    daemon_capture_sock(&ep, &sock_id);
+    cap_sock(&ep, &sock_id);
     /* 监听地址日志统一机制位（0.1.19 §222 u78-1：原 llm_d/mem_d
      * svc_endpoint 内逐户副本消解，全部生成户一处发射） */
     daemon_log_addr(&ep);
@@ -416,7 +416,7 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     };
 
     const char *sock_addr = ep.use_tcp ? ep.tcp_host : ep.sock_unix;
-    int ret = daemon_init_driver(boot->daemon, boot->sd_type, sock_addr,
+    int ret = init_driver(boot->daemon, boot->sd_type, sock_addr,
                                        ep.use_tcp ? ep.tcp_port : 0, boot->tags, ep.use_tcp,
                                        &ev_config, boot->event_driver, boot->bsd);
     if (ret != AIRY_SUCCESS || !*boot->event_driver) {
@@ -428,7 +428,7 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     *boot->dispatcher = daemon_event_driver_get_dispatcher(*boot->event_driver);
     /* 注册失败必须致命：缺失的方法面在服务对外后不可恢复，此处回滚
      * 驱动与监听套接字，让启动器看到确定的失败而非残缺服务。 */
-    if (daemon_reg_methods(boot) != 0)
+    if (reg_methods(boot) != 0)
         goto fail_driver;
     if (boot->svc_attach(*boot->dispatcher) != 0) {
         SVC_LOG_ERROR("Failed to attach service methods (%s.* namespace)", boot->cname);
@@ -458,7 +458,7 @@ int daemon_boot(int argc, char **argv, const daemon_boot_t *boot)
     boot->svc_teardown();
     daemon_cleanup(*boot->bsd, *boot->event_driver, server_fd, ep.sock_unix, &sock_id,
                    boot->svc_destroy, boot->running_lock);
-    daemon_cleanup_ops(boot);
+    clean_ops(boot);
     if (boot->sec_cleanup)
         boot->sec_cleanup();
     am_shutdown();
