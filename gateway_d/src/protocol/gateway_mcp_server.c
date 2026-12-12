@@ -46,8 +46,8 @@ struct gw_mcp_server {
     uint64_t error_count;
 };
 
-static int handle_mcp_request(const char *method, const char *path, const char *body_json,
-                              char **response_json, void *user_data);
+static int mcp_entry(const char *method, const char *path, const char *body_json,
+                     char **response_json, void *user_data);
 
 gw_mcp_server_t *gw_mcp_server_create(const gw_mcp_server_config_t *config)
 {
@@ -148,7 +148,7 @@ static gw_mcp_resource_entry_t *find_resource(gw_mcp_server_t *server, const cha
 /* 追加格式化并返回新偏移统一委托 commons safe_string_utils.h 的
  * safe_fmt_append；本文件不再私藏副本。 */
 
-static char *build_tools_list_json(gw_mcp_server_t *server)
+static char *tools_list(gw_mcp_server_t *server)
 {
 
     size_t buf_size = 4096 + server->tool_count * 4096;
@@ -177,7 +177,7 @@ static char *build_tools_list_json(gw_mcp_server_t *server)
     return buf;
 }
 
-static char *build_resources_list_json(gw_mcp_server_t *server)
+static char *build_res_list(gw_mcp_server_t *server)
 {
     size_t buf_size = 4096 + server->resource_count * 1024;
     char *buf = (char *)AIRY_MALLOC(buf_size);
@@ -301,7 +301,7 @@ static int rpc_tools_list(gw_mcp_server_t *server, const char *rid, const char *
                           char **response_json)
 {
     (void)params_json;
-    return rpc_list_response(server, rid, build_tools_list_json, response_json);
+    return rpc_list_response(server, rid, tools_list, response_json);
 }
 
 /* tools/call：解析 name/arguments，执行注册的回调，结果包成 content 数组。 */
@@ -354,7 +354,7 @@ static int rpc_resources_list(gw_mcp_server_t *server, const char *rid, const ch
                               char **response_json)
 {
     (void)params_json;
-    return rpc_list_response(server, rid, build_resources_list_json, response_json);
+    return rpc_list_response(server, rid, build_res_list, response_json);
 }
 
 /* resources/read：按 uri 找到资源并调用读回调，结果包成 contents 数组。 */
@@ -440,9 +440,9 @@ static const struct gw_rpc_route {
  *                response id must match the request id, otherwise clients
  *                cannot correlate the response to the original request.
  */
-static int gw_mcp_server_handle_jsonrpc_ex(gw_mcp_server_t *server, const char *method,
-                                           const char *params_json, const char *id_json,
-                                           char **response_json)
+static int jrpc_dispatch(gw_mcp_server_t *server, const char *method,
+                         const char *params_json, const char *id_json,
+                         char **response_json)
 {
     if (!server || !method || !response_json)
         return AIRY_ERR_INVALID_PARAM;
@@ -460,9 +460,9 @@ static int gw_mcp_server_handle_jsonrpc_ex(gw_mcp_server_t *server, const char *
     return AIRY_ERR_NOT_FOUND;
 }
 
-static int gw_mcp_server_handle_request(gw_mcp_server_t *server, const char *method,
-                                        const char *path, const char *body_json,
-                                        char **response_json)
+static int jrpc_handle(gw_mcp_server_t *server, const char *method,
+                       const char *path, const char *body_json,
+                       char **response_json)
 {
     if (!server || !body_json || !response_json)
         return AIRY_ERR_INVALID_PARAM;
@@ -489,20 +489,20 @@ static int gw_mcp_server_handle_request(gw_mcp_server_t *server, const char *met
         return AIRY_ERR_PARSE_ERROR;
     }
 
-    int rc = gw_mcp_server_handle_jsonrpc_ex(server, rpc_method, rpc_params, rpc_id, response_json);
+    int rc = jrpc_dispatch(server, rpc_method, rpc_params, rpc_id, response_json);
     AIRY_FREE(rpc_id);
     AIRY_FREE(rpc_method);
     AIRY_FREE(rpc_params);
     return rc;
 }
 
-static int handle_mcp_request(const char *method, const char *path, const char *body_json,
-                              char **response_json, void *user_data)
+static int mcp_entry(const char *method, const char *path, const char *body_json,
+                     char **response_json, void *user_data)
 {
     gw_mcp_server_t *server = (gw_mcp_server_t *)user_data;
     if (!server)
         return AIRY_ERR_NULL_POINTER;
-    return gw_mcp_server_handle_request(server, method, path, body_json, response_json);
+    return jrpc_handle(server, method, path, body_json, response_json);
 }
 
 gw_proto_request_handler_t gw_mcp_server_get_handler(gw_mcp_server_t *server)
@@ -510,7 +510,7 @@ gw_proto_request_handler_t gw_mcp_server_get_handler(gw_mcp_server_t *server)
     if (!server) {
         AIRY_ERROR_NULL(AIRY_ERR_UNKNOWN, "validation failed");
     }
-    return handle_mcp_request;
+    return mcp_entry;
 }
 
 void *gw_mcp_server_get_handler_data(gw_mcp_server_t *server)
