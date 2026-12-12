@@ -139,7 +139,7 @@ const char *run_rc_msg(int rc);
  *         （产物与 resume_token 随 result 移交）；其余非零失败
  *         （失败时 *out_result 为 NULL）
  */
-int agent_run_execute(const char *prompt, const char *model, const cJSON *history,
+int agent_run_start(const char *prompt, const char *model, const cJSON *history,
                       const char *gccp_answers, const cJSON *agent_spec,
                       const char *agent_file, const char *session_id, int rounds,
                       const char *resume_token, const agent_run_task_meta_t *task,

@@ -117,13 +117,13 @@ static void run_free(run_ctx_t *c)
     AIRY_MEMSET(c, 0, sizeof(*c));
 }
 
-static void run_criteria_prepare(run_ctx_t *c, const cJSON *plan);
+static void run_crit_prep(run_ctx_t *c, const cJSON *plan);
 
 /* C-18 账本侧：终态落 result，过程态落 progress；paused 可续跑，不算终态。
  * 先落账再发帧：流式帧可能因断连丢失，账本不能。
  * D-13（E-20）：取消终态额外记录发起者与时间，replay 才能区分
  * 用户取消与关机取消。 */
-static void run_task_ledger(run_ctx_t *c, const char *state, const char *reason)
+static void run_task_log(run_ctx_t *c, const char *state, const char *reason)
 {
     const char *key = ledger_key(c->task, c->sess);
     bool cancelled_state = strcmp(state, AGENT_TASK_STATE_CANCELLED) == 0;
@@ -167,7 +167,7 @@ static void run_task_state(run_ctx_t *c, const char *state, const char *reason)
     if (!c->task || !state || !state[0])
         return;
     bool cancelled_state = strcmp(state, AGENT_TASK_STATE_CANCELLED) == 0;
-    run_task_ledger(c, state, reason);
+    run_task_log(c, state, reason);
     if (!c->sink || !c->sink->emit)
         return;
     cJSON *d = run_task_state_data(c, state, reason, cancelled_state);
@@ -218,7 +218,7 @@ int agent_evt_ok(const char *line)
 /* 记录一条 hall 事件（决策链写侧，best effort：写失败不阻塞主流程）。
  * 落盘前校验 JSON 合法性与 UTF-8：链事件是后续复盘与回放的输入，写入
  * 一条坏行会让整段链路（NDJSON）解析失败，故宁可丢弃并告警。 */
-static void agent_record_event(const char *session_id, const char *category, cJSON *content)
+static void ag_ev_rec(const char *session_id, const char *category, cJSON *content)
 {
     if (!session_id || !session_id[0] || !content)
         return;
@@ -236,7 +236,7 @@ static void agent_record_event(const char *session_id, const char *category, cJS
 
 /* GCCP 双思考：think_d.process（降级容忍：不可达时返回非零，调用方回退直接
  * LLM 工具循环，对话可用性不受影响）。 */
-static int agent_think_process(const char *session_id, const char *prompt,
+static int agent_think(const char *session_id, const char *prompt,
                                const char *gccp_answers, cJSON **out_think)
 {
     *out_think = NULL;
@@ -314,7 +314,7 @@ static const char *yaml_role_value(const char *buf)
  * 不在本约束覆盖范围（需要本地写权限才能放置，超出远端威胁模型）。
  * 随后按前缀判定，根后必须紧跟分隔符或结束（防
  * /home/airyevil 冒充 /home/airy）。 */
-static int agent_file_within_root(const char *path)
+static int agent_path_in(const char *path)
 {
     const char *root_env = getenv("AIRY_AGENT_FILE_ROOT");
     if (!root_env || !root_env[0])
@@ -341,7 +341,7 @@ static int agent_file_within_root(const char *path)
  * AIRY_HOME 为基准（守护进程 cwd 与客户端不同，按 cwd 解析会跨进程
  * 静默失效）；裸 agent id 解析为 $AIRY_HOME/agents/<id>.json。
  * 返回 0 可用，-2 越出受控根，-1 其他不可解析。 */
-static int agent_file_resolve(const char *in, char *out, size_t cap)
+static int agent_path_res(const char *in, char *out, size_t cap)
 {
     const char *home = getenv("AIRY_HOME");
     int n;
@@ -362,13 +362,13 @@ static int agent_file_resolve(const char *in, char *out, size_t cap)
         n = snprintf(out, cap, "%s/agents/%s.json", home, in);
     if (n <= 0 || (size_t)n >= cap)
         return -1;
-    return agent_file_within_root(out) ? 0 : -2;
+    return agent_path_in(out) ? 0 : -2;
 }
 
 /* 读取 agent_file 全文；失败返回 NULL（real 回填解析后的绝对路径供诊断）。 */
 static char *spec_read_file(const char *path, char *real, size_t cap)
 {
-    int rc = agent_file_resolve(path, real, cap);
+    int rc = agent_path_res(path, real, cap);
     if (rc != 0) {
         SVC_LOG_ERROR("agent.run: agent_file %s: %s",
                       rc == -2 ? "outside the allowed root" : "unresolvable",
@@ -586,7 +586,7 @@ static void run_announce(run_ctx_t *c)
     if (evt) {
         cJSON_AddStringToObject(evt, "event", "run_start");
         cJSON_AddStringToObject(evt, "prompt", pbuf);
-        agent_record_event(ledger_key(c->task, c->sess), "chain", evt);
+        ag_ev_rec(ledger_key(c->task, c->sess), "chain", evt);
         cJSON_Delete(evt);
     }
 
@@ -679,7 +679,7 @@ static void run_plan_steps(run_ctx_t *c, const cJSON *plan)
 
 /* 计划宣告：决策链事件 + plan 帧。计划帧先于任何工具执行：旧顺序在
  * run_loop 之后才发 plan，客户端只能做事后回显，无法支撑「执行中」的步骤进度。 */
-static void run_plan_announce(run_ctx_t *c, const cJSON *plan, const char *plan_str)
+static void run_plan_out(run_ctx_t *c, const cJSON *plan, const char *plan_str)
 {
     cJSON *evt = cJSON_CreateObject();
     if (evt) {
@@ -687,7 +687,7 @@ static void run_plan_announce(run_ctx_t *c, const cJSON *plan, const char *plan_
         AIRY_STRNCPY_TERM(pbuf, plan_str, sizeof(pbuf));
         cJSON_AddStringToObject(evt, "event", "plan");
         cJSON_AddStringToObject(evt, "plan", pbuf);
-        agent_record_event(ledger_key(c->task, c->sess), "chain", evt);
+        ag_ev_rec(ledger_key(c->task, c->sess), "chain", evt);
         cJSON_Delete(evt);
     }
 
@@ -709,7 +709,7 @@ static void run_plan_announce(run_ctx_t *c, const cJSON *plan, const char *plan_
 }
 
 /* 计划注入：system 首部承接 DAG，user 收原文 prompt，历史仅供指代消解。 */
-static void run_plan_messages(run_ctx_t *c, const char *plan_str)
+static void run_plan_msgs(run_ctx_t *c, const char *plan_str)
 {
     cJSON *messages = (c->history && cJSON_IsArray(c->history) &&
                        cJSON_GetArraySize((cJSON *)c->history) > 0)
@@ -762,17 +762,17 @@ static void run_plan(run_ctx_t *c, const cJSON *plan)
 
     /* C-17：计划到手即确定生效判据（请求自带或节点 postcondition 派生），
      * 使执行阶段与收尾阶段看到同一份判据。 */
-    run_criteria_prepare(c, plan);
-    run_plan_announce(c, plan, plan_str);
+    run_crit_prep(c, plan);
+    run_plan_out(c, plan, plan_str);
     run_plan_steps(c, plan);
     run_task_state(c, AGENT_TASK_STATE_PLANNED, NULL);
-    run_plan_messages(c, plan_str);
+    run_plan_msgs(c, plan_str);
     AIRY_FREE(plan_str);
 }
 
 /* 计划不可用：task 模式必须显式告知「规划失败」并降级直跑，而不是伪装成
  * 一次本来就不需要计划的任务。客户端据此区分两种情形并决定是否重试规划。 */
-static void run_plan_unavailable(run_ctx_t *c, const char *reason)
+static void run_plan_none(run_ctx_t *c, const char *reason)
 {
     if (!c->task)
         return;
@@ -792,10 +792,10 @@ static void run_plan_unavailable(run_ctx_t *c, const char *reason)
 static void run_think(run_ctx_t *c)
 {
     uint64_t t0 = airy_time_ms();
-    int think_rc = agent_think_process(c->sess, c->prompt, c->gccp_answers, &c->think);
+    int think_rc = agent_think(c->sess, c->prompt, c->gccp_answers, &c->think);
     c->think_ms += airy_time_ms() - t0;
     if (think_rc != 0 || !c->think) {
-        run_plan_unavailable(c, "think_unavailable");
+        run_plan_none(c, "think_unavailable");
         run_loop(c, c->history);
         return;
     }
@@ -813,7 +813,7 @@ static void run_think(run_ctx_t *c)
     if (plan) {
         run_plan(c, plan);
     } else {
-        run_plan_unavailable(c, "plan_missing");
+        run_plan_none(c, "plan_missing");
         run_loop(c, c->history);
         return;
     }
@@ -854,7 +854,7 @@ static void run_tools_evt(run_ctx_t *c)
     }
     if (arr)
         cJSON_AddItemToObject(evt, "tools", arr);
-    agent_record_event(ledger_key(c->task, c->sess), "chain", evt);
+    ag_ev_rec(ledger_key(c->task, c->sess), "chain", evt);
     cJSON_Delete(evt);
 }
 
@@ -897,7 +897,7 @@ static void run_chain(run_ctx_t *c)
     AIRY_STRNCPY_TERM(buf, c->text ? c->text : "", sizeof(buf));
     cJSON_AddStringToObject(evt, "text", buf);
     const char *key = ledger_key(c->task, c->sess);
-    agent_record_event(key, "result", evt);
+    ag_ev_rec(key, "result", evt);
     cJSON_Delete(evt);
 
     /* 失败与取消必留 issue（C-18）：看板/回放不能只看到文本结果，
@@ -964,7 +964,7 @@ static void run_review(run_ctx_t *c, bool advisory)
                                 arc == 0 && rv.reason[0] ? rv.reason : "review unavailable");
         if (degraded)
             cJSON_AddBoolToObject(evt, "degraded", 1);
-        agent_record_event(key, "review", evt);
+        ag_ev_rec(key, "review", evt);
         cJSON_Delete(evt);
     }
     /* O-10：复核不可达不得静默跳过并当成功；若此前无其它终态，显式降级为
@@ -988,7 +988,7 @@ static void run_review(run_ctx_t *c, bool advisory)
 /* 判据来源二选一：请求自带优先；task 模式缺失时由计划节点 postcondition
  * 汇总派生（用户未给判据的唯一补全路径）。chat 轮不派生判据，但仍在
  * exec_verdict 中走 advisory 语义复核（O-10）。 */
-static void run_criteria_prepare(run_ctx_t *c, const cJSON *plan)
+static void run_crit_prep(run_ctx_t *c, const cJSON *plan)
 {
     if (!c->task || strcmp(c->task->mode, AGENT_TASK_MODE_TASK) != 0)
         return;
@@ -1368,7 +1368,7 @@ static int exec_finish(run_ctx_t *c, cJSON **out_result)
     return ret;
 }
 
-int agent_run_execute(const char *prompt, const char *model, const cJSON *history,
+int agent_run_start(const char *prompt, const char *model, const cJSON *history,
                       const char *gccp_answers, const cJSON *agent_spec,
                       const char *agent_file, const char *session_id, int rounds,
                       const char *resume_token, const agent_run_task_meta_t *task,

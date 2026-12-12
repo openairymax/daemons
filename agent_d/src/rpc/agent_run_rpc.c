@@ -131,7 +131,7 @@ static void handle_run_stream(cJSON *params, int id, airy_sock_t client_fd)
     agent_run_event_sink_t sink = {rs_sink_emit, &sink_ctx};
 
     cJSON *result = NULL;
-    int rc = agent_run_execute(a.prompt, a.model, a.history, a.gccp_answers, a.agent_spec,
+    int rc = agent_run_start(a.prompt, a.model, a.history, a.gccp_answers, a.agent_spec,
                                a.agent_file, a.session_id, a.rounds, a.resume_token, NULL,
                                &sink, &result);
     if (result)
@@ -195,7 +195,7 @@ static void handle_run(cJSON *params, int id, airy_sock_t client_fd)
         return;
 
     cJSON *result = NULL;
-    int rc = agent_run_execute(a.prompt, a.model, a.history, a.gccp_answers, a.agent_spec,
+    int rc = agent_run_start(a.prompt, a.model, a.history, a.gccp_answers, a.agent_spec,
                                a.agent_file, a.session_id, a.rounds, a.resume_token, NULL,
                                NULL, &result);
     if (rc == 1) {
@@ -488,7 +488,7 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
     }
 
     cJSON *result = NULL;
-    int rc = agent_run_execute(a.goal, a.model, a.history, a.gccp_answers, NULL, NULL,
+    int rc = agent_run_start(a.goal, a.model, a.history, a.gccp_answers, NULL, NULL,
                                a.session_id, a.rounds, a.resume_token, &meta, sink, &result);
     AIRY_FREE(a.gccp_owned);
     AIRY_FREE(a.criteria_owned);

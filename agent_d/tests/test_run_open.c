@@ -126,22 +126,22 @@ static void test_agent_file_root(void)
     unsetenv("AIRY_AGENT_FILE_ROOT");
 
     char out[AIRY_PATH_MAX];
-    CHECK(agent_file_resolve("ok", out, sizeof(out)) == 0,
+    CHECK(agent_path_res("ok", out, sizeof(out)) == 0,
           "file_root: bare id inside root allowed");
-    CHECK(agent_file_resolve(inside, out, sizeof(out)) == 0,
+    CHECK(agent_path_res(inside, out, sizeof(out)) == 0,
           "file_root: absolute inside root allowed");
-    CHECK(agent_file_resolve(outside, out, sizeof(out)) == -2,
+    CHECK(agent_path_res(outside, out, sizeof(out)) == -2,
           "file_root: absolute outside rejected");
 
     char rel[520];
     snprintf(rel, sizeof(rel), "../%s", strrchr(outside, '/') + 1);
-    CHECK(agent_file_resolve(rel, out, sizeof(out)) == -2,
+    CHECK(agent_path_res(rel, out, sizeof(out)) == -2,
           "file_root: dotdot escape rejected");
 
     char link_path[512];
     snprintf(link_path, sizeof(link_path), "%s/link.json", agents);
     CHECK(symlink(outside, link_path) == 0, "file_root: escape symlink created");
-    CHECK(agent_file_resolve(link_path, out, sizeof(out)) == -2,
+    CHECK(agent_path_res(link_path, out, sizeof(out)) == -2,
           "file_root: symlink escape rejected");
 
     unlink(link_path);
