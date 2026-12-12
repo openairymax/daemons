@@ -30,8 +30,10 @@ static void set_env(const char *key, const char *value)
 #endif
 }
 
-static void test_blocked_literals(void)
+static void test_blocked_literals(void **state)
 {
+    (void)state;
+
     static const char *const denied[] = {
         "127.0.0.1",     "127.255.255.254", "10.1.2.3",       "172.16.0.1",
         "172.31.255.255", "192.168.1.1",    "169.254.169.254", "0.0.0.0",
@@ -44,8 +46,10 @@ static void test_blocked_literals(void)
     }
 }
 
-static void test_blocked_ipv6(void)
+static void test_blocked_ipv6(void **state)
 {
+    (void)state;
+
     static const char *const denied[] = {
         "::",       "::1",         "fe80::1",          "febf::1",
         "fc00::1",  "fd12:3456::1", "ff02::1",         "::ffff:127.0.0.1",
@@ -59,8 +63,10 @@ static void test_blocked_ipv6(void)
     assert_int_equal(net_ssrf_check("2606:4700:4700::1111", why, sizeof(why)), 0);
 }
 
-static void test_blocked_names(void)
+static void test_blocked_names(void **state)
 {
+    (void)state;
+
     static const char *const denied[] = {
         "localhost", "foo.localhost", "printer.local", "metadata.google.internal",
         "router.lan", "nas.home.arpa",
@@ -79,8 +85,10 @@ static void test_blocked_names(void)
     }
 }
 
-static void test_public_literals(void)
+static void test_public_literals(void **state)
 {
+    (void)state;
+
     static const char *const allowed[] = {"8.8.8.8", "1.1.1.1", "93.184.216.34"};
     for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
         char why[160];
@@ -89,8 +97,10 @@ static void test_public_literals(void)
     }
 }
 
-static void test_allow_list(void)
+static void test_allow_list(void **state)
 {
+    (void)state;
+
     char why[160];
 
     set_env("AIRY_NET_ALLOW_HOSTS", "169.254.169.254, Printer.LAN");
@@ -103,8 +113,10 @@ static void test_allow_list(void)
     set_env("AIRY_NET_ALLOW_HOSTS", NULL);
 }
 
-static void test_url_parse(void)
+static void test_url_parse(void **state)
 {
+    (void)state;
+
     builtin_url_t u;
 
     assert_int_equal(net_url_parse("https://example.com/a?b=1", &u), 0);
@@ -122,8 +134,10 @@ static void test_url_parse(void)
     assert_int_equal(net_url_parse("http://example.com:0/", &u), -1);
 }
 
-static void test_host_charset(void)
+static void test_host_charset(void **state)
 {
+    (void)state;
+
     char why[160];
 
     /* 这些 host 会被 curl 解释成 userinfo/片段/转义，实际连到内网地址。 */
@@ -138,8 +152,10 @@ static void test_host_charset(void)
     }
 }
 
-static void test_url_guard(void)
+static void test_url_guard(void **state)
 {
+    (void)state;
+
     char why[160];
 
     assert_int_equal(net_url_guard("https://93.184.216.34/a", why, sizeof(why)), 0);
@@ -166,14 +182,20 @@ static void test_url_guard(void)
 int main(void)
 {
     set_env("AIRY_NET_ALLOW_HOSTS", NULL);
-    test_blocked_literals();
-    test_blocked_ipv6();
-    test_blocked_names();
-    test_public_literals();
-    test_allow_list();
-    test_url_parse();
-    test_host_charset();
-    test_url_guard();
-    printf("test_net_guard: all checks passed\n");
-    return 0;
+
+    /* 断言必须放在 cmocka 组里跑：组外直接调用 assert_* 时，失败只会
+     * 让进程按框架实现的不同路径退出（stub 走 _exit(1)，上游实现走
+     * longjmp 前的兜底），既没有逐用例归属，也没有可读失败摘要。 */
+    const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_blocked_literals),
+        cmocka_unit_test(test_blocked_ipv6),
+        cmocka_unit_test(test_blocked_names),
+        cmocka_unit_test(test_public_literals),
+        cmocka_unit_test(test_allow_list),
+        cmocka_unit_test(test_url_parse),
+        cmocka_unit_test(test_host_charset),
+        cmocka_unit_test(test_url_guard),
+    };
+
+    return cmocka_run_group_tests(tests, sizeof(tests) / sizeof(tests[0]), NULL, NULL);
 }

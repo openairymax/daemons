@@ -31,8 +31,10 @@ static void set_env(const char *key, const char *value)
 #endif
 }
 
-static void test_provider_cfg(void)
+static void test_provider_cfg(void **state)
 {
+    (void)state;
+
     char ep[256], key[64];
 
     set_env("AIRY_WEB_SEARCH_ENDPOINT", NULL);
@@ -57,8 +59,10 @@ static void test_provider_cfg(void)
     assert_int_equal(net_cfg_provider(NULL, 0, NULL, 0), 0);
 }
 
-static void test_json_brave(void)
+static void test_json_brave(void **state)
 {
+    (void)state;
+
     const char *json =
         "{\"web\":{\"results\":["
         "{\"title\":\"Alpha\",\"url\":\"https://a.example\",\"description\":\"first\"},"
@@ -73,8 +77,10 @@ static void test_json_brave(void)
     assert_non_null(strstr(buf, "second"));
 }
 
-static void test_json_serper_and_bing(void)
+static void test_json_serper_and_bing(void **state)
 {
+    (void)state;
+
     char buf[2048] = {0};
     size_t len = 0;
     const char *serper =
@@ -93,8 +99,10 @@ static void test_json_serper_and_bing(void)
     assert_non_null(strstr(buf, "N"));
 }
 
-static void test_json_array_and_limits(void)
+static void test_json_array_and_limits(void **state)
 {
+    (void)state;
+
     char buf[2048] = {0};
     size_t len = 0;
     const char *arr =
@@ -108,8 +116,10 @@ static void test_json_array_and_limits(void)
     assert_null(strstr(buf, "T3"));
 }
 
-static void test_json_invalid(void)
+static void test_json_invalid(void **state)
 {
+    (void)state;
+
     char buf[512] = {0};
     size_t len = 0;
 
@@ -120,8 +130,10 @@ static void test_json_invalid(void)
     assert_int_equal(net_search_json(NULL, 8, buf, sizeof(buf), &len), 0);
 }
 
-static void test_auth_cfg(void)
+static void test_auth_cfg(void **state)
 {
+    (void)state;
+
     char scheme[16];
 
     /* 缺省：bearer（与历史单 Bearer 行为兼容）。 */
@@ -155,12 +167,17 @@ static void test_auth_cfg(void)
 
 int main(void)
 {
-    test_provider_cfg();
-    test_auth_cfg();
-    test_json_brave();
-    test_json_serper_and_bing();
-    test_json_array_and_limits();
-    test_json_invalid();
-    printf("test_web_search: all checks passed\n");
-    return 0;
+    /* 断言必须放在 cmocka 组里跑：组外直接调用 assert_* 时，失败只会
+     * 让进程按框架实现的不同路径退出，既没有逐用例归属，也没有可读
+     * 失败摘要，ctest 只看到「非零」而无从定位。 */
+    const struct CMUnitTest tests[] = {
+        cmocka_unit_test(test_provider_cfg),
+        cmocka_unit_test(test_auth_cfg),
+        cmocka_unit_test(test_json_brave),
+        cmocka_unit_test(test_json_serper_and_bing),
+        cmocka_unit_test(test_json_array_and_limits),
+        cmocka_unit_test(test_json_invalid),
+    };
+
+    return cmocka_run_group_tests(tests, sizeof(tests) / sizeof(tests[0]), NULL, NULL);
 }
