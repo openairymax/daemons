@@ -53,7 +53,7 @@
 
 /* 流式失败按 AIRY_ERR_* 透传具体原因而非统一 -32603 "Service error"，
  * 未知错误附错误码，便于用户与 TUI 定位根因。 */
-static const char *llm_error_message(int ret)
+static const char *llm_err_msg(int ret)
 {
     switch (ret) {
     case AIRY_ERR_INVALID_PARAM:
@@ -84,9 +84,9 @@ static const char *llm_error_message(int ret)
 }
 
 /* 未知错误码拼接进调用方栈缓冲，仅在同一次响应构建内使用。 */
-static const char *llm_error_message_fmt(int ret, char *buf, size_t buf_len)
+static const char *llm_err_fmt(int ret, char *buf, size_t buf_len)
 {
-    const char *msg = llm_error_message(ret);
+    const char *msg = llm_err_msg(ret);
     if (msg)
         return msg;
     snprintf(buf, buf_len, "LLM request failed (error=%d)", ret);
@@ -100,16 +100,16 @@ static const char *llm_fail_msg(int ret, char *buf, size_t buf_len)
 {
     const char *diag = prov_diag_text();
     if (!diag[0])
-        return llm_error_message_fmt(ret, buf, buf_len);
+        return llm_err_fmt(ret, buf, buf_len);
     char base[160];
-    const char *msg = llm_error_message_fmt(ret, base, sizeof(base));
+    const char *msg = llm_err_fmt(ret, base, sizeof(base));
     snprintf(buf, buf_len, "%s | %s", msg, diag);
     return buf;
 }
 
 /* R-4：只有瞬态错误才值得外层重试。确定性失败（鉴权/模型/参数）重试只会
  * 把一次请求放大成 4 × 5 次打点风暴，拖慢报错并可能触发 provider 风控。 */
-static int llm_error_is_retryable(int ret)
+static int llm_retryable(int ret)
 {
     switch (ret) {
     case AIRY_ERR_LLM_AUTH_FAIL:
@@ -128,7 +128,7 @@ static int llm_error_is_retryable(int ret)
 
 /* 服务层 JSON 文本直发：root 所有权移交 jsonrpc_build_success，此处不得
  * 再 delete。 */
-static void send_service_json(char *json, int id, airy_sock_t fd, const char *err,
+static void send_svc_json(char *json, int id, airy_sock_t fd, const char *err,
                               const char *bad)
 {
     if (!json) {
@@ -145,7 +145,7 @@ static void send_service_json(char *json, int id, airy_sock_t fd, const char *er
     JSONRPC_SEND_SUCCESS(fd, root, id);
 }
 
-static void handle_list_models(cJSON *params, int id, airy_sock_t fd)
+static void h_models(cJSON *params, int id, airy_sock_t fd)
 {
     (void)params;
     if (!g_service) {
@@ -153,25 +153,25 @@ static void handle_list_models(cJSON *params, int id, airy_sock_t fd)
         return;
     }
 
-    send_service_json(llm_service_list_models(g_service), id, fd, "Out of memory",
+    send_svc_json(llm_service_list_models(g_service), id, fd, "Out of memory",
                       "Invalid list result");
 }
 
 /* C-19：槽位读视图（只读，任何调用方均可取）。 */
-static void handle_slots_get(cJSON *params, int id, airy_sock_t fd)
+static void h_slots_get(cJSON *params, int id, airy_sock_t fd)
 {
     (void)params;
     if (!g_service) {
         JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR, "Service not ready", id);
         return;
     }
-    send_service_json(llm_slots_get(g_service), id, fd, "Out of memory",
+    send_svc_json(llm_slots_get(g_service), id, fd, "Out of memory",
                       "Invalid slots result");
 }
 
 /* C-19：槽位绑定。role/model 二者必填（model 允许空串=清空该角色），
  * 校验与持久化在 service 域，成功后回读生效视图，调用方无需再发 get。 */
-static void handle_slots_set(cJSON *params, int id, airy_sock_t fd)
+static void h_slots_set(cJSON *params, int id, airy_sock_t fd)
 {
     JSONRPC_REQUIRE(params && g_service, fd, "Invalid params", id);
     cJSON *rj = cJSON_GetObjectItem(params, "role");
@@ -184,12 +184,12 @@ static void handle_slots_set(cJSON *params, int id, airy_sock_t fd)
         JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS, err[0] ? err : "slots_set failed", id);
         return;
     }
-    send_service_json(llm_slots_get(g_service), id, fd, "Out of memory",
+    send_svc_json(llm_slots_get(g_service), id, fd, "Out of memory",
                       "Invalid slots result");
 }
 
 /* 把 OpenAI 格式请求原样转发到归属 provider 的 $api_base/embeddings。 */
-static void handle_embeddings(cJSON *params, int id, airy_sock_t fd)
+static void h_embed(cJSON *params, int id, airy_sock_t fd)
 {
     JSONRPC_REQUIRE(params && g_service, fd, "Invalid params", id);
 
@@ -218,10 +218,10 @@ static void handle_embeddings(cJSON *params, int id, airy_sock_t fd)
         JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR, msg, id);
         return;
     }
-    send_service_json(out, id, fd, "Out of memory", "Invalid embedding response");
+    send_svc_json(out, id, fd, "Out of memory", "Invalid embedding response");
 }
 
-static void handle_count_tokens(cJSON *params, int id, airy_sock_t fd)
+static void h_tokcount(cJSON *params, int id, airy_sock_t fd)
 {
     cJSON *text = cJSON_GetObjectItem(params, "text");
     JSONRPC_REQUIRE(cJSON_IsString(text) && text->valuestring, fd, "Missing text string", id);
@@ -410,7 +410,7 @@ static void handle_probe(cJSON *params, int id, airy_sock_t fd)
                 latency_ms, rc, attempted);
 }
 
-static void handle_health_check(cJSON *params, int id, airy_sock_t fd)
+static void h_health(cJSON *params, int id, airy_sock_t fd)
 {
     (void)params;
     cJSON *result = cJSON_CreateObject();
@@ -460,7 +460,7 @@ static void handle_health_check(cJSON *params, int id, airy_sock_t fd)
     JSONRPC_SEND_SUCCESS(fd, result, id);
 }
 
-static void handle_get_stats(cJSON *params, int id, airy_sock_t fd)
+static void h_stats(cJSON *params, int id, airy_sock_t fd)
 {
     (void)params;
     if (!g_service) {
@@ -475,7 +475,7 @@ static void handle_get_stats(cJSON *params, int id, airy_sock_t fd)
         return;
     }
 
-    send_service_json(json, id, fd, "Get stats failed", "Invalid stats result");
+    send_svc_json(json, id, fd, "Get stats failed", "Invalid stats result");
 }
 
 /* complete：外层重试；参数解析失败在 -32602 中携带具体环节（P24，0.1.12），
@@ -515,7 +515,7 @@ static void handle_complete(cJSON *params, int id, airy_sock_t fd)
         if (ret == 0)
             break;
 
-        if (!llm_error_is_retryable(ret)) {
+        if (!llm_retryable(ret)) {
             SVC_LOG_ERROR("LLM complete aborted: non-retryable error (err=%d)", ret);
             break;
         }
@@ -552,7 +552,7 @@ static void handle_complete(cJSON *params, int id, airy_sock_t fd)
     llm_response_free(resp);
     AIRY_FREE((void *)cfg.model);
     request_context_destroy(ctx);
-    send_service_json(resp_json, id, fd, "Failed to serialize response",
+    send_svc_json(resp_json, id, fd, "Failed to serialize response",
                       "Invalid response format");
 }
 
@@ -579,7 +579,7 @@ typedef struct {
  * 中断流。此处改为 send 循环 + poll(POLLOUT) 等待可写；对端关闭
  * （EPIPE/ECONNRESET）或等待可写超时时返回 -1，由调用方置取消位并让取消
  * 沿 provider → 上游连接逐层传播，避免对已消失的客户端继续生成 token。 */
-static int llm_stream_send_all(airy_sock_t fd, const char *buf, size_t len)
+static int llm_stream_all(airy_sock_t fd, const char *buf, size_t len)
 {
     size_t off = 0;
     while (off < len) {
@@ -616,7 +616,7 @@ static int llm_stream_send_all(airy_sock_t fd, const char *buf, size_t len)
     return 0;
 }
 
-static int llm_stream_callback(const char *chunk, void *user_data)
+static int llm_stream_cb(const char *chunk, void *user_data)
 {
     llm_stream_ctx_t *sctx = (llm_stream_ctx_t *)user_data;
 
@@ -630,7 +630,7 @@ static int llm_stream_callback(const char *chunk, void *user_data)
         ep_health_cold(g_ep, sctx->provider, sctx->model, (double)sctx->first_ms);
     }
 
-    if (llm_stream_send_all(sctx->fd, chunk, strlen(chunk)) != 0) {
+    if (llm_stream_all(sctx->fd, chunk, strlen(chunk)) != 0) {
         sctx->canceled = 1;
         return 1;
     }
@@ -650,7 +650,7 @@ static int llm_stream_callback(const char *chunk, void *user_data)
  * 客户端无法区分「上游不可达 / 上游瞬时故障 / 配置错误」，只能把全部失败
  * 归为不可重试的业务错误。帧体用堆缓冲：失败文案最长 640 字节，固定 512
  * 栈缓冲会让超长帧被静默丢弃，客户端只看得到空流。 */
-static void llm_stream_send_error_frame(airy_sock_t fd, int id, int code, int upstream,
+static void llm_stream_err(airy_sock_t fd, int id, int code, int upstream,
                                         const char *message)
 {
     cJSON *idj;
@@ -679,7 +679,7 @@ static void llm_stream_send_error_frame(airy_sock_t fd, int id, int code, int up
         frame[1] = 'E';
         AIRY_MEMCPY(frame + 2, body, blen);
         frame[blen + 2] = '\x1e';
-        (void)llm_stream_send_all(fd, frame, blen + 3);
+        (void)llm_stream_all(fd, frame, blen + 3);
         AIRY_FREE(frame);
     }
     AIRY_FREE(body);
@@ -697,13 +697,13 @@ static void send_usage(airy_sock_t fd, const llm_response_t *resp)
         SVC_LOG_WARN("complete_stream: usage frame body build failed");
         return;
     }
-    llm_stream_send_all(fd, head, sizeof(head));
-    llm_stream_send_all(fd, body, strlen(body));
-    llm_stream_send_all(fd, "\x1e", 1);
+    llm_stream_all(fd, head, sizeof(head));
+    llm_stream_all(fd, body, strlen(body));
+    llm_stream_all(fd, "\x1e", 1);
     AIRY_FREE(body);
 }
 
-static void handle_complete_stream(cJSON *params, int id, airy_sock_t fd)
+static void h_complete(cJSON *params, int id, airy_sock_t fd)
 {
     request_context_t *ctx = request_context_create();
     if (!ctx) {
@@ -719,7 +719,7 @@ static void handle_complete_stream(cJSON *params, int id, airy_sock_t fd)
         char rbuf[200];
         snprintf(rbuf, sizeof(rbuf), "Invalid params: %s", reason);
         SVC_LOG_ERROR("complete_stream: %s", rbuf);
-        llm_stream_send_error_frame(fd, id, JSONRPC_INVALID_PARAMS, 0, rbuf);
+        llm_stream_err(fd, id, JSONRPC_INVALID_PARAMS, 0, rbuf);
         request_context_destroy(ctx);
         return;
     }
@@ -740,7 +740,7 @@ static void handle_complete_stream(cJSON *params, int id, airy_sock_t fd)
     prov_diag_clear();
 
     llm_response_t *resp = NULL;
-    int ret = llm_service_complete_stream(g_service, &cfg, llm_stream_callback, &stream_ctx, &resp);
+    int ret = llm_service_complete_stream(g_service, &cfg, llm_stream_cb, &stream_ctx, &resp);
 
     if (ret != 0) {
         AIRY_FREE((void *)cfg.model);
@@ -756,7 +756,7 @@ static void handle_complete_stream(cJSON *params, int id, airy_sock_t fd)
         char ebuf[640];
         const char *msg = llm_fail_msg(ret, ebuf, sizeof(ebuf));
         SVC_LOG_ERROR("complete_stream: %s", msg);
-        llm_stream_send_error_frame(fd, id, JSONRPC_INTERNAL_ERROR, ret, msg);
+        llm_stream_err(fd, id, JSONRPC_INTERNAL_ERROR, ret, msg);
         return;
     }
 
@@ -777,12 +777,12 @@ static void handle_complete_stream(cJSON *params, int id, airy_sock_t fd)
  * 单点生成；调用点行尾不加分号（宏体自带 '}' 收尾）。壳置于 handler 之后，
  * 原型由生成头 svc_llm_d.h 提供，本文件不再重复前置声明。 */
 DAEMON_RPC_SHELL(complete, handle_complete)
-DAEMON_RPC_SHELL(complete_stream, handle_complete_stream)
-DAEMON_RPC_SHELL(list_models, handle_list_models)
-DAEMON_RPC_SHELL(slots_get, handle_slots_get)
-DAEMON_RPC_SHELL(slots_set, handle_slots_set)
-DAEMON_RPC_SHELL(count_tokens, handle_count_tokens)
+DAEMON_RPC_SHELL(complete_stream, h_complete)
+DAEMON_RPC_SHELL(list_models, h_models)
+DAEMON_RPC_SHELL(slots_get, h_slots_get)
+DAEMON_RPC_SHELL(slots_set, h_slots_set)
+DAEMON_RPC_SHELL(count_tokens, h_tokcount)
 DAEMON_RPC_SHELL(probe, handle_probe)
-DAEMON_RPC_SHELL(health_check, handle_health_check)
-DAEMON_RPC_SHELL(get_stats, handle_get_stats)
-DAEMON_RPC_SHELL(embeddings, handle_embeddings)
+DAEMON_RPC_SHELL(health_check, h_health)
+DAEMON_RPC_SHELL(get_stats, h_stats)
+DAEMON_RPC_SHELL(embeddings, h_embed)
