@@ -36,16 +36,16 @@
 
 #include <stdlib.h>
 
-static void think_sync_engine_stats(think_service_t *svc);
+static void think_stat_sync(think_service_t *svc);
 
 /* ── GCCP 会话表管理（2026-08-25 加固，调用方须已持有 svc->lock）────── */
 
-static uint64_t think_gccp_now_ms(void)
+static uint64_t think_now_ms(void)
 {
     return airy_time_ms();
 }
 
-static void think_gccp_free_session(think_gccp_session_t *s)
+static void think_sess_free(think_gccp_session_t *s)
 {
     if (!s)
         return;
@@ -67,9 +67,9 @@ static void think_ans_drop(think_gccp_session_t *s)
 }
 
 /* 过期会话清理（TTL 节流：每 60s 至多全表扫描一次）。 */
-static void think_gccp_expire_old(think_service_t *svc)
+static void think_gc_expire(think_service_t *svc)
 {
-    uint64_t now = think_gccp_now_ms();
+    uint64_t now = think_now_ms();
     if (now - svc->gccp_last_expire_ms < 60000u)
         return;
     svc->gccp_last_expire_ms = now;
@@ -77,7 +77,7 @@ static void think_gccp_expire_old(think_service_t *svc)
         think_gccp_session_t *s = &svc->gccp_sessions[i];
         if (s->session_id[0] && (s->questions || s->answers) &&
             now - s->updated_ms > THINK_GCCP_TTL_MS)
-            think_gccp_free_session(s);
+            think_sess_free(s);
     }
 }
 
@@ -94,7 +94,7 @@ static think_gccp_session_t *think_gccp_find(think_service_t *svc, const char *s
 }
 
 /* 查找或创建会话；槽位满时 LRU 驱逐最旧会话。 */
-static think_gccp_session_t *think_gccp_get_or_create(think_service_t *svc,
+static think_gccp_session_t *think_sess_get(think_service_t *svc,
                                                       const char *session_id)
 {
     think_gccp_session_t *hit = think_gccp_find(svc, session_id);
@@ -116,19 +116,19 @@ static think_gccp_session_t *think_gccp_get_or_create(think_service_t *svc,
     }
     if (!free_slot)
         return NULL;
-    think_gccp_free_session(free_slot); /* 驱逐旧会话（若为 LRU 槽） */
+    think_sess_free(free_slot); /* 驱逐旧会话（若为 LRU 槽） */
     AIRY_STRNCPY_TERM(free_slot->session_id, session_id, sizeof(free_slot->session_id));
-    free_slot->updated_ms = think_gccp_now_ms();
+    free_slot->updated_ms = think_now_ms();
     return free_slot;
 }
 
-static void think_gccp_cleanup_all(think_service_t *svc)
+static void think_gc_purge(think_service_t *svc)
 {
     for (uint32_t i = 0; i < THINK_GCCP_MAX_SESSIONS; i++)
-        think_gccp_free_session(&svc->gccp_sessions[i]);
+        think_sess_free(&svc->gccp_sessions[i]);
 }
 
-static void think_feedback_cb(int level, const char *module, const char *event, const char *data,
+static void think_fb_cb(int level, const char *module, const char *event, const char *data,
                               size_t data_len, void *user_data)
 {
     think_service_t *svc = (think_service_t *)user_data;
@@ -179,13 +179,13 @@ static void think_feedback_cb(int level, const char *module, const char *event, 
  * 调用约定：svc->lock 已由 think_service_process 持有（引擎调用串行化），
  * 本回调与 process 同线程执行，直接读写 svc->gccp_sessions[] 字段，
  * 不得重复加锁。 */
-static char *think_gccp_interact_cb(const airy_gccp_probe_t *probe, void *user_data)
+static char *think_probe_cb(const airy_gccp_probe_t *probe, void *user_data)
 {
     think_service_t *svc = (think_service_t *)user_data;
     if (!svc || !probe)
         return NULL;
 
-    think_gccp_session_t *sess = think_gccp_get_or_create(svc, svc->active_session);
+    think_gccp_session_t *sess = think_sess_get(svc, svc->active_session);
     if (!sess) {
         SVC_LOG_ERROR("ThinkDual: GCCP session table full, cannot record interaction");
         return AIRY_STRDUP(AIRY_GCCP_INTERACT_PENDING); /* 兜底挂起，避免误收敛 */
@@ -198,7 +198,7 @@ static char *think_gccp_interact_cb(const airy_gccp_probe_t *probe, void *user_d
         sess->answers = NULL;
         AIRY_FREE(sess->questions);
         sess->questions = NULL;
-        sess->updated_ms = think_gccp_now_ms();
+        sess->updated_ms = think_now_ms();
         SVC_LOG_INFO("ThinkDual: GCCP answers consumed (pass 2, session=%s), resuming",
                      sess->session_id);
         return answers; /* OWNER -> airy_gccp_confirm 释放 */
@@ -221,7 +221,7 @@ static char *think_gccp_interact_cb(const airy_gccp_probe_t *probe, void *user_d
         if (qjson) {
             AIRY_FREE(sess->questions);
             sess->questions = qjson;
-            sess->updated_ms = think_gccp_now_ms();
+            sess->updated_ms = think_now_ms();
             SVC_LOG_INFO("ThinkDual: GCCP questions captured (%zu, session=%s), pending",
                          probe->question_count, sess->session_id);
         }
@@ -285,7 +285,7 @@ static void think_eng_bind(think_service_t *svc, const think_service_config_t *c
                                   svc->think2_slow_model[0] ? svc->think2_slow_model : NULL,
                                   svc->think1_fast_model[0] ? svc->think1_fast_model : NULL,
                                   svc->think1_prof_model[0] ? svc->think1_prof_model : NULL);
-    airy_cognition_set_gccp_interact(svc->engine, think_gccp_interact_cb, svc);
+    airy_cognition_set_gccp_interact(svc->engine, think_probe_cb, svc);
     SVC_LOG_INFO("ThinkDual: GCCP interact callback registered (two-pass protocol)");
 
     /* C-12：执行通道注入。GRAD 计划里的 exec 节点必须真的能到 tool_d；
@@ -374,7 +374,7 @@ static think_service_t *think_init_eng(think_service_t *svc,
     __builtin_memset(&cfg, 0, sizeof(cfg));
     cfg.cognition_default_timeout_ms = svc->process_timeout_ms;
     cfg.cognition_max_retries = 3;
-    cfg.feedback_callback = think_feedback_cb;
+    cfg.feedback_callback = think_fb_cb;
     cfg.feedback_user_data = svc;
     cfg.perf_light = config ? config->perf_light : 0;
 
@@ -566,7 +566,7 @@ void think_service_destroy(think_service_t *svc)
         }
     }
     airy_mtx_destroy(&svc->orch_lock);
-    think_gccp_cleanup_all(svc);
+    think_gc_purge(svc);
     /* 装配尾段与半成品回滚同一实现（think_svc_drop）：order 一致，
      * 避免两处销毁序列各自漂移。 */
     think_svc_drop(svc);
@@ -585,7 +585,7 @@ static void think_add_strs(cJSON *obj, const char *key, char *const *arr, size_t
     cJSON_AddItemToObject(obj, key, a);
 }
 
-static cJSON *think_plan_to_json(const airy_task_plan_t *plan)
+static cJSON *think_plan_json(const airy_task_plan_t *plan)
 {
     if (!plan)
         return NULL;
@@ -752,7 +752,7 @@ static void think_res_meta(cJSON *root, const think_service_t *svc)
  * slots 段并重接线；新值指向未注册模型时拒绝整次应用、保留旧槽位（高
  * 声日志），绝不让悬空引用静默生效。环境显式指定的角色不受文件注册表
  * 约束（与 A-8 自证口径一致）。 */
-static void think_slots_reload(think_service_t *svc)
+static void think_slot_load(think_service_t *svc)
 {
     char ids[THINK_ATTEST_IDS][SVC_MODEL_ID_MAX];
     char path[1024];
@@ -822,7 +822,7 @@ int think_service_process(think_service_t *svc, const char *session_id, const ch
     svc->dual_invocations++;
     /* C-19：请求侧槽位热重载（未变路径仅一次 stat）；槽位缺省显式落
      * grad_degraded 事件，禁止把角色模型回落当成正常配置静默放行。 */
-    think_slots_reload(svc);
+    think_slot_load(svc);
     if (svc->slot_deg)
         think_ev_add(svc, 3, "grad_degraded",
                      "{\"reason\":\"slot_unset\",\"degraded\":1,\"review_required\":true}");
@@ -831,16 +831,16 @@ int think_service_process(think_service_t *svc, const char *session_id, const ch
      * 杜绝多客户端并发串台。active_session 供回调在引擎同步调用中读取。 */
     const char *sid = (session_id && *session_id) ? session_id : "default";
     AIRY_STRNCPY_TERM(svc->active_session, sid, sizeof(svc->active_session));
-    think_gccp_expire_old(svc);
-    think_gccp_session_t *sess = think_gccp_get_or_create(svc, sid);
+    think_gc_expire(svc);
+    think_gccp_session_t *sess = think_sess_get(svc, sid);
 
     /* GCCP 两段式交互第二段：客户端携带答案重发——暂存到当前会话，引擎
-     * Phase 0 的交互回调（think_gccp_interact_cb）会取走它完成目标确认。
+     * Phase 0 的交互回调（think_probe_cb）会取走它完成目标确认。
      * 单次有效，无论引擎是否消费，process 结束统一清理，避免泄漏到下一轮。 */
     if (gccp_answers && *gccp_answers && sess) {
         AIRY_FREE(sess->answers);
         sess->answers = AIRY_STRDUP(gccp_answers);
-        sess->updated_ms = think_gccp_now_ms();
+        sess->updated_ms = think_now_ms();
     }
 
     airy_task_plan_t *plan = NULL;
@@ -920,14 +920,14 @@ int think_service_process(think_service_t *svc, const char *session_id, const ch
         return AIRY_ERR_OUT_OF_MEMORY;
     }
 
-    cJSON *plan_json = think_plan_to_json(plan);
+    cJSON *plan_json = think_plan_json(plan);
     if (plan_json)
         cJSON_AddItemToObject(root, "plan", plan_json);
 
     cJSON_AddItemToObject(root, "feedback", think_ev_json(svc));
     think_res_meta(root, svc);
 
-    think_sync_engine_stats(svc);
+    think_stat_sync(svc);
     cJSON *st = cJSON_CreateObject();
     cJSON_AddNumberToObject(st, "dual_invocations", svc->dual_invocations);
     cJSON_AddNumberToObject(st, "dual_corrections", svc->dual_corrections);
@@ -961,7 +961,7 @@ void think_result_free(think_process_result_t *res)
 /* Read the real dual-thinking stats from the engine (engine-internal
  * dual_think_corrections update points: Phase 1 S1 pre-validation failure /
  * TC3 corrections / GRAD rejections) and backfill the svc stats. */
-static void think_sync_engine_stats(think_service_t *svc)
+static void think_stat_sync(think_service_t *svc)
 {
     if (!svc || !svc->engine)
         return;
@@ -992,7 +992,7 @@ char *think_service_stats_json(think_service_t *svc)
     if (!root)
         return NULL;
     airy_mtx_lock(&svc->lock);
-    think_sync_engine_stats(svc);
+    think_stat_sync(svc);
     cJSON_AddNumberToObject(root, "dual_invocations", svc->dual_invocations);
     cJSON_AddNumberToObject(root, "dual_corrections", svc->dual_corrections);
     cJSON_AddBoolToObject(root, "llm_adapter_connected",
