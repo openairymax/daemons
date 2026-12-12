@@ -70,7 +70,7 @@ void hook_svc_serve_conn(airy_sock_t fd);
 
 /* hook 面 RPC 单入口（hook_rpc.c 实现）：解析 + 校验 + 13 方法分派，
  * 回包串交 *out（调用方发送后释放）；shutdown 返回 HOOK_RPC_SHUTDOWN */
-int hook_rpc_handle_json(const char *req_text, size_t req_len, char **out);
+int hook_rpc_json(const char *req_text, size_t req_len, char **out);
 
 AIRY_ABI_END
 

@@ -217,7 +217,7 @@ void hook_svc_serve_conn(airy_sock_t fd)
     }
 
     char *out = NULL;
-    int rc = hook_rpc_handle_json(req_text, req_len, &out);
+    int rc = hook_rpc_json(req_text, req_len, &out);
     if (rc == HOOK_RPC_SHUTDOWN)
         atomic_store_explicit(&g_shutdown, 1, memory_order_seq_cst);
     if (out) {

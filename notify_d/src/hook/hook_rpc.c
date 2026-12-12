@@ -10,7 +10,7 @@
  *          hook_registry；会话存储与 hook 系统生命周期在 hook_svc.c。
  *          相对生成态 daemon_main.h 路径消除了 m_* 蹦床层：12 个
  *          handler 统一 (params, rid, out) 签名入静态方法表，请求
- *          解析/校验/分派收敛于 hook_rpc_handle_json 单入口，语义
+ *          解析/校验/分派收敛于 hook_rpc_json 单入口，语义
  *          与 daemon_handle_request_json 逐字对齐（parse -32700 /
  *          校验 -32600 / 未命中 -32601 / shutdown 置停机）。
  */
@@ -31,20 +31,20 @@
 #include <string.h>
 #include <time.h>
 
-static void handle_health(cJSON *params, int rid, char **out);
-static void handle_ping(cJSON *params, int rid, char **out);
-static void handle_status(cJSON *params, int rid, char **out);
-static void handle_list(cJSON *params, int rid, char **out);
-static void handle_stats(cJSON *params, int rid, char **out);
-static void handle_register(cJSON *params, int rid, char **out);
-static void handle_unregister(cJSON *params, int rid, char **out);
-static void handle_trigger(cJSON *params, int rid, char **out);
-static void handle_session_start(cJSON *params, int rid, char **out);
-static void handle_session_get(cJSON *params, int rid, char **out);
-static void handle_health_check(cJSON *params, int rid, char **out);
-static void handle_get_stats(cJSON *params, int rid, char **out);
+static void hook_health(cJSON *params, int rid, char **out);
+static void hook_ping(cJSON *params, int rid, char **out);
+static void hook_status(cJSON *params, int rid, char **out);
+static void hook_list(cJSON *params, int rid, char **out);
+static void hook_stats(cJSON *params, int rid, char **out);
+static void hook_register(cJSON *params, int rid, char **out);
+static void hook_unreg(cJSON *params, int rid, char **out);
+static void hook_trigger(cJSON *params, int rid, char **out);
+static void hook_sess_start(cJSON *params, int rid, char **out);
+static void hook_sess_get(cJSON *params, int rid, char **out);
+static void hook_health_chk(cJSON *params, int rid, char **out);
+static void hook_rpc_stats(cJSON *params, int rid, char **out);
 
-static const char *hook_decision_name(hook_decision_t decision)
+static const char *hook_dec_name(hook_decision_t decision)
 {
     switch (decision) {
     case HOOK_DECISION_SKIP:
@@ -60,7 +60,7 @@ static const char *hook_decision_name(hook_decision_t decision)
     }
 }
 
-static int hook_type_from_name(const char *name)
+static int hook_type_of(const char *name)
 {
     if (!name)
         return -1;
@@ -72,7 +72,7 @@ static int hook_type_from_name(const char *name)
     return -1;
 }
 
-static void handle_health(cJSON *params, int rid, char **out)
+static void hook_health(cJSON *params, int rid, char **out)
 {
     (void)params;
     cJSON *result = cJSON_CreateObject();
@@ -81,7 +81,7 @@ static void handle_health(cJSON *params, int rid, char **out)
     *out = jsonrpc_build_success(result, rid);
 }
 
-static void handle_ping(cJSON *params, int rid, char **out)
+static void hook_ping(cJSON *params, int rid, char **out)
 {
     (void)params;
     cJSON *result = cJSON_CreateObject();
@@ -91,7 +91,7 @@ static void handle_ping(cJSON *params, int rid, char **out)
     *out = jsonrpc_build_success(result, rid);
 }
 
-static void handle_status(cJSON *params, int rid, char **out)
+static void hook_status(cJSON *params, int rid, char **out)
 {
     (void)params;
     cJSON *result = cJSON_CreateObject();
@@ -109,7 +109,7 @@ static void handle_status(cJSON *params, int rid, char **out)
     *out = jsonrpc_build_success(result, rid);
 }
 
-static void handle_list(cJSON *params, int rid, char **out)
+static void hook_list(cJSON *params, int rid, char **out)
 {
     (void)params;
     cJSON *result = cJSON_CreateObject();
@@ -143,7 +143,7 @@ static void handle_list(cJSON *params, int rid, char **out)
     *out = jsonrpc_build_success(result, rid);
 }
 
-static void handle_stats(cJSON *params, int rid, char **out)
+static void hook_stats(cJSON *params, int rid, char **out)
 {
     const char *name = jsonrpc_get_string_param(params, "name", NULL);
     if (!name || !name[0]) {
@@ -167,7 +167,7 @@ static void handle_stats(cJSON *params, int rid, char **out)
     *out = jsonrpc_build_success(result, rid);
 }
 
-static void handle_get_stats(cJSON *params, int rid, char **out)
+static void hook_rpc_stats(cJSON *params, int rid, char **out)
 {
     (void)params;
     cJSON *result = cJSON_CreateObject();
@@ -188,7 +188,7 @@ static int hook_param_type(cJSON *params)
     if (cJSON_IsNumber(j))
         type = j->valueint;
     else if (cJSON_IsString(j))
-        type = hook_type_from_name(j->valuestring);
+        type = hook_type_of(j->valuestring);
     return (type >= 0 && type < HOOK_TYPE_COUNT) ? type : -1;
 }
 
@@ -199,7 +199,7 @@ static int hook_param_type(cJSON *params)
  * impl("shell"/"python"/"webhook"), script_path(脚本路径或 Webhook URL),
  * priority(缺省 0), enabled(缺省 true)
  */
-static void handle_register(cJSON *params, int rid, char **out)
+static void hook_register(cJSON *params, int rid, char **out)
 {
     const char *name = jsonrpc_get_string_param(params, "name", NULL);
     if (!name || !name[0]) {
@@ -266,7 +266,7 @@ static void handle_register(cJSON *params, int rid, char **out)
                  airy_hook_type_name((hook_type_t)type), impl_str);
 }
 
-static void handle_unregister(cJSON *params, int rid, char **out)
+static void hook_unreg(cJSON *params, int rid, char **out)
 {
     const char *name = jsonrpc_get_string_param(params, "name", NULL);
     if (!name || !name[0]) {
@@ -289,7 +289,7 @@ static void handle_unregister(cJSON *params, int rid, char **out)
 
 /* hook.trigger: 按类型触发 Hook 链（hook_service_fire 聚合决策）
  * params: type(字符串或整数), operation(可选), input(可选文本) */
-static void handle_trigger(cJSON *params, int rid, char **out)
+static void hook_trigger(cJSON *params, int rid, char **out)
 {
     int type = hook_param_type(params);
     if (type < 0) {
@@ -317,18 +317,18 @@ static void handle_trigger(cJSON *params, int rid, char **out)
 
     cJSON *result = cJSON_CreateObject();
     cJSON_AddNumberToObject(result, "decision", (double)decision);
-    cJSON_AddStringToObject(result, "decision_name", hook_decision_name(decision));
+    cJSON_AddStringToObject(result, "decision_name", hook_dec_name(decision));
     cJSON_AddStringToObject(result, "type", airy_hook_type_name((hook_type_t)type));
     *out = jsonrpc_build_success(result, rid);
     SVC_LOG_INFO("hook.trigger OK: type=%s decision=%s",
-                 airy_hook_type_name((hook_type_t)type), hook_decision_name(decision));
+                 airy_hook_type_name((hook_type_t)type), hook_dec_name(decision));
 }
 
 /* hook.session.start: 会话建立时触发 SESSION_START 事件链并注入会话上下文
  * （P1-5 通道）。会话级 hooks 可在此时注入上下文/规则；注入的 input 存入
  * 会话级存储，下游经 hook.session.get 取回。
  * params: session_id(必填), operation(可选), input(可选) */
-static void handle_session_start(cJSON *params, int rid, char **out)
+static void hook_sess_start(cJSON *params, int rid, char **out)
 {
     const char *session_id = jsonrpc_get_string_param(params, "session_id", NULL);
     if (!session_id || !session_id[0]) {
@@ -357,7 +357,7 @@ static void handle_session_start(cJSON *params, int rid, char **out)
     if (se) {
         se->hook_count++;
         hooks_fired = se->hook_count;
-        AIRY_STRNCPY_TERM(se->decision, hook_decision_name(decision), sizeof(se->decision));
+        AIRY_STRNCPY_TERM(se->decision, hook_dec_name(decision), sizeof(se->decision));
         if (input) {
             size_t n = strlen(input);
             if (n >= sizeof(se->context))
@@ -372,15 +372,15 @@ static void handle_session_start(cJSON *params, int rid, char **out)
     cJSON *result = cJSON_CreateObject();
     cJSON_AddStringToObject(result, "session_id", session_id);
     cJSON_AddNumberToObject(result, "decision", (double)decision);
-    cJSON_AddStringToObject(result, "decision_name", hook_decision_name(decision));
+    cJSON_AddStringToObject(result, "decision_name", hook_dec_name(decision));
     *out = jsonrpc_build_success(result, rid);
     SVC_LOG_INFO("hook.session.start OK: session=%s decision=%s hooks=%zu", session_id,
-                 hook_decision_name(decision), hooks_fired);
+                 hook_dec_name(decision), hooks_fired);
 }
 
 /* hook.session.get: 取回会话级注入上下文（P1-5 通道读取端）。
  * params: session_id(必填) */
-static void handle_session_get(cJSON *params, int rid, char **out)
+static void hook_sess_get(cJSON *params, int rid, char **out)
 {
     const char *session_id = jsonrpc_get_string_param(params, "session_id", NULL);
     if (!session_id || !session_id[0]) {
@@ -407,7 +407,7 @@ static void handle_session_get(cJSON *params, int rid, char **out)
     *out = jsonrpc_build_success(result, rid);
 }
 
-static void handle_health_check(cJSON *params, int rid, char **out)
+static void hook_health_chk(cJSON *params, int rid, char **out)
 {
     (void)params;
     cJSON *result = cJSON_CreateObject();
@@ -424,15 +424,15 @@ static const struct {
     const char *name;
     void (*fn)(cJSON *, int, char **);
 } HOOK_RPC_METHODS[] = {
-    {"health", handle_health},         {"ping", handle_ping},
-    {"status", handle_status},         {"list", handle_list},
-    {"stats", handle_stats},           {"register", handle_register},
-    {"unregister", handle_unregister}, {"trigger", handle_trigger},
-    {"session_start", handle_session_start}, {"session_get", handle_session_get},
-    {"health_check", handle_health_check},   {"get_stats", handle_get_stats},
+    {"health", hook_health},         {"ping", hook_ping},
+    {"status", hook_status},         {"list", hook_list},
+    {"stats", hook_stats},           {"register", hook_register},
+    {"unregister", hook_unreg}, {"trigger", hook_trigger},
+    {"session_start", hook_sess_start}, {"session_get", hook_sess_get},
+    {"health_check", hook_health_chk},   {"get_stats", hook_rpc_stats},
 };
 
-int hook_rpc_handle_json(const char *req_text, size_t req_len, char **out)
+int hook_rpc_json(const char *req_text, size_t req_len, char **out)
 {
     *out = NULL;
     CJSON_PARSE_GUARD(req, req_text, {
