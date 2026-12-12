@@ -54,17 +54,17 @@ typedef struct {
 } eval_ctx_t;
 
 /* 标识符首字符只能是字母/下划线；后续可含数字（log10/log2） */
-static int maths_is_ident_start(int c)
+static int mth_ident_start(int c)
 {
     return isalpha((unsigned char)c) || c == '_';
 }
 
-static int maths_is_ident_char(int c)
+static int mth_ident_char(int c)
 {
     return isalnum((unsigned char)c) || c == '_';
 }
 
-static int maths_is_digit_char(int c)
+static int mth_digit_char(int c)
 {
     return isdigit((unsigned char)c) || c == '.';
 }
@@ -95,7 +95,7 @@ static int maths_charset_ok(const char *expr)
 }
 
 /* 数字字面量：123 / 1.5 / 2e3 / 1.2e-4 */
-static int eval_parse_number(eval_ctx_t *ctx, double *out)
+static int ev_number(eval_ctx_t *ctx, double *out)
 {
     const char *start = ctx->s;
     int has_digit = 0;
@@ -144,7 +144,7 @@ static double maths_sign(double x)
     return x < 0.0 ? -1.0 : (x > 0.0 ? 1.0 : 0.0);
 }
 
-static int eval_lookup_func(const char *name, size_t nlen, double (**out_fn1)(double),
+static int ev_lookup(const char *name, size_t nlen, double (**out_fn1)(double),
                             int *out_arity)
 {
     struct fn1 {
@@ -308,7 +308,7 @@ static int eval_parse_call(eval_ctx_t *ctx, const char *name, size_t nlen,
     eval_skip_ws(ctx);
     if (*ctx->s != '(')
         return eval_err(ctx, "unknown identifier");
-    if (eval_lookup_func(name, nlen, &fn, &arity) != 0)
+    if (ev_lookup(name, nlen, &fn, &arity) != 0)
         return eval_err(ctx, "unknown function");
     ctx->s++;
     if (arity == 1)
@@ -319,10 +319,10 @@ static int eval_parse_call(eval_ctx_t *ctx, const char *name, size_t nlen,
 }
 
 /* 标识符：常量 pi/e、绑定变量，否则按函数调用处理。 */
-static int eval_parse_ident(eval_ctx_t *ctx, double *out)
+static int ev_ident(eval_ctx_t *ctx, double *out)
 {
     const char *start = ctx->s;
-    while (maths_is_ident_char(*ctx->s))
+    while (mth_ident_char(*ctx->s))
         ctx->s++;
     size_t nlen = (size_t)(ctx->s - start);
     if (eval_name_eq(start, nlen, "pi")) {
@@ -340,7 +340,7 @@ static int eval_parse_ident(eval_ctx_t *ctx, double *out)
     return eval_parse_call(ctx, start, nlen, out);
 }
 
-static int eval_parse_paren(eval_ctx_t *ctx, double *out)
+static int ev_paren(eval_ctx_t *ctx, double *out)
 {
     ctx->s++;
     if (eval_parse_expr(ctx, out) != 0)
@@ -348,7 +348,7 @@ static int eval_parse_paren(eval_ctx_t *ctx, double *out)
     return eval_take_rp(ctx, "missing ')'");
 }
 
-static int eval_parse_primary(eval_ctx_t *ctx, double *out)
+static int ev_primary(eval_ctx_t *ctx, double *out)
 {
     eval_skip_ws(ctx);
     if (++ctx->depth > MATHS_MAX_DEPTH)
@@ -356,11 +356,11 @@ static int eval_parse_primary(eval_ctx_t *ctx, double *out)
 
     int rc;
     if (*ctx->s == '(')
-        rc = eval_parse_paren(ctx, out);
-    else if (maths_is_ident_start(*ctx->s))
-        rc = eval_parse_ident(ctx, out);
-    else if (maths_is_digit_char(*ctx->s))
-        rc = eval_parse_number(ctx, out) != 0 ? eval_err(ctx, "invalid number") : 0;
+        rc = ev_paren(ctx, out);
+    else if (mth_ident_start(*ctx->s))
+        rc = ev_ident(ctx, out);
+    else if (mth_digit_char(*ctx->s))
+        rc = ev_number(ctx, out) != 0 ? eval_err(ctx, "invalid number") : 0;
     else
         return eval_err(ctx, "unexpected token");
     if (rc == 0)
@@ -369,16 +369,16 @@ static int eval_parse_primary(eval_ctx_t *ctx, double *out)
 }
 
 /* 幂（右结合）+ 阶乘后缀 */
-static int eval_parse_power(eval_ctx_t *ctx, double *out)
+static int ev_power(eval_ctx_t *ctx, double *out)
 {
-    if (eval_parse_primary(ctx, out) != 0)
+    if (ev_primary(ctx, out) != 0)
         return -1;
 
     eval_skip_ws(ctx);
     if (*ctx->s == '^') {
         ctx->s++;
         double rhs = 0.0;
-        if (eval_parse_power(ctx, &rhs) != 0)
+        if (ev_power(ctx, &rhs) != 0)
             return -1;
         *out = pow(*out, rhs);
     } else if (*ctx->s == '!') {
@@ -389,28 +389,28 @@ static int eval_parse_power(eval_ctx_t *ctx, double *out)
 }
 
 /* 一元正负号 */
-static int eval_parse_unary(eval_ctx_t *ctx, double *out)
+static int ev_unary(eval_ctx_t *ctx, double *out)
 {
     eval_skip_ws(ctx);
     if (*ctx->s == '-') {
         ctx->s++;
-        if (eval_parse_unary(ctx, out) != 0)
+        if (ev_unary(ctx, out) != 0)
             return -1;
         *out = -*out;
         return 0;
     }
     if (*ctx->s == '+') {
         ctx->s++;
-        if (eval_parse_unary(ctx, out) != 0)
+        if (ev_unary(ctx, out) != 0)
             return -1;
         return 0;
     }
-    return eval_parse_power(ctx, out);
+    return ev_power(ctx, out);
 }
 
 static int eval_parse_term(eval_ctx_t *ctx, double *out)
 {
-    if (eval_parse_unary(ctx, out) != 0)
+    if (ev_unary(ctx, out) != 0)
         return -1;
 
     for (;;) {
@@ -418,13 +418,13 @@ static int eval_parse_term(eval_ctx_t *ctx, double *out)
         if (*ctx->s == '*') {
             ctx->s++;
             double rhs = 0.0;
-            if (eval_parse_unary(ctx, &rhs) != 0)
+            if (ev_unary(ctx, &rhs) != 0)
                 return -1;
             *out *= rhs;
         } else if (*ctx->s == '/') {
             ctx->s++;
             double rhs = 0.0;
-            if (eval_parse_unary(ctx, &rhs) != 0)
+            if (ev_unary(ctx, &rhs) != 0)
                 return -1;
             if (rhs == 0.0) {
                 ctx->err = "division by zero";
@@ -434,7 +434,7 @@ static int eval_parse_term(eval_ctx_t *ctx, double *out)
         } else if (*ctx->s == '%') {
             ctx->s++;
             double rhs = 0.0;
-            if (eval_parse_unary(ctx, &rhs) != 0)
+            if (ev_unary(ctx, &rhs) != 0)
                 return -1;
             if (rhs == 0.0) {
                 ctx->err = "modulo by zero";
