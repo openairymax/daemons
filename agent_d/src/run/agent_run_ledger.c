@@ -20,7 +20,7 @@
  * 的窗口装配由客户端 history 演进，见 0.1.17 收敛清单 W-2 v2。
  */
 
-#include "agent_run_internal.h"
+#include "agent_run_ledger.h"
 
 #include "airy_memory.h"
 #include "airy_run_stream.h"
