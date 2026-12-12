@@ -21,8 +21,13 @@
  *
  * POSIX：fork/exec airy-rt-cap，读 stdout 并解析 JSON；子进程整体限时
  *        2 秒，超时强杀，避免判定卡住调谐周期。
- * Windows：本机没有 airy-rt-cap，也没有对应的内存准入策略，一律报告
- *        「无策略」（不过滤），属平台事实而非桩实现。
+ * Windows：本机没有 airy-rt-cap，但「装不装得下」这个事实操作系统本身给得
+ *        出：GlobalMemoryStatusEx 的 ullAvailPhys（空闲 + 备用 + 置零页，
+ *        即 Windows 口径的可用物理内存）与 need 直接比较，三态仍是
+ *        fit / refuse / unknown。此前本分支无条件返回「无策略」，调用方
+ *        fail-closed，Windows 上 supervisor 于是永远 DEFER、一个 daemon 也
+ *        派生不出来（A-5 判红实证：`admit: no policy -> fail-closed`）。
+ *        查不到内存事实时返回 fit：查询失败不是「装不下」，误拒会打死核心。
  */
 
 #include "supervisor_d_internal.h"
@@ -33,12 +38,32 @@
 
 #ifdef _WIN32
 
+/* 判定口径与 POSIX 侧同构：need 未声明即不设门槛（放行）；声明了才比可用
+ * 物理内存。返回 1 = 装得下、0 = 装不下（已经放不下多少字节）。 */
 long sup_admit_room(const sup_proc_t *p, long long *short_out)
 {
-    (void)p;
+    MEMORYSTATUSEX st;
+    long long avail;
+
     if (short_out)
         *short_out = 0;
-    return -1;
+    if (!p || p->need <= 0)
+        return 1;
+    memset(&st, 0, sizeof(st));
+    st.dwLength = sizeof(st);
+    if (!GlobalMemoryStatusEx(&st)) {
+        sup_log("WARN", "%s admit: memory query failed, allow (unknown)",
+                p->name);
+        return 1;
+    }
+    avail = (long long)st.ullAvailPhys;
+    if (avail >= p->need)
+        return 1;
+    if (short_out)
+        *short_out = p->need - avail;
+    sup_log("WARN", "%s admit: refuse need=%lld avail=%lld", p->name, p->need,
+            avail);
+    return 0;
 }
 
 #else
