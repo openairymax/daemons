@@ -197,7 +197,7 @@ static int spawn_win(sup_ctx_t *ctx, sup_proc_t *p, int slot)
         CloseHandle(wr); /* 写端仅子进程持有，父端不留则永无 EOF */
         char out[SUP_PATH_MAX];
         snprintf(out, sizeof(out), "%s\\%s.out", ctx->log_dir, p->name);
-        if (sup_pump_add(ctx, slot, rd, out) != 0) {
+        if (sup_pump_add(&ctx->pump, slot, rd, out) != 0) {
             CloseHandle(rd);
             sup_log("WARN", "%s pump attach failed, output dropped", p->name);
         }
@@ -331,7 +331,7 @@ static int spawn_posix(sup_ctx_t *ctx, sup_proc_t *p, int slot)
     }
     if (routed) {
         close(pfd[1]); /* 写端仅子进程持有，父端必须关，否则永无 EOF */
-        if (sup_pump_add(ctx, slot, pfd[0], out) != 0) {
+        if (sup_pump_add(&ctx->pump, slot, pfd[0], out) != 0) {
             close(pfd[0]);
             sup_log("WARN", "%s pump attach failed, output dropped", p->name);
         }

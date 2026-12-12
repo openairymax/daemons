@@ -35,6 +35,8 @@
 #include <stdint.h>
 #include <stdio.h> /* FILE（A-5 输出泵槽位持有落盘句柄） */
 
+#include "proc/sup_pump.h" /* 输出泵契约：SUP_MAX_DAEMONS / SUP_PATH_MAX / sup_pump_t */
+
 #ifdef _WIN32
 #include <windows.h>
 typedef HANDLE sup_pid_t;
@@ -50,10 +52,10 @@ typedef pid_t sup_pid_t;
 extern "C" {
 #endif
 
-/* ---- 容量上限（daemon 总数 0.1.9 整编后为 15，上限留 16） ---- */
-#define SUP_MAX_DAEMONS 16
+/* ---- 容量上限（daemon 总数 0.1.9 整编后为 15，上限留 16） ----
+ * SUP_MAX_DAEMONS / SUP_PATH_MAX 由输出泵契约头持有（派生域与泵共用同一
+ * 取值，两处各定义必然分叉），此处不再重复。 */
 #define SUP_NAME_MAX 32
-#define SUP_PATH_MAX 512
 #define SUP_ARGS_MAX 512
 #define SUP_ENV_MAX 128
 
@@ -106,36 +108,6 @@ typedef struct sup_proc {
     long long need;         /* 常驻内存声明（字节），0 = 未声明、派生不设门槛 */
     char last_death[128];   /* 最近死因（收割时记录，V13.1 日志判据） */
 } sup_proc_t;
-
-/* ---- 输出泵（A-5）：子进程 stdout/stderr 经管道汇聚到单一 pump 线程，
- *      首个字节到达时才惰性创建 <name>.out，无输出 daemon 不留 0 字节
- *      日志；AIRY_PREOPEN_OUT=1 回退旧预开行为（排障/兼容用）。槽位按
- *      procs 下标固定，同槽新一代接管前先读空上一代残留。
- *      判据两端同源（首个字节才建文件），机制按平台分派：POSIX 用
- *      pipe+poll，Windows 用 CreatePipe+等待多对象；故 A-5 在两平台都可判。 ---- */
-#ifdef _WIN32
-typedef struct sup_pump {
-    HANDLE rd[SUP_MAX_DAEMONS];              /* 读端，NULL = 空槽 */
-    char out[SUP_MAX_DAEMONS][SUP_PATH_MAX]; /* 惰性 fopen 目标路径 */
-    FILE *fp[SUP_MAX_DAEMONS];               /* NULL = 尚未收到字节 */
-    HANDLE wake;                             /* 自动重置事件：新槽/收摊唤醒 */
-    HANDLE tid;
-    CRITICAL_SECTION lock;
-    int running;
-    int stop;
-} sup_pump_t;
-#else
-typedef struct sup_pump {
-    int rfd[SUP_MAX_DAEMONS];                /* 读端，-1 = 空槽 */
-    char out[SUP_MAX_DAEMONS][SUP_PATH_MAX]; /* 惰性 fopen 目标路径 */
-    FILE *fp[SUP_MAX_DAEMONS];               /* NULL = 尚未收到字节 */
-    int wake[2];                             /* 唤醒管道：写端触发 poll 重扫 */
-    pthread_t tid;
-    pthread_mutex_t lock;
-    int running;
-    int stop;
-} sup_pump_t;
-#endif
 
 typedef struct sup_ctx {
     sup_proc_t procs[SUP_MAX_DAEMONS];
@@ -198,15 +170,8 @@ void sup_health_tick(sup_ctx_t *ctx, sup_proc_t *p);
 void sup_env_scrub(const sup_proc_t *p);
 #endif
 
-/* ---- out_pump.c：输出泵生命周期与接线（A-5，两端同判据） ---- */
-int sup_pump_start(sup_ctx_t *ctx);
-void sup_pump_stop(sup_ctx_t *ctx);
-#ifdef _WIN32
-int sup_pump_add(sup_ctx_t *ctx, int slot, HANDLE rd, const char *out);
-#else
-int sup_pump_add(sup_ctx_t *ctx, int slot, int rfd, const char *out);
-#endif
-int sup_preopen_env(void);
+/* 输出泵（A-5）的契约在 proc/sup_pump.h：泵只接 sup_pump_t*，装配点按
+ * &ctx->pump 传参，私有头因此不多出一个职责边界。 */
 
 /* ---- net 域：端点机制件自持接口（跨平台裁剪 + WSA/TCP 装配权威） ---- */
 #include "net/sup_net.h"

@@ -23,7 +23,7 @@
  * SUP_PUMP_BURST，防止高产 daemon 长期占锁。
  */
 
-#include "supervisor_d_internal.h"
+#include "sup_pump.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,8 +96,7 @@ static long wpump_drain(sup_pump_t *pm, int slot)
 
 static DWORD WINAPI wpump_main(LPVOID arg)
 {
-    sup_ctx_t *ctx = (sup_ctx_t *)arg;
-    sup_pump_t *pm = &ctx->pump;
+    sup_pump_t *pm = (sup_pump_t *)arg;
     HANDLE h[SUP_MAX_DAEMONS + 1];
     int slot_of[SUP_MAX_DAEMONS + 1];
 
@@ -138,10 +137,8 @@ static DWORD WINAPI wpump_main(LPVOID arg)
     return 0;
 }
 
-int sup_pump_start(sup_ctx_t *ctx)
+int sup_pump_start(sup_pump_t *pm)
 {
-    sup_pump_t *pm = &ctx->pump;
-
     if (pm->running)
         return 0;
     for (int i = 0; i < SUP_MAX_DAEMONS; i++) {
@@ -155,7 +152,7 @@ int sup_pump_start(sup_ctx_t *ctx)
         return -1;
     InitializeCriticalSection(&pm->lock);
     pm->running = 1; /* 先置位：线程首轮读 stop 需要看到已就绪 */
-    pm->tid = CreateThread(NULL, 0, wpump_main, ctx, 0, NULL);
+    pm->tid = CreateThread(NULL, 0, wpump_main, pm, 0, NULL);
     if (!pm->tid) {
         pm->running = 0;
         DeleteCriticalSection(&pm->lock);
@@ -166,10 +163,8 @@ int sup_pump_start(sup_ctx_t *ctx)
     return 0;
 }
 
-void sup_pump_stop(sup_ctx_t *ctx)
+void sup_pump_stop(sup_pump_t *pm)
 {
-    sup_pump_t *pm = &ctx->pump;
-
     if (!pm->running)
         return;
     EnterCriticalSection(&pm->lock);
@@ -187,10 +182,8 @@ void sup_pump_stop(sup_ctx_t *ctx)
     pm->running = 0;
 }
 
-int sup_pump_add(sup_ctx_t *ctx, int slot, HANDLE rd, const char *out)
+int sup_pump_add(sup_pump_t *pm, int slot, HANDLE rd, const char *out)
 {
-    sup_pump_t *pm = &ctx->pump;
-
     if (!pm->running || slot < 0 || slot >= SUP_MAX_DAEMONS || !rd)
         return -1;
     EnterCriticalSection(&pm->lock);
@@ -274,8 +267,7 @@ static void pump_clear_wake(sup_pump_t *pm)
 
 static void *pump_main(void *arg)
 {
-    sup_ctx_t *ctx = (sup_ctx_t *)arg;
-    sup_pump_t *pm = &ctx->pump;
+    sup_pump_t *pm = (sup_pump_t *)arg;
     struct pollfd pfd[SUP_MAX_DAEMONS + 1];
     int slot_of[SUP_MAX_DAEMONS + 1];
 
@@ -328,10 +320,8 @@ static void *pump_main(void *arg)
     return NULL;
 }
 
-int sup_pump_start(sup_ctx_t *ctx)
+int sup_pump_start(sup_pump_t *pm)
 {
-    sup_pump_t *pm = &ctx->pump;
-
     if (pm->running)
         return 0;
     for (int i = 0; i < SUP_MAX_DAEMONS; i++) {
@@ -354,7 +344,7 @@ int sup_pump_start(sup_ctx_t *ctx)
         return -1;
     }
     pm->running = 1; /* 先置位：线程首轮读 stop 需要看到已就绪 */
-    if (pthread_create(&pm->tid, NULL, pump_main, ctx) != 0) {
+    if (pthread_create(&pm->tid, NULL, pump_main, pm) != 0) {
         pm->running = 0;
         pthread_mutex_destroy(&pm->lock);
         close(pm->wake[0]);
@@ -365,10 +355,8 @@ int sup_pump_start(sup_ctx_t *ctx)
     return 0;
 }
 
-void sup_pump_stop(sup_ctx_t *ctx)
+void sup_pump_stop(sup_pump_t *pm)
 {
-    sup_pump_t *pm = &ctx->pump;
-
     if (!pm->running)
         return;
     pthread_mutex_lock(&pm->lock);
@@ -386,10 +374,8 @@ void sup_pump_stop(sup_ctx_t *ctx)
     pm->running = 0;
 }
 
-int sup_pump_add(sup_ctx_t *ctx, int slot, int rfd, const char *out)
+int sup_pump_add(sup_pump_t *pm, int slot, int rfd, const char *out)
 {
-    sup_pump_t *pm = &ctx->pump;
-
     if (!pm->running || slot < 0 || slot >= SUP_MAX_DAEMONS || rfd < 0)
         return -1;
     fcntl(rfd, F_SETFL, fcntl(rfd, F_GETFL, 0) | O_NONBLOCK);

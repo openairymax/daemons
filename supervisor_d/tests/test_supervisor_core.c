@@ -916,7 +916,7 @@ static int t_pump_lazy(void)
     snprintf(ctx.procs[1].args, sizeof(ctx.procs[1].args), "%s", "hello-pump");
     ctx.procs[1].role = SUP_ROLE_CORE;
 
-    TEST_ASSERT(sup_pump_start(&ctx) == 0, "pump start");
+    TEST_ASSERT(sup_pump_start(&ctx.pump) == 0, "pump start");
     TEST_ASSERT(sup_activate(&ctx, "noout_d") == 0, "activate noout");
     TEST_ASSERT(sup_activate(&ctx, "echo_d") == 0, "activate echo");
     int reaped = 0;
@@ -930,7 +930,7 @@ static int t_pump_lazy(void)
         usleep(10000);
     }
     TEST_ASSERT(reaped, "reap timeout");
-    sup_pump_stop(&ctx); /* 读空尾部输出后 join */
+    sup_pump_stop(&ctx.pump); /* 读空尾部输出后 join */
 
     char noout[224], echo[224];
     snprintf(noout, sizeof(noout), "%s/noout_d.out", logs);
@@ -978,7 +978,7 @@ static int t_pump_preopen(void)
     snprintf(ctx.procs[0].bin, sizeof(ctx.procs[0].bin), "%s", "/bin/true");
     ctx.procs[0].role = SUP_ROLE_CORE;
 
-    TEST_ASSERT(sup_pump_start(&ctx) == 0, "pump start");
+    TEST_ASSERT(sup_pump_start(&ctx.pump) == 0, "pump start");
     TEST_ASSERT(sup_activate(&ctx, "noout_d") == 0, "activate");
     int reaped = 0;
     for (int i = 0; i < 300; i++) {
@@ -990,7 +990,7 @@ static int t_pump_preopen(void)
         usleep(10000);
     }
     TEST_ASSERT(reaped, "reap timeout");
-    sup_pump_stop(&ctx);
+    sup_pump_stop(&ctx.pump);
 
     char path[224];
     snprintf(path, sizeof(path), "%s/noout_d.out", logs);
