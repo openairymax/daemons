@@ -130,41 +130,31 @@ static void sh_out(sh_win_t *w, int timed_out, int proc_exit, char **out, int *e
     *out = w->buf;
 }
 
-/* 等待子进程结束：100ms 轮询兼收输出；超时则终止并以 1 作为退出码。 */
-static int sh_wait(sh_win_t *w, uint32_t timeout_ms, int *timed_out)
+/* 等待结束并排空输出：100ms 轮询兼收数据，超时终止并以 1 作为退出码。 */
+static int sh_finish(sh_win_t *w, uint32_t ms, int *timed_out)
 {
-    uint64_t deadline_ms = GetTickCount64() + timeout_ms;
+    uint64_t dl = GetTickCount64() + ms;
     while (WaitForSingleObject(w->pi.hProcess, 100) != WAIT_OBJECT_0) {
-        if (GetTickCount64() >= deadline_ms) {
+        if (GetTickCount64() >= dl) {
             *timed_out = 1;
+            TerminateProcess(w->pi.hProcess, 1);
+            WaitForSingleObject(w->pi.hProcess, INFINITE);
             break;
         }
         while (sh_pump(w) > 0)
             ;
     }
-
-    DWORD proc_exit = 0;
-    if (*timed_out) {
-        TerminateProcess(w->pi.hProcess, 1);
-        WaitForSingleObject(w->pi.hProcess, INFINITE);
-        proc_exit = 1;
-    } else {
-        GetExitCodeProcess(w->pi.hProcess, &proc_exit);
-    }
-    return (int)proc_exit;
-}
-
-/* 退出后排空剩余输出（以 BUILTIN_OUTPUT_DRAIN_MS 为界，对应 POSIX 刷尾）。 */
-static void sh_drain(sh_win_t *w)
-{
-    uint64_t deadline_ms = GetTickCount64() + BUILTIN_OUTPUT_DRAIN_MS;
-    while (GetTickCount64() < deadline_ms) {
-        int got = sh_pump(w);
-        if (got < 0)
-            break;
+    /* 退出后排空剩余输出（BUILTIN_OUTPUT_DRAIN_MS 为界，对应 POSIX 刷尾）。 */
+    uint64_t dd = GetTickCount64() + BUILTIN_OUTPUT_DRAIN_MS;
+    for (int got = 1; got >= 0 && GetTickCount64() < dd; got = sh_pump(w)) {
         if (got == 0)
             Sleep(10);
     }
+    if (*timed_out)
+        return 1;
+    DWORD code = 0;
+    GetExitCodeProcess(w->pi.hProcess, &code);
+    return (int)code;
 }
 
 int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_code,
@@ -181,35 +171,30 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
 
     sh_win_t w;
     AIRY_MEMSET(&w, 0, sizeof(w));
+    w.cap = 4096;
+    w.buf = (char *)AIRY_MALLOC(w.cap);
+    if (!w.buf)
+        return -1;
+    w.buf[0] = '\0';
     HANDLE wr = NULL;
     void *job = NULL;
-    if (sh_pipe(&w.rd, &wr) != 0)
+    if (sh_pipe(&w.rd, &wr) != 0) {
+        AIRY_FREE(w.buf);
         return -1;
+    }
     int rc = sh_spawn(cmd, cwd, wr, &w.pi, sandbox, &job);
     CloseHandle(wr); /* 写端由子进程持有 */
     if (rc != 0) {
         CloseHandle(w.rd);
+        AIRY_FREE(w.buf);
         if (rc < 0)
             return -1;
         *exit_code = (rc == 2) ? 126 : 127;
         return 0;
     }
 
-    w.cap = 4096;
-    w.buf = (char *)AIRY_MALLOC(w.cap);
-    if (!w.buf) {
-        TerminateProcess(w.pi.hProcess, 1);
-        CloseHandle(w.pi.hThread);
-        CloseHandle(w.pi.hProcess);
-        osb_job_close(job);
-        CloseHandle(w.rd);
-        return -1;
-    }
-    w.buf[0] = '\0';
-
     int timed_out = 0;
-    int proc_exit = sh_wait(&w, timeout_ms, &timed_out);
-    sh_drain(&w);
+    int proc_exit = sh_finish(&w, timeout_ms, &timed_out);
     CloseHandle(w.rd);
     CloseHandle(w.pi.hThread);
     CloseHandle(w.pi.hProcess);
