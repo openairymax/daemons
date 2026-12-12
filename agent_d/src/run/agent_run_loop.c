@@ -152,10 +152,10 @@ agent_fail_desc_t agent_fail_desc(int rc, int denied)
  * 不在此处写 max_tokens：输出上限的权威在配置面（model.yaml max_output），
  * 由 llm_d 的生成参数解析统一裁决；调用方写死一个数值会让该配置永久失效。
  * temperature/top_p 同理归模型条目，客户端不复制默认值。
- * tools_src 是 run_catalog_load 产出的本轮目录快照（OpenAI tools 条目）。
+ * tools_src 是 catalog_load 产出的本轮目录快照（OpenAI tools 条目）。
  * has_snapshot 区分「快照为空」与「从未取到快照」：前者如实下发无工具，
  * 后者才回落静态 SSoT bootstrap（事件标 catalog_source=static）。 */
-static char *run_build_llm_params(const char *model, const cJSON *messages, const cJSON *tools_src,
+static char *mk_llm_params(const char *model, const cJSON *messages, const cJSON *tools_src,
                                   int has_snapshot)
 {
     cJSON *params = cJSON_CreateObject();
@@ -210,7 +210,7 @@ static void run_emit_delta(const char *delta, size_t dlen, void *ud)
 }
 
 /* 释放一次流消费的产物（已接管字段调用方先行摘除）。 */
-static void run_stream_result_free(agent_stream_result_t *sr)
+static void stream_res_free(agent_stream_result_t *sr)
 {
     AIRY_FREE(sr->text);
     AIRY_FREE(sr->reason);
@@ -418,7 +418,7 @@ static void run_appr_probe(const char *sock, const char *name, const char *args_
  * N-9：ui 非空时先做审批预检——需要交互审批则先亮凭据（control_request
  * 帧）再带同一凭据执行，RPC 超时扩入等待窗口；否则凭据缺位，等待窗口为
  * 零，时序与旧版一致。 */
-static int run_execute_tool(const char *name, const char *args_json, char **out_text,
+static int run_tool_exec(const char *name, const char *args_json, char **out_text,
                             int *out_code, bool allow_dangerous, airy_cancel_token_t *tok,
                             const char *agent_id, const char *audit_id, const run_appr_ui_t *ui)
 {
@@ -470,7 +470,7 @@ static int run_execute_tool(const char *name, const char *args_json, char **out_
 }
 
 /* 连败计数更新（C-1 熔断）：成功清零、失败累加；返回是否达到阈值。 */
-static int run_fail_streak_bump(int *streak, int tool_rc)
+static int fail_streak_inc(int *streak, int tool_rc)
 {
     *streak = (tool_rc == 0) ? 0 : *streak + 1;
     return *streak >= AGENT_RUN_TOOL_FAIL_LIMIT;
@@ -509,7 +509,7 @@ static int run_repeat_bump(uint64_t *last, int *repeat, uint64_t sig, int tool_r
 
 /* 换路闸门（C-14）：同一调用已连续失败达到阈值时，拒绝再次以相同参数执行，
  * 把「换策略」从提示词建议升为机制约束。 */
-static int run_repeat_blocked(uint64_t last, int repeat, uint64_t sig)
+static int repeat_blocked(uint64_t last, int repeat, uint64_t sig)
 {
     return repeat >= AGENT_RUN_TOOL_SWITCH_REPEAT && sig == last;
 }
@@ -627,7 +627,7 @@ static int run_unb64url(const char *src, char *dst, size_t cap)
 }
 
 /* 令牌解析：解 base64url 后按 JSON 对象读取，任何一步不合法即整体作废。 */
-static cJSON *run_resume_parse(const char *tok)
+static cJSON *resume_parse(const char *tok)
 {
     if (!tok || !tok[0])
         return NULL;
@@ -658,7 +658,7 @@ static int seed_step_line(const cJSON *s, char *dst, size_t cap)
 }
 
 /* 逐条追加已完成步骤；返回新偏移。 */
-static size_t seed_steps_render(const cJSON *steps, int n, char *buf, size_t cap, size_t o)
+static size_t seed_render(const cJSON *steps, int n, char *buf, size_t cap, size_t o)
 {
     for (int i = 0; i < n && o + 1 < cap; i++) {
         int w = seed_step_line(cJSON_GetArrayItem(steps, i), buf + o, cap - o);
@@ -687,7 +687,7 @@ static char *run_seed_render(const cJSON *p)
     int w = snprintf(buf, cap, "【续跑】原始诉求：%s\n已完成步骤（不要重复执行已成功步骤）：\n",
                      prompt ? prompt : "");
     size_t o = (w > 0 && (size_t)w < cap) ? (size_t)w : 0;
-    o = seed_steps_render(steps, n, buf, cap, o);
+    o = seed_render(steps, n, buf, cap, o);
     snprintf(buf + o, cap - o,
              "待续目标：%s\n请从上述进度继续；若同一调用再次失败，必须换参数、换工具或询问用户。",
              pending ? pending : "");
@@ -696,11 +696,11 @@ static char *run_seed_render(const cJSON *p)
 
 /* 首条 user 内容：令牌可用则以续跑摘要替代原始诉求；令牌损坏时退化为按原始
  * 诉求重新开始（失去断点但不阻断对话），并留下告警供排查。 */
-static char *run_seed_content(loop_ctx_t *r)
+static char *seed_content(loop_ctx_t *r)
 {
     const char *tok = r->args->resume_token;
     if (tok && tok[0]) {
-        cJSON *p = run_resume_parse(tok);
+        cJSON *p = resume_parse(tok);
         char *c = p ? run_seed_render(p) : NULL;
         cJSON_Delete(p);
         if (c)
@@ -719,7 +719,7 @@ static int run_seed(loop_ctx_t *r)
     if (h && cJSON_IsArray(h) && cJSON_GetArraySize(h) > 0)
         r->messages = cJSON_Duplicate(h, 1);
     if (!r->messages) {
-        char *content = run_seed_content(r);
+        char *content = seed_content(r);
         r->messages = cJSON_CreateArray();
         cJSON *m0 = r->messages ? cJSON_CreateObject() : NULL;
         if (!m0 || !content) {
@@ -795,13 +795,13 @@ static int llm_fail_fill(loop_ctx_t *r, int lrc, agent_stream_result_t *sr)
                  "LLM request failed (code=%d): %s", ec, detail);
     SVC_LOG_ERROR("agent.run: llm stream failed (rc=%d, ec=%d, msg=%s, session=%s)", lrc,
                   sr->error_code, sr->error_msg, r->sess ? r->sess : "?");
-    run_stream_result_free(sr);
+    stream_res_free(sr);
     return AGENT_RUN_RC_LLM_FAIL;
 }
 
 /* 记账：tokens/成本累积与 reasoning 拼接。reason 不在此释放——assistant
- * 回填还要把本轮 reasoning_content 原样带回上下文（见 llm_append_assistant）。 */
-static void llm_record_usage(loop_ctx_t *r, agent_stream_result_t *sr)
+ * 回填还要把本轮 reasoning_content 原样带回上下文（见 llm_append_asst）。 */
+static void usage_record(loop_ctx_t *r, agent_stream_result_t *sr)
 {
     r->out->tokens += sr->tokens;
     r->out->tokens_in += sr->prompt_tokens;
@@ -824,7 +824,7 @@ static cJSON *llm_take_calls(cJSON *tools)
 /* 回填 assistant 消息（含 tool_calls 副本与 reasoning_content）并记台账。
  * 推理型端点要求 assistant 轮的 reasoning_content 在多轮重发时原样回传，
  * 丢弃会招致上游 400（providers envelope.c 同口径），也让下一轮丢失思考链。 */
-static void llm_append_assistant(loop_ctx_t *r, agent_stream_result_t *sr, const cJSON *calls)
+static void llm_append_asst(loop_ctx_t *r, agent_stream_result_t *sr, const cJSON *calls)
 {
     cJSON *am = cJSON_CreateObject();
     cJSON_AddStringToObject(am, "role", "assistant");
@@ -844,7 +844,7 @@ static void llm_append_assistant(loop_ctx_t *r, agent_stream_result_t *sr, const
 static int run_llm_round(loop_ctx_t *r, cJSON **tool_calls)
 {
     *tool_calls = NULL;
-    char *params = run_build_llm_params(r->args->model, r->messages, r->catalog,
+    char *params = mk_llm_params(r->args->model, r->messages, r->catalog,
                                         r->cat_src != NULL);
     if (!params)
         return -1;
@@ -867,9 +867,9 @@ static int run_llm_round(loop_ctx_t *r, cJSON **tool_calls)
     if (lrc != AIRY_SUCCESS || sr.error_code != 0)
         return llm_fail_fill(r, lrc, &sr);
 
-    llm_record_usage(r, &sr);
+    usage_record(r, &sr);
     cJSON *calls = llm_take_calls(sr.tools);
-    llm_append_assistant(r, &sr, calls);
+    llm_append_asst(r, &sr, calls);
 
     if (calls) {
         AIRY_FREE(sr.text);
@@ -946,7 +946,7 @@ static void run_cat_add(cJSON *tools, const char *name, const char *desc, const 
     cJSON_AddItemToArray(tools, entry);
 }
 
-static int run_cat_denied_has(const cJSON *denied, const char *name)
+static int cat_denied_has(const cJSON *denied, const char *name)
 {
     const cJSON *it = NULL;
     if (!denied || !name || !name[0])
@@ -977,7 +977,7 @@ static const char *cat_block(const cJSON *denied, const char *name)
 /* 记录不可用原因：同一工具在会话内保留首个原因，不因后续调用改写。 */
 static void run_cat_deny(cJSON *denied, const char *name, const char *reason)
 {
-    if (!denied || !name || !name[0] || run_cat_denied_has(denied, name))
+    if (!denied || !name || !name[0] || cat_denied_has(denied, name))
         return;
     cJSON *e = cJSON_CreateObject();
     if (!e)
@@ -1045,7 +1045,7 @@ static uint64_t run_cat_sig(const loop_ctx_t *r)
 /* tool_d 不可达时的 bootstrap：静态 SSoT 只保证模型仍有工具可用，事件必须
  * 标 catalog_source=static（判据允许的唯一例外，且必须对客户端可见）。
  * 会话内已撤销的工具在 bootstrap 中同样剔除。 */
-static void run_catalog_static(loop_ctx_t *r)
+static void catalog_static(loop_ctx_t *r)
 {
     cJSON *src = cJSON_Parse(AIRY_TOOLS_JSON_SOURCE);
     if (!src)
@@ -1053,7 +1053,7 @@ static void run_catalog_static(loop_ctx_t *r)
     for (int i = cJSON_GetArraySize(src) - 1; i >= 0; --i) {
         const char *n = cJSON_GetStringValue(
             cJSON_GetObjectItem(cJSON_GetObjectItem(cJSON_GetArrayItem(src, i), "function"), "name"));
-        if (n && run_cat_denied_has(r->cat_denied, n))
+        if (n && cat_denied_has(r->cat_denied, n))
             cJSON_DeleteItemFromArray(src, i);
     }
     cJSON_Delete(r->catalog);
@@ -1075,7 +1075,7 @@ static void catalog_take(loop_ctx_t *r, const cJSON *it, cJSON *next)
                      cJSON_GetStringValue(cJSON_GetObjectItem(it, AIRY_RS_K_DENIED_REASON)));
         return;
     }
-    if (run_cat_denied_has(r->cat_denied, n))
+    if (cat_denied_has(r->cat_denied, n))
         return; /* 会话内已证不可用：不再回到可见集 */
     run_cat_add(next, n, cJSON_GetStringValue(cJSON_GetObjectItem(it, "description")),
                 cJSON_GetObjectItem(it, "input_schema"));
@@ -1083,7 +1083,7 @@ static void catalog_take(loop_ctx_t *r, const cJSON *it, cJSON *next)
 
 /* 子任务委派能力注入（N-8）：只在本层仍可下探时出现在目录里。到顶后目录
  * 没有这项能力，模型不会再试着派活，也不需要靠报错教会它边界。 */
-static void run_cat_inject_sub(loop_ctx_t *r)
+static void cat_inject_sub(loop_ctx_t *r)
 {
     const cJSON *it = NULL;
     cJSON *schema = NULL;
@@ -1106,7 +1106,7 @@ static void run_cat_inject_sub(loop_ctx_t *r)
 /* 目录已换：摘要变化才推送快照事件。 */
 static void catalog_publish(loop_ctx_t *r)
 {
-    run_cat_inject_sub(r);
+    cat_inject_sub(r);
     uint64_t sig = run_cat_sig(r);
     if (sig != r->cat_hash) {
         r->cat_hash = sig;
@@ -1116,7 +1116,7 @@ static void catalog_publish(loop_ctx_t *r)
 
 /* 每轮唯一的一次目录采样：include_denied 一次取全，避免两次调用产生两份
  * 不一致快照；不可用条目在此分流进 cat_denied，绝不进 catalog。 */
-static void run_catalog_load(loop_ctx_t *r)
+static void catalog_load(loop_ctx_t *r)
 {
     if (!r->catalog || !r->cat_denied)
         return;
@@ -1132,7 +1132,7 @@ static void run_catalog_load(loop_ctx_t *r)
     cJSON *list = root ? (cJSON_IsArray(root) ? root : cJSON_GetObjectItem(root, "tools")) : NULL;
     if (!cJSON_IsArray(list)) {
         cJSON_Delete(root);
-        run_catalog_static(r);
+        catalog_static(r);
         catalog_publish(r);
         return;
     }
@@ -1218,7 +1218,7 @@ static char *run_b64url(const unsigned char *src, size_t n)
 
 /* 已完成步骤摘要：只保留最近 keep 条，字段压到最小（工具名、成败、结果首
  * 段、换路原因），避免令牌膨胀成第二份历史。 */
-static cJSON *run_resume_steps(const cJSON *trace, int keep)
+static cJSON *resume_steps(const cJSON *trace, int keep)
 {
     cJSON *steps = cJSON_CreateArray();
     if (!steps)
@@ -1264,7 +1264,7 @@ static char *run_resume_pack(const loop_ctx_t *r, int keep)
     cJSON_AddStringToObject(p, "sess", r->sess ? r->sess : "");
     cJSON_AddStringToObject(p, "prompt", prompt);
     cJSON_AddStringToObject(p, "pending", pending);
-    cJSON *steps = run_resume_steps(r->trace, keep);
+    cJSON *steps = resume_steps(r->trace, keep);
     if (steps)
         cJSON_AddItemToObject(p, "steps", steps);
     cJSON_AddNumberToObject(p, "used", r->out->rounds_used);
@@ -1408,7 +1408,7 @@ static void run_tc_head(loop_ctx_t *r, run_tc_t *c, cJSON *tc)
     }
     run_ev_send(r, AIRY_RS_TYPE_TOOL_START, ev);
     c->sig = run_call_sig(c->tname, c->targs);
-    c->blocked = run_repeat_blocked(r->fail_sig, r->fail_repeat, c->sig);
+    c->blocked = repeat_blocked(r->fail_sig, r->fail_repeat, c->sig);
 }
 
 /* C-16：派发面与下发面同源。模型可能凭历史记忆调用本轮目录外的工具
@@ -1506,7 +1506,7 @@ static int run_tc_exec(loop_ctx_t *r, run_tc_t *c)
     if (sub_is_tool(c->tname))
         return run_tc_sub(r, c);
     run_appr_ui_t ui = run_appr_ui(r);
-    c->erc = run_execute_tool(c->tname, c->targs, &c->res, &code, r->args->allow_dangerous,
+    c->erc = run_tool_exec(c->tname, c->targs, &c->res, &code, r->args->allow_dangerous,
                               run_tok(r->args->session), r->args->agent_id, r->args->audit_id,
                               &ui);
     r->out->tool_ms += airy_time_ms() - t0;
@@ -1531,7 +1531,7 @@ static int run_tc_exec(loop_ctx_t *r, run_tc_t *c)
         return 0;
     run_alt_t alt;
     if (run_alt_plan(c->tname, c->targs, &alt) && run_cat_has(r->catalog, alt.tool)) {
-        c->erc = run_alt_try(r, &alt, run_execute_tool, &c->res, &c->fbev);
+        c->erc = run_alt_try(r, &alt, run_tool_exec, &c->res, &c->fbev);
         snprintf(c->note, sizeof(c->note), "%s failed; switched to %s", c->tname, alt.tool);
         c->why = c->note;
     } else {
@@ -1548,7 +1548,7 @@ static int run_tc_exec(loop_ctx_t *r, run_tc_t *c)
  * 尚未真正执行，不计入熔断，避免替模型把 run 直接判死。 */
 static void run_tc_acct(loop_ctx_t *r, run_tc_t *c)
 {
-    if (!c->blocked && run_fail_streak_bump(&r->streak, c->erc)) {
+    if (!c->blocked && fail_streak_inc(&r->streak, c->erc)) {
         r->fused = 1;
         snprintf(r->fuse, sizeof(r->fuse), "%s: %s", c->tname, c->res ? c->res : "");
         r->fuse[utf8_prefix_len(r->fuse, strlen(r->fuse))] = '\0';
@@ -1589,7 +1589,7 @@ static const char *run_ckpt_key(const loop_ctx_t *r)
 
 /* D-12：工具边界即检查点。令牌只含边界前的步骤摘要，守护重启后客户端
  * 凭 agent.turns 取回令牌续跑，不会重复执行已完成的工具。 */
-static void tc_rec_checkpoint(loop_ctx_t *r, const char *tname)
+static void tc_rec_cp(loop_ctx_t *r, const char *tname)
 {
     if (r->out->rounds_used > 0) {
         char *tok = run_resume_emit(r);
@@ -1632,7 +1632,7 @@ static void run_tc_rec(loop_ctx_t *r, run_tc_t *c)
         cJSON_AddItemToObject(tr, "fallback", c->fbev);
     cJSON_AddItemToArray(r->trace, tr);
 
-    tc_rec_checkpoint(r, c->tname);
+    tc_rec_cp(r, c->tname);
     AIRY_FREE(content);
     AIRY_FREE(c->res);
     c->res = NULL;
@@ -1772,7 +1772,7 @@ static int run_all_sub(cJSON *calls, int n)
 }
 
 /* 整轮委派并行执行；返回熔断是否触发。 */
-static int run_tool_parallel(loop_ctx_t *r, cJSON *calls, int n)
+static int tool_parallel(loop_ctx_t *r, cJSON *calls, int n)
 {
     run_par_job_t *jobs = (run_par_job_t *)AIRY_CALLOC((size_t)n, sizeof(*jobs));
     airy_thread_t *th = (airy_thread_t *)AIRY_CALLOC((size_t)n, sizeof(*th));
@@ -1851,7 +1851,7 @@ static int run_step(loop_ctx_t *r)
     int n = cJSON_GetArraySize(calls);
     /* P1-7：整轮都是委派且不少于两条时才并行，其余保持原串行路径。 */
     if (n >= RUN_PAR_MIN && n <= AGENT_SUB_CONC_CAP && run_all_sub(calls, n))
-        run_tool_parallel(r, calls, n);
+        tool_parallel(r, calls, n);
     else
         for (int k = 0; k < n && !r->fused && !r->user_cancel; k++)
             run_tool_one(r, cJSON_GetArrayItem(calls, k));
@@ -1978,7 +1978,7 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
 
         /* C-16：每轮采样一次工具目录（≤1 次 list_tools），失败回落静态
          * bootstrap 并以 catalog_source=static 事件对客户端可见。 */
-        run_catalog_load(r);
+        catalog_load(r);
         int st = run_step(r);
         if (st != 1) {
             rc = st;
