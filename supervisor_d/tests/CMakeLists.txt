@@ -10,13 +10,18 @@ enable_testing()
 
 # supervisor_d 为零依赖自持单元（不链接任何项目内库）：测试直接编入
 # 被测源件（不含 main.c），仅链系统库（POSIX libc / Windows ws2_32）。
+# 源集从 modules/sources.cmake 的清单派生而不是手抄：此处曾手抄一份，
+# 泵拆出 out_pump.c 后清单未跟上，链接期丢符号（与 llm_d 测试同一教训）。
+set(SUP_TEST_SOURCES "")
+foreach(_sup_src ${SUPERVISOR_D_SOURCES})
+    if(_sup_src STREQUAL "src/main.c")
+        continue()
+    endif()
+    list(APPEND SUP_TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../${_sup_src})
+endforeach()
+
 add_executable(sup_test_supervisor_core test_supervisor_core.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src/decl/decl.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src/admit/admit.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src/proc/proc.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src/svc.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src/ctrl/ctrl.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/../src/net/net.c
+    ${SUP_TEST_SOURCES}
 )
 
 target_include_directories(sup_test_supervisor_core PRIVATE
