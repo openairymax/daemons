@@ -27,36 +27,36 @@
 
 #include <time.h>
 
-static void handle_register_agent(cJSON *params, int id, airy_sock_t fd);
-static void handle_unregister_agent(cJSON *params, int id, airy_sock_t fd);
-static void handle_discover(cJSON *params, int id, airy_sock_t fd);
-static void handle_create_task(cJSON *params, int id, airy_sock_t fd);
-static void handle_update_task(cJSON *params, int id, airy_sock_t fd);
-static void handle_cancel_task(cJSON *params, int id, airy_sock_t fd);
-static void handle_get_task(cJSON *params, int id, airy_sock_t fd);
-static void handle_send_message(cJSON *params, int id, airy_sock_t fd);
-static void handle_count(int id, airy_sock_t fd);
-static void handle_health_check(int id, airy_sock_t fd);
-static void handle_get_stats(int id, airy_sock_t fd);
+static void a2a_reg_agent(cJSON *params, int id, airy_sock_t fd);
+static void a2a_unreg_agent(cJSON *params, int id, airy_sock_t fd);
+static void a2a_discover(cJSON *params, int id, airy_sock_t fd);
+static void a2a_new_task(cJSON *params, int id, airy_sock_t fd);
+static void a2a_upd_task(cJSON *params, int id, airy_sock_t fd);
+static void a2a_cancel_task(cJSON *params, int id, airy_sock_t fd);
+static void a2a_get_task(cJSON *params, int id, airy_sock_t fd);
+static void a2a_send_msg(cJSON *params, int id, airy_sock_t fd);
+static void a2a_count(int id, airy_sock_t fd);
+static void a2a_health(int id, airy_sock_t fd);
+static void a2a_stats(int id, airy_sock_t fd);
 
-DAEMON_RPC_SHELL(register_agent, handle_register_agent)
-DAEMON_RPC_SHELL(unregister_agent, handle_unregister_agent)
-DAEMON_RPC_SHELL(discover_agents, handle_discover)
-DAEMON_RPC_SHELL(create_task, handle_create_task)
-DAEMON_RPC_SHELL(update_task, handle_update_task)
-DAEMON_RPC_SHELL(cancel_task, handle_cancel_task)
-DAEMON_RPC_SHELL(get_task, handle_get_task)
-DAEMON_RPC_SHELL(send_message, handle_send_message)
+DAEMON_RPC_SHELL(register_agent, a2a_reg_agent)
+DAEMON_RPC_SHELL(unregister_agent, a2a_unreg_agent)
+DAEMON_RPC_SHELL(discover_agents, a2a_discover)
+DAEMON_RPC_SHELL(create_task, a2a_new_task)
+DAEMON_RPC_SHELL(update_task, a2a_upd_task)
+DAEMON_RPC_SHELL(cancel_task, a2a_cancel_task)
+DAEMON_RPC_SHELL(get_task, a2a_get_task)
+DAEMON_RPC_SHELL(send_message, a2a_send_msg)
 
 /* L2 协议别名：a2a.send == send_message；a2a.receive == get_task。 */
-DAEMON_RPC_SHELL(send, handle_send_message)
-DAEMON_RPC_SHELL(receive, handle_get_task)
+DAEMON_RPC_SHELL(send, a2a_send_msg)
+DAEMON_RPC_SHELL(receive, a2a_get_task)
 
-DAEMON_RPC_SHELL0(count, handle_count)
-DAEMON_RPC_SHELL0(health_check, handle_health_check)
-DAEMON_RPC_SHELL0(get_stats, handle_get_stats)
+DAEMON_RPC_SHELL0(count, a2a_count)
+DAEMON_RPC_SHELL0(health_check, a2a_health)
+DAEMON_RPC_SHELL0(get_stats, a2a_stats)
 
-static char *a2a_cjson_to_string(cJSON *obj)
+static char *a2a_to_str(cJSON *obj)
 {
     if (!obj)
         return NULL;
@@ -92,7 +92,7 @@ static void reply_result(airy_sock_t fd, int id, int ret, char *result_json,
     a2a_result_free(result_json);
 }
 
-static void handle_register_agent(cJSON *params, int id, airy_sock_t client_fd)
+static void a2a_reg_agent(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *agent_id = cJSON_GetObjectItem(params, "id");
     cJSON *name = cJSON_GetObjectItem(params, "name");
@@ -100,7 +100,7 @@ static void handle_register_agent(cJSON *params, int id, airy_sock_t client_fd)
     JSONRPC_REQUIRE(agent_id && cJSON_IsString(agent_id), client_fd, "Missing id string", id);
     JSONRPC_REQUIRE(name && cJSON_IsString(name), client_fd, "Missing name string", id);
 
-    char *card_json = a2a_cjson_to_string(params);
+    char *card_json = a2a_to_str(params);
     if (!card_json) {
         JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Card serialize failed", id);
         return;
@@ -113,7 +113,7 @@ static void handle_register_agent(cJSON *params, int id, airy_sock_t client_fd)
                  "Agent register failed", "register_agent");
 }
 
-static void handle_unregister_agent(cJSON *params, int id, airy_sock_t client_fd)
+static void a2a_unreg_agent(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *agent_id = cJSON_GetObjectItem(params, "agent_id");
     JSONRPC_REQUIRE(agent_id && cJSON_IsString(agent_id), client_fd, "Missing agent_id", id);
@@ -124,7 +124,7 @@ static void handle_unregister_agent(cJSON *params, int id, airy_sock_t client_fd
                  "Agent not found", NULL);
 }
 
-static void handle_discover(cJSON *params, int id, airy_sock_t client_fd)
+static void a2a_discover(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *capability = cJSON_GetObjectItem(params, "capability");
     cJSON *skill = cJSON_GetObjectItem(params, "skill");
@@ -139,7 +139,7 @@ static void handle_discover(cJSON *params, int id, airy_sock_t client_fd)
                  "Discover failed", NULL);
 }
 
-static void handle_create_task(cJSON *params, int id, airy_sock_t client_fd)
+static void a2a_new_task(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *agent_id = cJSON_GetObjectItem(params, "agent_id");
     cJSON *description = cJSON_GetObjectItem(params, "description");
@@ -158,7 +158,7 @@ static void handle_create_task(cJSON *params, int id, airy_sock_t client_fd)
                  "Task create failed", "create_task");
 }
 
-static void handle_update_task(cJSON *params, int id, airy_sock_t client_fd)
+static void a2a_upd_task(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *task_id = cJSON_GetObjectItem(params, "task_id");
     cJSON *state = cJSON_GetObjectItem(params, "state");
@@ -178,7 +178,7 @@ static void handle_update_task(cJSON *params, int id, airy_sock_t client_fd)
                  "Task not found", NULL);
 }
 
-static void handle_cancel_task(cJSON *params, int id, airy_sock_t client_fd)
+static void a2a_cancel_task(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *task_id = cJSON_GetObjectItem(params, "task_id");
     cJSON *reason = cJSON_GetObjectItem(params, "reason");
@@ -193,7 +193,7 @@ static void handle_cancel_task(cJSON *params, int id, airy_sock_t client_fd)
                  "Task not found", NULL);
 }
 
-static void handle_get_task(cJSON *params, int id, airy_sock_t client_fd)
+static void a2a_get_task(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *task_id = cJSON_GetObjectItem(params, "task_id");
     JSONRPC_REQUIRE(task_id && cJSON_IsString(task_id), client_fd, "Missing task_id", id);
@@ -204,7 +204,7 @@ static void handle_get_task(cJSON *params, int id, airy_sock_t client_fd)
                  "Task not found", NULL);
 }
 
-static void handle_send_message(cJSON *params, int id, airy_sock_t client_fd)
+static void a2a_send_msg(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *target = cJSON_GetObjectItem(params, "target_agent_id");
     cJSON *role = cJSON_GetObjectItem(params, "role");
@@ -221,7 +221,7 @@ static void handle_send_message(cJSON *params, int id, airy_sock_t client_fd)
                  "Send message failed", "send_message");
 }
 
-static void handle_count(int id, airy_sock_t client_fd)
+static void a2a_count(int id, airy_sock_t client_fd)
 {
     size_t agent_count = 0;
     size_t task_count = 0;
@@ -234,7 +234,7 @@ static void handle_count(int id, airy_sock_t client_fd)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void handle_health_check(int id, airy_sock_t client_fd)
+static void a2a_health(int id, airy_sock_t client_fd)
 {
     bool healthy = g_service != NULL;
     size_t agent_count = 0;
@@ -252,7 +252,7 @@ static void handle_health_check(int id, airy_sock_t client_fd)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void handle_get_stats(int id, airy_sock_t client_fd)
+static void a2a_stats(int id, airy_sock_t client_fd)
 {
     size_t agent_count = 0;
     size_t task_count = 0;
