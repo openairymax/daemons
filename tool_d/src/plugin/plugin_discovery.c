@@ -422,7 +422,7 @@ int plugin_discovery_scan(plugin_discovery_result_t **out_results, size_t *out_c
 #endif
 
     /* 结果数组只归调用方：头文件约定 caller frees，若在此再存一份引用，
-     * destroy 会对同一块内存二次释放（plugin_rpc_cleanup 先 free 再
+     * destroy 会对同一块内存二次释放（plugin_rpc_fini 先 free 再
      * destroy 即崩）。 */
     *out_results = results;
     *out_count = found;

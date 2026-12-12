@@ -152,7 +152,7 @@ void svc_destroy(void)
     g_avail_pool = NULL;
 
     /* 插件执行域随 tool_d 回收（幂等，可重入 fail_svc 路径） */
-    plugin_rpc_cleanup();
+    plugin_rpc_fini();
     if (g_service) {
         tool_service_destroy(g_service);
         g_service = NULL;
@@ -165,7 +165,7 @@ void svc_destroy(void)
  * 改路由到此）。 */
 int svc_attach(void *dispatcher)
 {
-    if (plugin_rpc_register(dispatcher) != 0)
+    if (plugin_rpc_reg(dispatcher) != 0)
         return -1;
     return skill_rpc_register(dispatcher);
 }

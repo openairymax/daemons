@@ -110,7 +110,7 @@ int plugin_rpc_init(void)
     return 0;
 }
 
-void plugin_rpc_cleanup(void)
+void plugin_rpc_fini(void)
 {
     plugin_discovery_free_results(g_discovered, g_discovered_count);
     g_discovered = NULL;
@@ -120,7 +120,7 @@ void plugin_rpc_cleanup(void)
 }
 
 /* ── RPC 处理器（自 plugin_d main.c 移植，语义不变） ───────────────── */
-static void prpc_handle_load(cJSON *params, int id, void *user_data)
+static void prpc_load(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
     cJSON *library_path = cJSON_GetObjectItem(params, "library_path");
@@ -144,7 +144,7 @@ static void prpc_handle_load(cJSON *params, int id, void *user_data)
     SVC_LOG_INFO("plugin.load OK: name=%s library=%s", out_name, library_path->valuestring);
 }
 
-static void prpc_handle_unload(cJSON *params, int id, void *user_data)
+static void prpc_unload(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
     cJSON *name = cJSON_GetObjectItem(params, "name");
@@ -160,7 +160,7 @@ static void prpc_handle_unload(cJSON *params, int id, void *user_data)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void prpc_handle_start(cJSON *params, int id, void *user_data)
+static void prpc_start(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
     cJSON *name = cJSON_GetObjectItem(params, "name");
@@ -175,7 +175,7 @@ static void prpc_handle_start(cJSON *params, int id, void *user_data)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void prpc_handle_stop(cJSON *params, int id, void *user_data)
+static void prpc_stop(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
     cJSON *name = cJSON_GetObjectItem(params, "name");
@@ -190,7 +190,7 @@ static void prpc_handle_stop(cJSON *params, int id, void *user_data)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void prpc_handle_exec(cJSON *params, int id, void *user_data)
+static void prpc_exec(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
     cJSON *name = cJSON_GetObjectItem(params, "name");
@@ -209,7 +209,7 @@ static void prpc_handle_exec(cJSON *params, int id, void *user_data)
     AIRY_FREE(output);
 }
 
-static void prpc_handle_metadata(cJSON *params, int id, void *user_data)
+static void prpc_meta(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
     cJSON *name = cJSON_GetObjectItem(params, "name");
@@ -231,7 +231,7 @@ static void prpc_handle_metadata(cJSON *params, int id, void *user_data)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void prpc_handle_state(cJSON *params, int id, void *user_data)
+static void prpc_state(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
     cJSON *name = cJSON_GetObjectItem(params, "name");
@@ -241,7 +241,7 @@ static void prpc_handle_state(cJSON *params, int id, void *user_data)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void prpc_handle_stats(cJSON *params, int id, void *user_data)
+static void prpc_stats(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
     cJSON *name = cJSON_GetObjectItem(params, "name");
@@ -275,7 +275,7 @@ static void prpc_handle_stats(cJSON *params, int id, void *user_data)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void prpc_handle_list(cJSON *params, int id, void *user_data)
+static void prpc_list(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
     cJSON *type_filter = cJSON_GetObjectItem(params, "type_filter");
@@ -302,7 +302,7 @@ static void prpc_handle_list(cJSON *params, int id, void *user_data)
     }
 }
 
-static void prpc_handle_health(cJSON *params, int id, void *user_data)
+static void prpc_health(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
     (void)params;
@@ -324,25 +324,25 @@ static void prpc_handle_health(cJSON *params, int id, void *user_data)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-int plugin_rpc_register(void *disp)
+int plugin_rpc_reg(void *disp)
 {
     method_dispatcher_t *d = (method_dispatcher_t *)disp;
     /* plugin_* 前缀登记：与 tool.execute/list 等既有方法名区分，避免
      * 覆盖 tool 语义（tool.execute=工具执行，plugin_execute=插件执行）。
      * L2 协议标准方法 + 别名（plugin.install / uninstall / health_check）。 */
     static const method_desc_t methods[] = {
-        {"plugin_load", prpc_handle_load},
-        {"plugin_unload", prpc_handle_unload},
-        {"plugin_start", prpc_handle_start},
-        {"plugin_stop", prpc_handle_stop},
-        {"plugin_execute", prpc_handle_exec},
-        {"plugin_get_metadata", prpc_handle_metadata},
-        {"plugin_get_state", prpc_handle_state},
-        {"plugin_get_stats", prpc_handle_stats},
-        {"plugin_list", prpc_handle_list},
-        {"plugin_install", prpc_handle_load},
-        {"plugin_uninstall", prpc_handle_unload},
-        {"plugin_health_check", prpc_handle_health},
+        {"plugin_load", prpc_load},
+        {"plugin_unload", prpc_unload},
+        {"plugin_start", prpc_start},
+        {"plugin_stop", prpc_stop},
+        {"plugin_execute", prpc_exec},
+        {"plugin_get_metadata", prpc_meta},
+        {"plugin_get_state", prpc_state},
+        {"plugin_get_stats", prpc_stats},
+        {"plugin_list", prpc_list},
+        {"plugin_install", prpc_load},
+        {"plugin_uninstall", prpc_unload},
+        {"plugin_health_check", prpc_health},
     };
     int rc = disp_register_all(d, methods, sizeof(methods) / sizeof(methods[0]));
     if (rc == 0)

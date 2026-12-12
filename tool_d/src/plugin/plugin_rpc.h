@@ -6,8 +6,8 @@
  * @brief 插件执行域 RPC 服务（0.1.9 M4：plugin_d → tool_d 整编）。
  *
  * tool_d 内承载插件 dlopen 执行域：plugin_rpc_init 初始化权限/发现/
- * 扫描，plugin_rpc_register 在 tool.* 命名空间登记 plugin_* 方法，
- * plugin_rpc_cleanup 对称回收。gateway plugin.* cap 改路由到 tool
+ * 扫描，plugin_rpc_reg 在 tool.* 命名空间登记 plugin_* 方法，
+ * plugin_rpc_fini 对称回收。gateway plugin.* cap 改路由到 tool
  * 命名空间（旧 namespace 保留转发）。
  */
 
@@ -22,10 +22,10 @@ extern "C" {
 int plugin_rpc_init(void);
 
 /* 对称清理（幂等）。 */
-void plugin_rpc_cleanup(void);
+void plugin_rpc_fini(void);
 
 /* 在 tool_d 方法调度器上登记 plugin_* 方法（12 个）；返回 0 全部成功。 */
-int plugin_rpc_register(void *disp);
+int plugin_rpc_reg(void *disp);
 
 #ifdef __cplusplus
 }
