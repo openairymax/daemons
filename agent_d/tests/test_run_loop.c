@@ -600,7 +600,7 @@ static void test_resume_roundtrip(void)
 
     char *tok = run_resume_emit(&r);
     CHECK(tok != NULL, "roundtrip: token emitted");
-    cJSON *p = run_resume_parse(tok ? tok : "");
+    cJSON *p = resume_parse(tok ? tok : "");
     CHECK(p != NULL, "roundtrip: token parsed as JSON");
     char *ctx = p ? run_seed_render(p) : NULL;
     CHECK(ctx && strstr(ctx, "shell_run") != NULL, "roundtrip: step summary kept");
@@ -608,8 +608,8 @@ static void test_resume_roundtrip(void)
     CHECK(ctx && strstr(ctx, "next: retry via the mirror endpoint") != NULL,
           "roundtrip: pending goal kept");
     CHECK(ctx && strlen(ctx) < 2048, "roundtrip: compact context, not a full replay");
-    CHECK(run_resume_parse("not*base64!") == NULL, "roundtrip: corrupted token rejected");
-    CHECK(run_resume_parse("") == NULL, "roundtrip: empty token rejected");
+    CHECK(resume_parse("not*base64!") == NULL, "roundtrip: corrupted token rejected");
+    CHECK(resume_parse("") == NULL, "roundtrip: empty token rejected");
 
     AIRY_FREE(ctx);
     cJSON_Delete(p);
