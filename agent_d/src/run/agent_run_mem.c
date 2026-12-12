@@ -13,7 +13,7 @@
  * 总长不超过 3900 字节；同一 record_id 只注入一次。
  */
 
-#include "agent_run_internal.h"
+#include "agent_run_loop.h"
 
 #include "airy_memory.h"
 #include "daemon_rpc_client.h"

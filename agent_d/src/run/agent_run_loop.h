@@ -3,7 +3,8 @@
 
 /**
  * @file agent_run_loop.h
- * @brief ReAct 工具循环域：入参/产物契约、轮次与预算解析、失败语义分类。
+ * @brief ReAct 工具循环域：入参/产物契约、轮次与预算解析、失败语义分类、
+ *        上下文记忆召回。
  *
  * 循环只借用会话的取消位与事件通道，不拥有会话注册表；会话类型在此仅作
  * 前置声明，避免循环域反过来依赖引擎域头。
@@ -135,6 +136,18 @@ int rounds_usage_stalled(int *stall, uint64_t *last_usage, uint64_t used);
  *         AIRY_EBUDGET 轮次预算耗尽（产物照常移交）；负值失败
  */
 int agent_run_tool_loop(const agent_run_loop_args_t *args, agent_run_loop_result_t *out);
+
+/**
+ * @brief 取本会话记忆上下文（最近记录 + 检索命中），拼为 system 正文。
+ *
+ * 范围按 conv 收窄到当前会话；mem_d 不可达、无记录或全部命中重复时
+ * 返回 NULL，调用方按「无记忆」继续本轮。
+ *
+ * @param sess [in] 会话 ID（BORROW）。
+ * @param prompt [in] 本轮用户输入（BORROW）。
+ * @return 堆字符串（TRANSFER，调用方 AIRY_FREE）；无内容为 NULL。
+ */
+char *run_mem_recall(const char *sess, const char *prompt);
 
 #ifdef __cplusplus
 }
