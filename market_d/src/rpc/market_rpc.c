@@ -22,39 +22,39 @@
 #include "param_validator.h"
 #include "svc_logger.h"
 
-static void handle_register_agent(cJSON *params, int id, airy_sock_t fd);
-static void handle_search_agents(cJSON *params, int id, airy_sock_t fd);
-static void handle_install_agent(cJSON *params, int id, airy_sock_t fd);
-static void handle_uninst_agent(cJSON *params, int id, airy_sock_t fd);
-static void handle_register_skill(cJSON *params, int id, airy_sock_t fd);
-static void handle_search_skills(cJSON *params, int id, airy_sock_t fd);
-static void handle_uninst_skill(cJSON *params, int id, airy_sock_t fd);
-static void handle_check_update(cJSON *params, int id, airy_sock_t fd);
-static void handle_sync_registry(cJSON *params, int id, airy_sock_t fd);
-static void handle_health_check(int id, airy_sock_t fd);
+static void mkt_reg_agent(cJSON *params, int id, airy_sock_t fd);
+static void mkt_find_agents(cJSON *params, int id, airy_sock_t fd);
+static void mkt_inst_agent(cJSON *params, int id, airy_sock_t fd);
+static void mkt_rm_agent(cJSON *params, int id, airy_sock_t fd);
+static void mkt_reg_skill(cJSON *params, int id, airy_sock_t fd);
+static void mkt_find_skills(cJSON *params, int id, airy_sock_t fd);
+static void mkt_rm_skill(cJSON *params, int id, airy_sock_t fd);
+static void mkt_check_upd(cJSON *params, int id, airy_sock_t fd);
+static void mkt_sync_reg(cJSON *params, int id, airy_sock_t fd);
+static void mkt_health(int id, airy_sock_t fd);
 static void handle_publish(cJSON *params, int id, airy_sock_t fd);
-static void handle_get_stats(int id, airy_sock_t fd);
+static void mkt_stats(int id, airy_sock_t fd);
 
-DAEMON_RPC_SHELL(register_agent, handle_register_agent)
-DAEMON_RPC_SHELL(search_agents, handle_search_agents)
-DAEMON_RPC_SHELL(install_agent, handle_install_agent)
-DAEMON_RPC_SHELL(uninstall_agent, handle_uninst_agent)
-DAEMON_RPC_SHELL(register_skill, handle_register_skill)
-DAEMON_RPC_SHELL(search_skills, handle_search_skills)
-DAEMON_RPC_SHELL(uninstall_skill, handle_uninst_skill)
-DAEMON_RPC_SHELL(check_update, handle_check_update)
-DAEMON_RPC_SHELL(sync_registry, handle_sync_registry)
+DAEMON_RPC_SHELL(register_agent, mkt_reg_agent)
+DAEMON_RPC_SHELL(search_agents, mkt_find_agents)
+DAEMON_RPC_SHELL(install_agent, mkt_inst_agent)
+DAEMON_RPC_SHELL(uninstall_agent, mkt_rm_agent)
+DAEMON_RPC_SHELL(register_skill, mkt_reg_skill)
+DAEMON_RPC_SHELL(search_skills, mkt_find_skills)
+DAEMON_RPC_SHELL(uninstall_skill, mkt_rm_skill)
+DAEMON_RPC_SHELL(check_update, mkt_check_upd)
+DAEMON_RPC_SHELL(sync_registry, mkt_sync_reg)
 DAEMON_RPC_SHELL(publish, handle_publish)
 
 /* L2 协议别名：market.search == search_agents；market.install ==
  * install_agent（02-l2-service-protocol.md）。 */
-DAEMON_RPC_SHELL(search, handle_search_agents)
-DAEMON_RPC_SHELL(install, handle_install_agent)
+DAEMON_RPC_SHELL(search, mkt_find_agents)
+DAEMON_RPC_SHELL(install, mkt_inst_agent)
 
-DAEMON_RPC_SHELL0(health_check, handle_health_check)
-DAEMON_RPC_SHELL0(get_stats, handle_get_stats)
+DAEMON_RPC_SHELL0(health_check, mkt_health)
+DAEMON_RPC_SHELL0(get_stats, mkt_stats)
 
-static void handle_register_agent(cJSON *params, int id, airy_sock_t client_fd)
+static void mkt_reg_agent(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *agent_json = jsonrpc_get_object_param(params, "agent");
     JSONRPC_REQUIRE(agent_json, client_fd, "Missing agent object", id);
@@ -83,7 +83,7 @@ static void handle_register_agent(cJSON *params, int id, airy_sock_t client_fd)
     }
 }
 
-static void handle_search_agents(cJSON *params, int id, airy_sock_t client_fd)
+static void mkt_find_agents(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *keyword = get_string_field(params, "keyword", "");
     size_t offset = (size_t)get_double_field(params, "offset", 0.0);
@@ -126,7 +126,7 @@ static void handle_search_agents(cJSON *params, int id, airy_sock_t client_fd)
     JSONRPC_SEND_SUCCESS(client_fd, arr, id);
 }
 
-static void handle_install_agent(cJSON *params, int id, airy_sock_t client_fd)
+static void mkt_inst_agent(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *aid = get_string_field(params, "agent_id", NULL);
     JSONRPC_REQUIRE(aid, client_fd, "Missing agent_id", id);
@@ -181,7 +181,7 @@ static void handle_install_agent(cJSON *params, int id, airy_sock_t client_fd)
     }
 }
 
-static void handle_uninst_agent(cJSON *params, int id, airy_sock_t client_fd)
+static void mkt_rm_agent(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *aid = get_string_field(params, "agent_id", NULL);
     JSONRPC_REQUIRE(aid && *aid, client_fd, "Missing agent_id", id);
@@ -205,7 +205,7 @@ static void handle_uninst_agent(cJSON *params, int id, airy_sock_t client_fd)
     SVC_LOG_INFO("Agent uninstalled: %s", aid);
 }
 
-static void handle_register_skill(cJSON *params, int id, airy_sock_t client_fd)
+static void mkt_reg_skill(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *skill_json = jsonrpc_get_object_param(params, "skill");
     JSONRPC_REQUIRE(skill_json, client_fd, "Missing skill object", id);
@@ -232,7 +232,7 @@ static void handle_register_skill(cJSON *params, int id, airy_sock_t client_fd)
     }
 }
 
-static void handle_search_skills(cJSON *params, int id, airy_sock_t client_fd)
+static void mkt_find_skills(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *keyword = get_string_field(params, "keyword", "");
 
@@ -270,7 +270,7 @@ static void handle_search_skills(cJSON *params, int id, airy_sock_t client_fd)
     JSONRPC_SEND_SUCCESS(client_fd, arr, id);
 }
 
-static void handle_uninst_skill(cJSON *params, int id, airy_sock_t client_fd)
+static void mkt_rm_skill(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *sid = get_string_field(params, "skill_id", NULL);
     JSONRPC_REQUIRE(sid && *sid, client_fd, "Missing skill_id", id);
@@ -294,7 +294,7 @@ static void handle_uninst_skill(cJSON *params, int id, airy_sock_t client_fd)
     SVC_LOG_INFO("Skill uninstalled: %s", sid);
 }
 
-static void handle_check_update(cJSON *params, int id, airy_sock_t client_fd)
+static void mkt_check_upd(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *target = get_string_field(params, "id", NULL);
     JSONRPC_REQUIRE(target && *target, client_fd, "Missing id", id);
@@ -326,7 +326,7 @@ static void handle_check_update(cJSON *params, int id, airy_sock_t client_fd)
     AIRY_FREE(latest);
 }
 
-static void handle_sync_registry(cJSON *params, int id, airy_sock_t client_fd)
+static void mkt_sync_reg(cJSON *params, int id, airy_sock_t client_fd)
 {
     (void)params;
 
@@ -343,14 +343,14 @@ static void handle_sync_registry(cJSON *params, int id, airy_sock_t client_fd)
     SVC_LOG_INFO("Registry synced");
 }
 
-static void handle_health_check(int id, airy_sock_t client_fd)
+static void mkt_health(int id, airy_sock_t client_fd)
 {
     /* 健康 = 服务单例已装配。常量 true 会让 svc_prepare 失败后的守护进程
      * 仍对外宣告健康，编排层因此不会摘流。 */
     reply_health(client_fd, "market_d", g_service != NULL, id);
 }
 
-static void handle_get_stats(int id, airy_sock_t client_fd)
+static void mkt_stats(int id, airy_sock_t client_fd)
 {
     cJSON *result = cJSON_CreateObject();
     cJSON_AddStringToObject(result, "daemon", "market_d");
@@ -417,7 +417,7 @@ static void publish_target(cJSON *agent_json, cJSON *skill_json, bool *is_agent,
 }
 
 /* 成功回执；字段与既有一致，缺省字段不写。 */
-static void publish_reply_ok(airy_sock_t client_fd, int id, bool is_agent, const char *id_str,
+static void mkt_reply_ok(airy_sock_t client_fd, int id, bool is_agent, const char *id_str,
                              const char *version, const install_result_t *result)
 {
     cJSON *resp = cJSON_CreateObject();
@@ -468,7 +468,7 @@ static void handle_publish(cJSON *params, int id, airy_sock_t client_fd)
         SVC_LOG_ERROR("market.publish failed: %s=%s@%s (error=%d)", is_agent ? "agent" : "skill",
                       id_str, version ? version : "(default)", ret);
     } else {
-        publish_reply_ok(client_fd, id, is_agent, id_str, version, result);
+        mkt_reply_ok(client_fd, id, is_agent, id_str, version, result);
     }
 
     if (result) {
