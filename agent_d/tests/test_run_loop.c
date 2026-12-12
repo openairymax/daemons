@@ -39,12 +39,12 @@ static int g_fail = 0;
 static void test_fail_streak(void)
 {
     int s = 0;
-    CHECK(!run_fail_streak_bump(&s, 0) && s == 0, "bump: success resets to zero");
-    CHECK(!run_fail_streak_bump(&s, -1) && s == 1, "bump: first failure counts");
-    CHECK(!run_fail_streak_bump(&s, -1) && s == 2, "bump: streak accumulates");
-    CHECK(run_fail_streak_bump(&s, -1) && s == 3, "bump: fuse trips at K");
-    CHECK(run_fail_streak_bump(&s, -1) && s == 4, "bump: stays tripped");
-    CHECK(!run_fail_streak_bump(&s, 0) && s == 0, "bump: success clears tripped state");
+    CHECK(!fail_streak_inc(&s, 0) && s == 0, "bump: success resets to zero");
+    CHECK(!fail_streak_inc(&s, -1) && s == 1, "bump: first failure counts");
+    CHECK(!fail_streak_inc(&s, -1) && s == 2, "bump: streak accumulates");
+    CHECK(fail_streak_inc(&s, -1) && s == 3, "bump: fuse trips at K");
+    CHECK(fail_streak_inc(&s, -1) && s == 4, "bump: stays tripped");
+    CHECK(!fail_streak_inc(&s, 0) && s == 0, "bump: success clears tripped state");
     CHECK(AGENT_RUN_TOOL_FAIL_LIMIT == 3, "bump: K constant is 3");
 }
 
@@ -326,11 +326,11 @@ static void test_stream_result_free(void)
     sr.error_code = -32603;
     AIRY_STRNCPY_TERM(sr.error_msg, "boom", sizeof(sr.error_msg));
 
-    run_stream_result_free(&sr);
+    stream_res_free(&sr);
     CHECK(!sr.text && !sr.reason && !sr.tools, "free: owned pointers released");
     CHECK(sr.tokens == 0 && sr.cost == 0.0 && sr.error_code == 0 && sr.error_msg[0] == '\0',
           "free: state reset");
-    run_stream_result_free(&sr);
+    stream_res_free(&sr);
     CHECK(!sr.text && !sr.tools, "free: idempotent on cleared result");
 }
 
@@ -486,17 +486,17 @@ static void test_switch_gate(void)
     uint64_t last = 0;
     int repeat = 0;
     CHECK(run_repeat_bump(&last, &repeat, sig, -1) == 1, "repeat: first failure");
-    CHECK(!run_repeat_blocked(last, repeat, sig), "gate: open after 1 failure");
+    CHECK(!repeat_blocked(last, repeat, sig), "gate: open after 1 failure");
     CHECK(run_repeat_bump(&last, &repeat, sig, -1) == 2, "repeat: identical failure twice");
-    CHECK(run_repeat_blocked(last, repeat, sig), "gate: closed after 2 failures");
+    CHECK(repeat_blocked(last, repeat, sig), "gate: closed after 2 failures");
 
     const uint64_t other = run_call_sig("fs_read", "{}");
-    CHECK(!run_repeat_blocked(last, repeat, other), "gate: other call still open");
+    CHECK(!repeat_blocked(last, repeat, other), "gate: other call still open");
     CHECK(run_repeat_bump(&last, &repeat, other, -1) == 1, "repeat: other call resets count");
-    CHECK(!run_repeat_blocked(last, repeat, sig), "gate: old signature no longer armed");
+    CHECK(!repeat_blocked(last, repeat, sig), "gate: old signature no longer armed");
 
     CHECK(run_repeat_bump(&last, &repeat, other, 0) == 0, "repeat: success clears");
-    CHECK(!run_repeat_blocked(last, repeat, other), "gate: success reopens");
+    CHECK(!repeat_blocked(last, repeat, other), "gate: success reopens");
 }
 
 /* base64url 编码：无填充、URL 安全字母表。 */
