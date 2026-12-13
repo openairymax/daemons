@@ -61,7 +61,8 @@ static void run_resolve(const llm_service_t *svc, const provider_t *prov, const 
     __builtin_memset(&cfg, 0, sizeof(cfg));
     cfg.model = req_model;
     cfg.max_tokens = req_max;
-    resolve_gen_params(svc, prov, &cfg, out_model, model_size, out_max);
+    resolve_gen_params(svc->default_model, svc->default_max_output_tokens, prov, &cfg, out_model,
+                       model_size, out_max);
 }
 
 static void test_priority_within_cap(void)

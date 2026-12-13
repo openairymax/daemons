@@ -67,6 +67,14 @@ void svc_chain_ctx(const llm_service_t *svc, llm_route_cfg_t *out)
     *out = ((const struct llm_service *)svc)->route;
 }
 
+void svc_gen_ctx(const llm_service_t *svc, const char **model, int *max_out)
+{
+    if (model)
+        *model = llm_service_default_model(svc);
+    if (max_out)
+        *max_out = svc ? ((const struct llm_service *)svc)->default_max_output_tokens : 0;
+}
+
 /* 跨域桥（0.1.20 FanOut）：注册表精确查找留在 rpc 域内，锁粒度与 0.1.19
  * 一致（持 svc->lock 查表，返回的 provider 由注册表世代保证存活）。 */
 const provider_t *svc_find_prov(llm_service_t *svc, const char *model)

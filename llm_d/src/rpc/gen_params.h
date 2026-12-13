@@ -12,7 +12,8 @@
 #ifndef AIRY_RT_LLM_GEN_PARAMS_H
 #define AIRY_RT_LLM_GEN_PARAMS_H
 
-#include "service.h"
+#include "airy_prov/provider_rec.h"
+#include "llm_service_types.h"
 
 #include <stddef.h>
 
@@ -26,14 +27,15 @@ extern "C" {
  * 三方来源：调用方显式值（意图）> 注册表中该模型声明的上限（边界）>
  * 引擎默认上限（兜底）。同步与流式两条路径共用，避免口径漂移。
  *
- * @param svc          服务实例（取 default_model / default_max_output_tokens）
+ * @param default_model       引擎默认模型（调用方未声明模型时兜底，可为空）
+ * @param default_max_tokens  引擎默认输出上限（模型条目未声明上限时兜底）
  * @param prov         选定的 provider（取每模型上限，可为 NULL）
  * @param manager      调用方请求配置
  * @param out_model    输出模型名缓冲（非 NULL）
  * @param model_size   out_model 容量
  * @param out_max_tokens 输出解析后的 max_tokens（0 = 不设，交上游默认）
  */
-void resolve_gen_params(const llm_service_t *svc, const provider_t *prov,
+void resolve_gen_params(const char *default_model, int default_max_tokens, const provider_t *prov,
                         const llm_request_config_t *manager, char *out_model, size_t model_size,
                         int *out_max_tokens);
 

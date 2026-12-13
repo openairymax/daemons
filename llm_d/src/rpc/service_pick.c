@@ -13,6 +13,8 @@
 #include "service_pick.h"
 
 #include "error.h"
+#include "router/core/llm_router.h"
+#include "service.h"
 #include "svc_logger.h"
 
 #include <string.h>

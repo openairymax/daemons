@@ -89,13 +89,13 @@ void svc_cache_hint(const llm_request_config_t *manager, char *buf, size_t size)
     snprintf(buf, size, "t=%ld;p=%ld", temp, top_p);
 }
 
-int svc_cache_get(llm_service_t *svc, const char *key, const char *text, const char *model,
+int svc_cache_get(cache_t *cache, const char *key, const char *text, const char *model,
                   const char *ns_hint, int cacheable, llm_response_t **out_response)
 {
-    if (!svc || !key || !text || !model || !out_response) {
-        SVC_LOG_ERROR("svc_cache_get: NULL parameter (svc=%p, key=%p, text=%p, model=%p, out=%p)",
-                      (const void *)svc, (const void *)key, (const void *)text, (const void *)model,
-                      (const void *)out_response);
+    if (!cache || !key || !text || !model || !out_response) {
+        SVC_LOG_ERROR("svc_cache_get: NULL parameter (cache=%p, key=%p, text=%p, model=%p, out=%p)",
+                      (const void *)cache, (const void *)key, (const void *)text,
+                      (const void *)model, (const void *)out_response);
         return 0;
     }
 
@@ -104,7 +104,7 @@ int svc_cache_get(llm_service_t *svc, const char *key, const char *text, const c
     }
 
     char *cached_json = NULL;
-    if (cache_get_string(svc->cache, key, &cached_json) == 1 && cached_json) {
+    if (cache_get_string(cache, key, &cached_json) == 1 && cached_json) {
         llm_response_t *local_resp = response_from_json(cached_json);
         if (local_resp) {
             AIRY_FREE(cached_json);
@@ -124,7 +124,7 @@ int svc_cache_get(llm_service_t *svc, const char *key, const char *text, const c
 
     llm_response_t *sem_resp = response_from_json(sem_json);
     if (sem_resp) {
-        cache_put_string(svc->cache, key, sem_json);
+        cache_put_string(cache, key, sem_json);
         *out_response = sem_resp;
         SVC_LOG_DEBUG("L1 semantic cache hit (promoted to L0)");
     }
@@ -132,10 +132,10 @@ int svc_cache_get(llm_service_t *svc, const char *key, const char *text, const c
     return sem_resp ? 1 : 0;
 }
 
-void svc_cache_put(llm_service_t *svc, const char *key, const char *text, const char *model,
+void svc_cache_put(cache_t *cache, const char *key, const char *text, const char *model,
                    const char *ns_hint, llm_response_t *resp, int cacheable)
 {
-    if (!svc || !key || !text || !model || !resp) {
+    if (!cache || !key || !text || !model || !resp) {
         return;
     }
     if (!cacheable) {
@@ -147,7 +147,7 @@ void svc_cache_put(llm_service_t *svc, const char *key, const char *text, const 
         return;
     }
 
-    cache_put_string(svc->cache, key, resp_json);
+    cache_put_string(cache, key, resp_json);
     llm_semantic_cache_save(text, model, ns_hint, resp_json);
     AIRY_FREE(resp_json);
 }

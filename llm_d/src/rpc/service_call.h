@@ -14,8 +14,9 @@
 #ifndef AIRY_RT_LLM_RPC_SERVICE_CALL_H
 #define AIRY_RT_LLM_RPC_SERVICE_CALL_H
 
-#include "service.h"
-#include "service_chain.h"
+#include "accounting/cost_tracker.h"
+#include "llm_service_types.h"
+#include "svc_step.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,8 +64,14 @@ void note_truncation(const llm_response_t *resp, const char *model, int max_toke
  *
  * 持久化走聚合窗口：dirty 且到阈值/间隔才写，热路径稳态零 I/O；进程退出
  * 的同步落盘由 service destroy 负责。
+ *
+ * @param cost       成本记录句柄（调用方取 svc->cost）
+ * @param state_path 聚合状态落盘路径（调用方取 llm_usage_state_path()）
+ * @param model      实际服务该请求的模型
+ * @param resp       本次响应（就地回填 cost_usd）
  */
-void update_cost_tracking(llm_service_t *svc, const char *model, llm_response_t *resp);
+void update_cost_tracking(cost_tracker_t *cost, const char *state_path, const char *model,
+                          llm_response_t *resp);
 
 /** @brief complete/stream 共用的 routing prelude：复杂度评估与路由决策日志。 */
 void log_routing_prelude(const llm_request_config_t *manager, const char *routing_kind);

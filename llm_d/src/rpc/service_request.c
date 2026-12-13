@@ -27,7 +27,7 @@
 #include "airy_time.h"
 #include "airy_prov/provider_http.h"
 #include "airy_prov/secrets.h"
-#include "router/core/llm_router.h"
+#include "router/core/llm_rtr_ep.h"
 
 /* 漂移探针：请求侧廉价检测（0.1.20 D2-7）。
  * 只检测与上报，不重载——应用唯一入口是 SIGHUP，避免请求线程排空自身
@@ -155,11 +155,11 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
     }
 
     llm_response_t *cached_resp = NULL;
-    int cache_status = svc_cache_get(svc, cache_key, cache_text, manager->model, ns_hint,
+    int cache_status = svc_cache_get(svc->cache, cache_key, cache_text, manager->model, ns_hint,
                                      manager->cacheable, &cached_resp);
     if (cache_status > 0 && cached_resp) {
         /* 缓存命中仍消耗上游 token 配额，按响应自带用量计费。 */
-        update_cost_tracking(svc, manager->model, cached_resp);
+        update_cost_tracking(svc->cost, llm_usage_state_path(), manager->model, cached_resp);
         (void)llm_rtr_meas(NULL, NULL, cached_resp, 0);
         AIRY_FREE(cache_text);
         AIRY_FREE(cache_key);
@@ -213,12 +213,13 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
         resp->input_dropped_messages = (uint32_t)dropped;
     }
     svc_attest(svc, reqm->model, hit.model);
-    update_cost_tracking(svc, hit.model, resp);
+    update_cost_tracking(svc->cost, llm_usage_state_path(), hit.model, resp);
 
     /* 写入键改用实际模型：同一逻辑请求换端点后答案不可互相冒充（H8）。 */
     char *store_key = svc_cache_key(hit.model, ns_hint, cache_text);
     if (store_key) {
-        svc_cache_put(svc, store_key, cache_text, hit.model, ns_hint, resp, reqm->cacheable);
+        svc_cache_put(svc->cache, store_key, cache_text, hit.model, ns_hint, resp,
+                      reqm->cacheable);
         AIRY_FREE(store_key);
     } else {
         SVC_LOG_WARN("C-L02: SVC: cache store skipped (key alloc failed, model=%s)", hit.model);
@@ -292,7 +293,7 @@ static int stream_impl(llm_service_t *svc, const llm_request_config_t *manager,
             resp->input_dropped_messages = (uint32_t)dropped;
         }
         svc_attest(svc, reqm->model, hit.model);
-        update_cost_tracking(svc, hit.model, resp);
+        update_cost_tracking(svc->cost, llm_usage_state_path(), hit.model, resp);
     }
 
     if (out_response)

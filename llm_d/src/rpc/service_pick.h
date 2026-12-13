@@ -13,8 +13,9 @@
 #ifndef AIRY_RT_LLM_RPC_SERVICE_PICK_H
 #define AIRY_RT_LLM_RPC_SERVICE_PICK_H
 
-#include "router/core/llm_router.h"
-#include "service.h"
+#include "airy_prov/provider_rec.h"
+#include "llm_service_types.h"
+#include "router/core/llm_route_types.h"
 
 #include <stdbool.h>
 

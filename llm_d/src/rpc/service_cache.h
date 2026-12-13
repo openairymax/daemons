@@ -16,7 +16,8 @@
 #ifndef AIRY_RT_LLM_RPC_SERVICE_CACHE_H
 #define AIRY_RT_LLM_RPC_SERVICE_CACHE_H
 
-#include "service.h"
+#include "cache_common.h"
+#include "llm_service_types.h"
 
 #include <stddef.h>
 
@@ -55,9 +56,11 @@ void svc_cache_hint(const llm_request_config_t *manager, char *buf, size_t size)
  * B5-3 fail-closed：未显式声明 cacheable 时两级均旁路，与 svc_cache_put
  * 写入门禁同源同判。
  *
+ * @param cache 本地 LRU 句柄（调用方取 svc->cache；只为句柄付费，不摘入
+ *              服务实例定义）
  * @return 1 命中（*out_response 已填充）；0 未命中
  */
-int svc_cache_get(llm_service_t *svc, const char *key, const char *text, const char *model,
+int svc_cache_get(cache_t *cache, const char *key, const char *text, const char *model,
                   const char *ns_hint, int cacheable, llm_response_t **out_response);
 
 /**
@@ -66,7 +69,7 @@ int svc_cache_get(llm_service_t *svc, const char *key, const char *text, const c
  * B5-3 fail-closed：未显式声明 cacheable 时不写；敏感面另由 mem_d 的
  * mem_cache_admit() 拒绝。
  */
-void svc_cache_put(llm_service_t *svc, const char *key, const char *text, const char *model,
+void svc_cache_put(cache_t *cache, const char *key, const char *text, const char *model,
                    const char *ns_hint, llm_response_t *resp, int cacheable);
 
 #endif /* AIRY_RT_LLM_RPC_SERVICE_CACHE_H */

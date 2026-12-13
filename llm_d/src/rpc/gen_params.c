@@ -13,7 +13,7 @@
 #include "gen_params.h"
 
 #include "airy_memory.h"
-#include "airy_prov/provider_rec.h"
+#include "airy_prov/registry.h"
 #include "svc_logger.h"
 
 #include <stdio.h>
@@ -38,17 +38,17 @@ static const char *cap_text(int cap, char *buf, size_t size)
     return buf;
 }
 
-void resolve_gen_params(const llm_service_t *svc, const provider_t *prov,
+void resolve_gen_params(const char *default_model, int default_max_tokens, const provider_t *prov,
                         const llm_request_config_t *manager, char *out_model, size_t model_size,
                         int *out_max_tokens)
 {
-    const char *model = (manager->model && manager->model[0]) ? manager->model : svc->default_model;
+    const char *model = (manager->model && manager->model[0]) ? manager->model : default_model;
     if (!model || !model[0])
         model = "";
 
     int limit = provider_registry_model_max_output(prov, model);
     if (limit <= 0)
-        limit = svc->default_max_output_tokens;
+        limit = default_max_tokens;
 
     int want = manager->max_tokens;
     int resolved = (limit > 0 && (want <= 0 || want > limit)) ? limit : want;

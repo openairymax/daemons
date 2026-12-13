@@ -24,6 +24,7 @@
 #include "airy_prov/prov_breaker.h"
 #include "rpc/gen_params.h"
 #include "router/core/llm_failover.h"
+#include "router/core/llm_router.h"
 #include "svc_logger.h"
 #include "sync.h"
 
@@ -256,10 +257,13 @@ static void step_build(llm_service_t *svc, const provider_t *prov,
                        svc_step_t *step, char *model, size_t msz, int *max_tokens, svc_hit_t *hit)
 {
     llm_request_config_t eff = *manager;
+    const char *def_model = NULL;
+    int def_max = 0;
 
     if (cur_model[0])
         eff.model = cur_model;
-    resolve_gen_params(svc, prov, &eff, model, msz, max_tokens);
+    svc_gen_ctx(svc, &def_model, &def_max);
+    resolve_gen_params(def_model, def_max, prov, &eff, model, msz, max_tokens);
     resolve_sample(prov, model, &eff);
     eff.model = model;
     eff.max_tokens = *max_tokens;

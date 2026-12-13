@@ -25,6 +25,11 @@
  * 合成上游结论的报告面不消费 llm_endpoint_t，已独立为
  * router/core/llm_rtr_health.h，使 health_check 一侧不必摘入选路面。
  *
+ * 按同一判据（G13：只为用到的词汇付费）再切两面：纯类型（策略位、能力位、
+ * 请求/结果）见 router/core/llm_route_types.h；以 provider/model 名为键的
+ * 端点运行证据（放行/已知/失败/成功/测量）见 router/core/llm_rtr_ep.h。
+ * 本头保留端点结构、健康状态机与选路函数，供实现面与路由上下文消费。
+ *
  *   CLOSED --窗口内连续失败达 LLM_EP_FAIL_MAX，或 AUTH 一次--> OPEN
  *   OPEN   --open_until_ms 过期--> HALF，只放行单次探测
  *   HALF   --探测成功--> CLOSED；连续失败达 LLM_EP_PROBE_MAX--> OPEN
@@ -42,36 +47,11 @@
 #define AIRY_RT_DAEMON_LLM_D_ROUTER_LLM_ROUTER_H
 
 #include "airy_abi.h"
+#include "llm_route_types.h"
+#include "llm_rtr_ep.h"
 #include "llm_service_types.h"
 
 AIRY_ABI_BEGIN
-
-/* 路由成本估算用的输出 token 兜底值。调用方（service 层）已把引擎默认
- * max_output 解析进 llm_route_request_t.max_tokens；仅当配置面完全未声明
- * 输出上限时才落到此值。四个策略必须共用同一口径，否则同一请求在不同
- * 策略下会得到不同的成本预期。 */
-#define LLM_ROUTE_EST_OUTPUT_TOKENS 1024U
-
-typedef enum {
-    LLM_ROUTE_COMPLEXITY = 0,
-    LLM_ROUTE_COST = 1,
-    LLM_ROUTE_LATENCY = 2,
-    LLM_ROUTE_FALLBACK = 3,
-    LLM_ROUTE_ROUND_ROBIN = 4,
-    LLM_ROUTE_COUNT = 5
-} llm_route_strategy_t;
-
-typedef enum {
-    LLM_CAP_CHAT = 0x0001,
-    LLM_CAP_COMPLETION = 0x0002,
-    LLM_CAP_EMBEDDING = 0x0004,
-    LLM_CAP_FUNCTION_CALL = 0x0008,
-    LLM_CAP_VISION = 0x0010,
-    LLM_CAP_STREAMING = 0x0020,
-    LLM_CAP_JSON_MODE = 0x0040,
-    LLM_CAP_EXTENDED_THINK = 0x0080,
-    LLM_CAP_CODE_EXEC = 0x0100
-} llm_capability_t;
 
 typedef struct {
     char provider_name[64];
@@ -136,63 +116,6 @@ void llm_ep_fail(llm_endpoint_t *ep, int err, uint32_t now);
 
 /** 记录一次成功：清零计数并归 CLOSED。 */
 void llm_ep_ok(llm_endpoint_t *ep);
-
-/**
- * 锁内按 provider/model 定位端点的包装；端点未注册或 router 未初始化时
- * 一律按拒绝方向处理。
- */
-int llm_rtr_admit(const char *provider, const char *model);
-
-/**
- * 端点是否已注册到健康面。
- *
- * 链式切换需要一个与「能否放行」不同的判据：llm_rtr_admit() 对未注册端点
- * 返回拒绝方向（0），据此判定会把 router 未初始化或端点超限时的候选全部
- * 跳过。本函数区分「未注册（按可用处理）」与「已注册但明确拒绝」。
- *
- * @return 1 已注册，0 未注册或 router 未初始化。
- */
-int llm_rtr_known(const char *provider, const char *model);
-
-/** 锁内记录失败。@return 0 已记录，负值未找到端点。 */
-int llm_rtr_fail(const char *provider, const char *model, int err);
-
-/** 锁内记录成功。@return 0 已记录，负值未找到端点。 */
-int llm_rtr_ok(const char *provider, const char *model);
-
-/**
- * 测量面单点记账（0.1.20 D0）：端点延迟 EWMA 回填 + stats 聚合。
- * 测量面与健康面分离——不触碰熔断四字段；熔断 off 模式同样回填，
- * 使 latency_skipped/least_latency 消费的 avg_latency_ms 恒为实测真值。
- * provider 为 NULL 表示缓存命中回放：只聚合 token 计数，不记延迟样本、
- * 不重复计 timings（响应来自历史请求的计量，不是本次上游往返）。
- * @return 0 已记账，负值参数非法或 router 未初始化。
- */
-int llm_rtr_meas(const char *provider, const char *model, const llm_response_t *resp,
-                 uint64_t lat_ms);
-
-typedef struct {
-    const char *prompt;
-    size_t prompt_len;
-    uint32_t required_caps;
-    uint32_t max_tokens;
-    double max_cost;
-    uint32_t max_latency_ms;
-    llm_route_strategy_t strategy;
-    char preferred_provider[64];
-} llm_route_request_t;
-
-typedef struct {
-    char provider_name[64];
-    char model_name[64];
-    char endpoint[256];
-    double estimated_cost;
-    uint32_t estimated_latency_ms;
-    llm_route_strategy_t strategy_used;
-    int confidence;
-    char fallback_provider[64];
-    char fallback_model[64];
-} llm_route_result_t;
 
 typedef struct {
     uint64_t total_requests;

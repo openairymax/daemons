@@ -25,7 +25,8 @@
 #include "airy_abi.h"
 #include "llm_service_types.h"
 #include "airy_prov/provider_rec.h"
-#include "router/core/llm_router.h"
+#include "router/core/llm_route_types.h"
+#include "svc_step.h"
 
 AIRY_ABI_BEGIN
 
@@ -63,25 +64,6 @@ typedef struct {
     int tried_n;
     svc_ep_t tried[SVC_CHAIN_MAX_TRIED];
 } svc_chain_t;
-
-/** 一次尝试的输入：端点与实际生效的请求配置。 */
-typedef struct {
-    const provider_t *prov;
-    llm_request_config_t eff;
-} svc_step_t;
-
-/** 一次成功尝试的落点：计费、截断提示与语义缓存都按实际模型记账。 */
-typedef struct {
-    const provider_t *prov;
-    char model[128];
-    int max_tokens;
-} svc_hit_t;
-
-/** 真实调用闭包：由调用侧绑定 adapter，机制不感知传输。 */
-typedef int (*svc_attempt_fn)(void *ctx, const svc_step_t *step, llm_response_t **out);
-
-/** 流式首字节哨兵：返回非 0 表示已向下游下发内容，禁止再切换。 */
-typedef int (*svc_sent_fn)(void *ctx);
 
 /** 填充缺省配置：off / 2 跳 / 三类可切换 / 不设预算。 */
 void svc_chain_def(llm_route_cfg_t *cfg);
@@ -157,6 +139,14 @@ int svc_chain_run(llm_service_t *svc, const llm_request_config_t *manager,
  * 本件据此与 struct llm_service 解耦：只经不透明指针透传，不自解引用。
  */
 void svc_chain_ctx(const llm_service_t *svc, llm_route_cfg_t *out);
+
+/**
+ * 把引擎级生成缺省按值取出（默认模型与输出上限；svc 为 NULL 时均为空）。
+ *
+ * 生成参数解析面只要这两个值，不该为它摘入 struct llm_service 的定义；
+ * 与 svc_chain_ctx 同理，本件只经不透明指针透传。
+ */
+void svc_gen_ctx(const llm_service_t *svc, const char **model, int *max_out);
 
 /** 注册表精确查找（持锁），未命中返回 NULL（实现在 service.c）。 */
 const provider_t *svc_find_prov(llm_service_t *svc, const char *model);

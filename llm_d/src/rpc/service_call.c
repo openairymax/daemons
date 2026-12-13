@@ -101,20 +101,20 @@ void note_truncation(const llm_response_t *resp, const char *model, int max_toke
                  max_tokens, model ? model : "?");
 }
 
-void update_cost_tracking(llm_service_t *svc, const char *model, llm_response_t *resp)
+void update_cost_tracking(cost_tracker_t *cost, const char *state_path, const char *model,
+                          llm_response_t *resp)
 {
-    if (!svc || !model || !resp) {
+    if (!cost || !model || !resp) {
         return;
     }
 
-    cost_tracker_add(svc->cost, model, resp->prompt_tokens, resp->completion_tokens,
+    cost_tracker_add(cost, model, resp->prompt_tokens, resp->completion_tokens,
                      resp->cached_tokens);
-    resp->cost_usd = cost_tracker_estimate(svc->cost, model, resp->prompt_tokens,
+    resp->cost_usd = cost_tracker_estimate(cost, model, resp->prompt_tokens,
                                            resp->completion_tokens, resp->cached_tokens);
 
-    const char *usage_path = llm_usage_state_path();
-    if (usage_path)
-        (void)cost_tracker_flush(svc->cost, usage_path);
+    if (state_path)
+        (void)cost_tracker_flush(cost, state_path);
 }
 
 void log_routing_prelude(const llm_request_config_t *manager, const char *routing_kind)
