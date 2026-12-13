@@ -9,7 +9,7 @@
  * 并发峰值必须能在嵌套调用中观察到——这正是旧实现恒 0 的反面。
  */
 
-#include "gw_metrics.h"
+#include "metrics/gw_metrics.h"
 
 #include <assert.h>
 #include <stdio.h>

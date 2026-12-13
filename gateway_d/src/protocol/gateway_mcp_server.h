@@ -5,7 +5,7 @@
 #define AIRY_RT_GATEWAY_MCP_SERVER_H
 
 #include "gateway_proto_types.h"
-#include "gateway_service.h" /* AIRYRT_VERSION 版本 SSoT */
+/* AIRYRT_VERSION 经 agentrt 顶层 add_compile_definitions 注入，无头可依 */
 
 #include "airy_abi.h"
 

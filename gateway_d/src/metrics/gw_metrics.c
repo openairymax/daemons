@@ -3,7 +3,7 @@
 
 /**
  * @file gw_metrics.c
- * @brief 请求度量的记录与导出（见 gw_metrics.h）。
+ * @brief 请求度量的记录与导出（契约见 gateway_d_internal.h 的度量段）。
  *
  * 失败判据沿用 O-68 的既有语义：处理器返回的 JSON 带 "error" 键即算失败，
  * 响应为 NULL 也算失败——此处不改判定口径，只补时延与并发两维。

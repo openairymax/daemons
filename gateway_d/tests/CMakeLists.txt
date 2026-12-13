@@ -38,13 +38,13 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # svcdispatch e2e 直接链接 airy_gateway_service（含 svc.c 与业务面），
     # 再编译 svc.c 会与之重复定义。
     set(TEST_OWN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../src/svc.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/gw_metrics.c)
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/metrics/gw_metrics.c)
     if(${TEST_NAME} STREQUAL "test_svcdispatch_e2e")
         set(TEST_OWN_SOURCES "")
     endif()
     # 度量用例只编度量机制件，不拉起守护面。
     if(${TEST_NAME} STREQUAL "test_gw_metrics")
-        set(TEST_OWN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../src/gw_metrics.c)
+        set(TEST_OWN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../src/metrics/gw_metrics.c)
     endif()
     # ACL 默认策略用例直编策略域，不装配 svc.c（避免拉起完整守护面）。
     if(${TEST_NAME} STREQUAL "test_gw_acl_defaults")

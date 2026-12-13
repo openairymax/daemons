@@ -8,7 +8,7 @@
  */
 
 #include "gateway_service.h"
-#include "gw_metrics.h"
+#include "metrics/gw_metrics.h"
 #include "atomic_compat.h"
 #include "daemon_platform_ext.h"
 #include "airy_defaults.h"
