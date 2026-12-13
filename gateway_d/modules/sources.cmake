@@ -5,6 +5,7 @@
 # 由 CMakeLists 在 NOT WIN32 分支以 target_sources 追加。
 set(GATEWAY_D_SVC_SOURCES
     src/svc.c
+    src/gw_metrics.c
 )
 
 set(GATEWAY_D_PROTOCOL_SOURCES

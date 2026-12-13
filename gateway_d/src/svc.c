@@ -8,6 +8,7 @@
  */
 
 #include "gateway_service.h"
+#include "gw_metrics.h"
 #include "atomic_compat.h"
 #include "daemon_platform_ext.h"
 #include "airy_defaults.h"
@@ -53,8 +54,7 @@ typedef enum {
 struct gateway_service_s {
     gateway_service_config_t config;
     gw_state_t state;
-    atomic_uint_fast64_t requests_total;
-    atomic_uint_fast64_t requests_failed;
+    gw_metrics_t metrics;
 #ifdef GATEWAY_HAS_HTTP
     gateway_t *http_gateway;
 #endif
@@ -71,19 +71,14 @@ struct gateway_service_s {
     void *handler_data;
 };
 
-/* O-68：请求计数包装器。所有传输绑定此入口，真实累加请求数/失败数，
- * 使 gateway_service_get_stats 返回非零统计。 */
+/* O-68：请求计数包装器。所有传输绑定此入口，真实累加请求数/失败数/
+ * 并发峰值与时延，使 gateway_service_get_stats 返回非零统计。 */
 static char *gw_counted_handler(void *request, void *user_data)
 {
     gateway_service_t svc = (gateway_service_t)user_data;
     if (!svc || !svc->handler)
         return NULL;
-    atomic_fetch_add(&svc->requests_total, 1);
-    char *resp;
-    resp = svc->handler(request, svc->handler_data);
-    if (!resp || strstr(resp, "\"error\"") != NULL)
-        atomic_fetch_add(&svc->requests_failed, 1);
-    return resp;
+    return gw_metrics_run(&svc->metrics, svc->handler, svc->handler_data, request);
 }
 
 /* The stdio gateway start is a blocking event loop (select loop); run it on a
@@ -253,8 +248,7 @@ airy_err_t gateway_service_create(gateway_service_t *service,
         gateway_service_get_default_config(&svc->config);
     }
     svc->state = GW_STATE_CREATED;
-    atomic_init(&svc->requests_total, 0);
-    atomic_init(&svc->requests_failed, 0);
+    gw_metrics_init(&svc->metrics);
     *service = svc;
     return AIRY_SUCCESS;
 }
@@ -577,11 +571,7 @@ airy_err_t gateway_service_get_stats(gateway_service_t service, airy_svc_stats_t
     if (!service || !stats)
         return AIRY_EINVAL;
     AIRY_MEMSET(stats, 0, sizeof(*stats));
-    uint64_t total = atomic_load(&service->requests_total);
-    uint64_t failed = atomic_load(&service->requests_failed);
-    stats->request_count = total;
-    stats->error_count = failed;
-    stats->success_count = total > failed ? total - failed : 0;
+    gw_metrics_fill(&service->metrics, stats);
     return AIRY_SUCCESS;
 }
 
