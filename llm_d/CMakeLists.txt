@@ -45,6 +45,12 @@ set(LLM_SERVICE_SOURCES
     src/config/service_config_yaml_pricing.c
     src/rpc/service_providers.c
     src/rpc/service_request.c
+    # G24 单文件行数收敛（2026-12-13）：原 service_request.c 按关注点切分——
+    # 生成参数解析 / 两级缓存 / provider 选路 / 单次调用适配与记账。
+    src/rpc/gen_params.c
+    src/rpc/service_cache.c
+    src/rpc/service_pick.c
+    src/rpc/service_call.c
     # 0.1.21 P0-2：输入侧上下文裁剪（超窗丢最旧、保 system 与最新轮次）
     src/rpc/input_trim.c
     # 0.1.19 §3.8.4 A3：调用级链式切换机制（候选重选 + 跳数 + 预算）
