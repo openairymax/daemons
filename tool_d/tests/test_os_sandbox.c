@@ -55,6 +55,10 @@ static int g_failures = 0;
 /* CI-2：PID 隔离，避免 ctest -j 并行互踩 */
 static char k_ws[256];
 
+/* 宿主 Landlock ABI 探测结果：机制存在与否决定各用例的期望值分支，
+ * 断言不得假定内核配置。 */
+static int g_landlock;
+
 static int run_in_sandbox(const os_sandbox_cfg_t *cfg, int (*action)(void))
 {
     pid_t pid = fork();
@@ -164,12 +168,13 @@ static int act_ptrace(void)
     return ptrace(PTRACE_TRACEME, 0, NULL, NULL) == 0 ? 0 : 1;
 }
 
-static void test_landlock_available(void)
+static void test_landlock_probe(void)
 {
-    printf("== test_landlock_available ==\n");
-    /* 机制探测归位 commons SSoT（§204）；策略侧只消费其布尔结果。 */
-    CHECK(airy_native_sandbox_landlock_available() == 1,
-          "Landlock available on Linux >= 5.13");
+    printf("== test_landlock_probe ==\n");
+    /* 机制探测归位 commons SSoT（§204）；策略侧只消费其布尔结果。
+     * 探测只承诺 0/1，可用性本身随宿主内核而定。 */
+    int ll = airy_native_sandbox_landlock_available();
+    CHECK(ll == 0 || ll == 1, "landlock probe answers a boolean");
 }
 
 static void test_env_config(void)
@@ -217,10 +222,8 @@ static void test_require_landlock_env(void)
     CHECK(cfg.require_landlock == 0, "require_landlock=false parsed");
 
     unsetenv("AIRY_TOOL_SANDBOX_REQUIRE_LANDLOCK");
-    /* The fail-closed branch of os_sandbox_apply() only triggers on
-     * kernels/builds without Landlock, which cannot be simulated on a
-     * Landlock-enabled host; the env plumbing above is the portable
-     * contract under test. */
+    /* 本用例只覆盖环境装配；失败关闭行为见 test_landlock_gate 与
+     * test_strict_mode。 */
 }
 
 /* 读取子进程内的 RLIMIT_NOFILE，验证资源上限确实被 apply 落实。 */
@@ -296,7 +299,10 @@ static void test_workspace_mode(void)
     CHECK(run_in_sandbox(&cfg, act_echo_ok) == 0, "echo works in sandbox");
     CHECK(run_in_sandbox(&cfg, act_write_workspace) == 0, "write to workspace allowed");
     CHECK(run_in_sandbox(&cfg, act_write_tmp) == 0, "write to /tmp allowed");
-    CHECK(run_in_sandbox(&cfg, act_write_system) == 1, "write to /etc denied by Landlock");
+    /* 工作区外写的内核层拦截依赖 Landlock；缺席时该层降级为
+     * seccomp+rlimit，词法层仍由 os_sandbox_fs_confine 拦截。 */
+    CHECK(run_in_sandbox(&cfg, act_write_system) == (g_landlock ? 1 : 0),
+          "out-of-workspace write follows the Landlock ABI");
     CHECK(run_in_sandbox(&cfg, act_read_home_ok) == 0, "read /etc allowed (global read)");
     CHECK(run_in_sandbox(&cfg, act_unshare) == 1, "unshare denied by seccomp");
     CHECK(run_in_sandbox(&cfg, act_mount) == 1, "mount denied by seccomp");
@@ -312,6 +318,12 @@ static void test_strict_mode(void)
     cfg.net_access = 0;
     snprintf(cfg.workspace, sizeof(cfg.workspace), "%s", k_ws);
 
+    if (!g_landlock) {
+        /* STRICT 无机制可用时必须在 apply 阶段拒绝，而非降级放行。 */
+        CHECK(run_in_sandbox(&cfg, act_echo_ok) == 126,
+              "strict mode fails closed without Landlock");
+        return;
+    }
     CHECK(run_in_sandbox(&cfg, act_echo_ok) == 0, "echo works in strict sandbox");
     CHECK(run_in_sandbox(&cfg, act_write_workspace) == 0, "write to workspace allowed");
     CHECK(run_in_sandbox(&cfg, act_read_system) == 1, "read /proc denied (not whitelisted)");
@@ -442,7 +454,9 @@ int main(void)
 
     mkdir(k_ws, 0755);
 
-    test_landlock_available();
+    g_landlock = airy_native_sandbox_landlock_available();
+
+    test_landlock_probe();
     test_landlock_gate();
     test_env_config();
     test_require_landlock_env();
