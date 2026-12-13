@@ -136,7 +136,7 @@ Windows 下 `maths_*` 返回明确的不支持错误，`git_*` 三个工具的�
 | `plugin_execute` | `{name, input}` | `{output}` | 调用插件导出入口 |
 | `plugin_get_metadata` | `{name}` | `{name, version, author, description, type, api_version, min_airy_version}` | 元数据；未找到 `-32601` |
 | `plugin_get_state` | `{name}` | `{state}` | 状态机取值 |
-| `plugin_get_stats` | `{name?}` | 有 `name`：`{load_count, error_count, uptime_ns, memory_bytes}`；无 `name`：`{daemon: "tool_d", plugins, load_total, error_total, memory_bytes}` | 单插件 / 聚合统计 |
+| `plugin_get_stats` | `{name?}` | 有 `name`：`{load_count, error_count, uptime_ns}`；无 `name`：`{daemon: "tool_d", plugins, load_total, error_total}` | 单插件 / 聚合统计 |
 | `plugin_list` | `{type_filter?}` | `{plugins: [string], total}` | 已加载插件列表 |
 | `plugin_health_check` | `{}` | `{service: "tool_d", healthy, plugin_count, timestamp}` | 插件域健康检查 |
 

@@ -102,7 +102,6 @@ typedef struct {
     uint64_t load_count;
     uint64_t error_count;
     uint64_t uptime_ns;
-    uint64_t memory_bytes;
 } plugin_stats_t;
 
 
@@ -164,11 +163,11 @@ int plugin_service_get_stats(const char *name, plugin_stats_t *stats);
  * @param out_count  Output loaded-plugin count
  * @param out_loads  Output total load count
  * @param out_errors Output total error count
- * @param out_memory Output summed memory_bytes
+ * @param out_errors Output summed error_count
  * @return 0 on success
  */
 int plugin_service_get_daemon_stats(size_t *out_count, uint64_t *out_loads,
-                                    uint64_t *out_errors, uint64_t *out_memory);
+                                    uint64_t *out_errors);
 
 /**
  * @brief List all loaded plugins.
