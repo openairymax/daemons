@@ -3,6 +3,8 @@
 
 #include "gateway_mcp_server.h"
 
+#include "gateway_mcp_jsonrpc.h"
+
 #include "gateway_jsonpick.h"
 #include "airy_memory.h"
 #include "safe_string_utils.h"
@@ -200,77 +202,6 @@ static char *build_res_list(gw_mcp_server_t *server)
     return buf;
 }
 
-/* JSON-RPC 2.0 result/error 信封；调用方持有返回缓冲区。 */
-/* JSON-RPC 信封：body 由 cJSON 构造后交出所有权，统一负责转义。 */
-static char *mcp_envelope(const char *rid, const char *key, cJSON *body)
-{
-    if (!body)
-        return NULL;
-    cJSON *root = cJSON_CreateObject();
-    if (!root) {
-        cJSON_Delete(body);
-        return NULL;
-    }
-    cJSON_AddStringToObject(root, "jsonrpc", "2.0");
-    cJSON *id = rid ? cJSON_Parse(rid) : NULL;
-    cJSON_AddItemToObject(root, "id", id ? id : cJSON_CreateNull());
-    cJSON_AddItemToObject(root, key, body);
-    char *out = cJSON_PrintUnformatted(root);
-    cJSON_Delete(root);
-    return out;
-}
-
-/* 单条 text content 结果；is_error 置位时附 isError=true（MCP 工具失败语义）。 */
-static cJSON *mcp_text_obj(const char *text, int is_error)
-{
-    cJSON *result = cJSON_CreateObject();
-    cJSON *arr = cJSON_CreateArray();
-    cJSON *item = cJSON_CreateObject();
-    if (!result || !arr || !item) {
-        cJSON_Delete(result);
-        cJSON_Delete(arr);
-        cJSON_Delete(item);
-        return NULL;
-    }
-    cJSON_AddStringToObject(item, "type", "text");
-    cJSON_AddStringToObject(item, "text", text ? text : "");
-    cJSON_AddItemToArray(arr, item);
-    cJSON_AddItemToObject(result, "content", arr);
-    if (is_error)
-        cJSON_AddBoolToObject(result, "isError", 1);
-    return result;
-}
-
-/* exec_fn 交回的是 JSON 字符串字面量；取出真实文本后按字符串序列化，
- * 避免把未转义内容直接拼进 "text":%s。 */
-static cJSON *mcp_tool_result(const char *raw, int is_error)
-{
-    const char *text = raw;
-    cJSON *parsed = raw ? cJSON_Parse(raw) : NULL;
-    if (cJSON_IsString(parsed))
-        text = parsed->valuestring;
-    cJSON *result = mcp_text_obj(text, is_error);
-    cJSON_Delete(parsed);
-    return result;
-}
-
-static char *rpc_result(const char *rid, const char *result_json)
-{
-    return gw_fmt_alloc("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}", rid, result_json);
-}
-
-static char *rpc_tool_missing(const char *rid, const char *tool_name)
-{
-    char msg[160];
-    snprintf(msg, sizeof(msg), "Tool not found: %.100s", tool_name ? tool_name : "");
-    cJSON *err = cJSON_CreateObject();
-    if (!err)
-        return NULL;
-    cJSON_AddNumberToObject(err, "code", -32601);
-    cJSON_AddStringToObject(err, "message", msg);
-    return mcp_envelope(rid, "error", err);
-}
-
 static int rpc_initialize(gw_mcp_server_t *server, const char *rid, const char *params_json,
                           char **response_json)
 {
@@ -292,7 +223,7 @@ static int rpc_list_response(gw_mcp_server_t *server, const char *rid,
     char *inner = build(server);
     if (!inner)
         return AIRY_ERR_OUT_OF_MEMORY;
-    *response_json = rpc_result(rid, inner);
+    *response_json = gw_mcp_rpc_ok(rid, inner);
     AIRY_FREE(inner);
     return 0;
 }
@@ -327,7 +258,7 @@ static int rpc_tools_call(gw_mcp_server_t *server, const char *rid, const char *
     if (!tool) {
         AIRY_LOG_WARN("tool not found: tool_name=%s, tool_count=%zu", tool_name,
                       server->tool_count);
-        resp = rpc_tool_missing(rid, tool_name);
+        resp = gw_mcp_no_tool(rid, tool_name);
         rc = AIRY_ERR_NOT_FOUND;
     } else {
         int exec_rc = tool->exec_fn(tool_name, tool_args, &tool_result, tool->user_data);
@@ -337,10 +268,10 @@ static int rpc_tools_call(gw_mcp_server_t *server, const char *rid, const char *
              * 信封并置 isError=true。此处返回非零会让上层丢弃该信封、改发
              * -32603 Protocol handler failed，客户端拿不到业务错误语义
              * （0.1.21 P0-6 实测：fs_edit 被 PEP 拒绝后返回 -32603/-502）。 */
-            resp = mcp_envelope(rid, "result", mcp_text_obj("Tool execution failed", 1));
+            resp = gw_mcp_envelope(rid, "result", gw_mcp_text("Tool execution failed", 1));
             rc = resp ? 0 : AIRY_ERR_EXEC_FAIL;
         } else {
-            resp = mcp_envelope(rid, "result", mcp_tool_result(tool_result, 0));
+            resp = gw_mcp_envelope(rid, "result", gw_mcp_result(tool_result, 0));
         }
     }
     *response_json = resp;
@@ -397,7 +328,7 @@ static int rpc_resources_read(gw_mcp_server_t *server, const char *rid, const ch
                               text ? text : cJSON_CreateString(content));
         cJSON_AddItemToArray(arr, item);
         cJSON_AddItemToObject(result, "contents", arr);
-        *response_json = mcp_envelope(rid, "result", result);
+        *response_json = gw_mcp_envelope(rid, "result", result);
     } else {
         cJSON_Delete(result);
         cJSON_Delete(arr);
@@ -413,7 +344,7 @@ static int rpc_ping(gw_mcp_server_t *server, const char *rid, const char *params
 {
     (void)server;
     (void)params_json;
-    *response_json = rpc_result(rid, "{}");
+    *response_json = gw_mcp_rpc_ok(rid, "{}");
     return 0;
 }
 
