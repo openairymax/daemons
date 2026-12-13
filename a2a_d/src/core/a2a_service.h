@@ -125,6 +125,30 @@ int a2a_service_send_message(a2a_service_t *svc, const char *target_agent_id, co
  */
 int a2a_service_stats(a2a_service_t *svc, size_t *out_agents, size_t *out_tasks);
 
+/**
+ * @brief A2A 生命周期统计快照。
+ *
+ * 与适配器 route 的 stats 动作为同一数据源：计数取自适配器记账，平均时延
+ * 的分母是全部终态任务（完成 + 失败），与累计时延的入账口径一致。
+ */
+typedef struct {
+    size_t agents;
+    size_t tasks;
+    size_t active;
+    size_t completed;
+    size_t failed;
+    double avg_delegation_ms;
+    double avg_consensus_ms;
+    uint32_t capabilities;
+} a2a_svc_metrics_t;
+
+/**
+ * @brief 一次取齐生命周期统计。
+ * @param out 必填，接收全部字段
+ * @return AIRY_SUCCESS on success
+ */
+int a2a_metrics_get(a2a_service_t *svc, a2a_svc_metrics_t *out);
+
 void a2a_result_free(char *result_json);
 
 #ifdef __cplusplus

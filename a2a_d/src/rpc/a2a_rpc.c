@@ -254,14 +254,19 @@ static void a2a_health(int id, airy_sock_t client_fd)
 
 static void a2a_stats(int id, airy_sock_t client_fd)
 {
-    size_t agent_count = 0;
-    size_t task_count = 0;
+    a2a_svc_metrics_t m = {0};
     if (g_service)
-        (void)a2a_service_stats(g_service, &agent_count, &task_count);
+        (void)a2a_metrics_get(g_service, &m);
 
     cJSON *result = cJSON_CreateObject();
     cJSON_AddStringToObject(result, "daemon", "a2a_d");
-    cJSON_AddNumberToObject(result, "agents", (double)agent_count);
-    cJSON_AddNumberToObject(result, "tasks", (double)task_count);
+    cJSON_AddNumberToObject(result, "agents", (double)m.agents);
+    cJSON_AddNumberToObject(result, "tasks", (double)m.tasks);
+    cJSON_AddNumberToObject(result, "active", (double)m.active);
+    cJSON_AddNumberToObject(result, "completed", (double)m.completed);
+    cJSON_AddNumberToObject(result, "failed", (double)m.failed);
+    cJSON_AddNumberToObject(result, "avg_delegation_ms", m.avg_delegation_ms);
+    cJSON_AddNumberToObject(result, "avg_consensus_ms", m.avg_consensus_ms);
+    cJSON_AddNumberToObject(result, "capabilities", (double)m.capabilities);
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }

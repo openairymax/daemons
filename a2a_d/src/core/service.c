@@ -255,13 +255,19 @@ int a2a_service_send_message(a2a_service_t *svc, const char *target_agent_id, co
     return a2a_op(svc, "send_message", params, out_result_json);
 }
 
-int a2a_service_stats(a2a_service_t *svc, size_t *out_agents, size_t *out_tasks)
+static double a2a_num(const cJSON *root, const char *key)
 {
-    if (!svc || !svc->initialized)
+    const cJSON *item = cJSON_GetObjectItem(root, key);
+    return (item && cJSON_IsNumber(item)) ? item->valuedouble : 0.0;
+}
+
+int a2a_metrics_get(a2a_service_t *svc, a2a_svc_metrics_t *out)
+{
+    if (!svc || !svc->initialized || !out)
         return AIRY_ERR_INVALID_PARAM;
 
     char *result = NULL;
-    int rc = a2a_call(svc, "count", NULL, &result);
+    int rc = a2a_call(svc, "stats", NULL, &result);
     if (rc != AIRY_SUCCESS)
         return rc;
     if (!result)
@@ -272,16 +278,29 @@ int a2a_service_stats(a2a_service_t *svc, size_t *out_agents, size_t *out_tasks)
     if (!root)
         return AIRY_ERR_INVALID_PARAM;
 
-    if (out_agents) {
-        cJSON *item = cJSON_GetObjectItem(root, "agent_count");
-        *out_agents = (item && cJSON_IsNumber(item)) ? (size_t)item->valuedouble : 0;
-    }
-    if (out_tasks) {
-        cJSON *item = cJSON_GetObjectItem(root, "task_count");
-        *out_tasks = (item && cJSON_IsNumber(item)) ? (size_t)item->valuedouble : 0;
-    }
+    out->agents = (size_t)a2a_num(root, "agent_count");
+    out->tasks = (size_t)a2a_num(root, "task_count");
+    out->active = (size_t)a2a_num(root, "active");
+    out->completed = (size_t)a2a_num(root, "completed");
+    out->failed = (size_t)a2a_num(root, "failed");
+    out->avg_delegation_ms = a2a_num(root, "avg_delegation_ms");
+    out->avg_consensus_ms = a2a_num(root, "avg_consensus_ms");
+    out->capabilities = (uint32_t)a2a_num(root, "capabilities");
 
     cJSON_Delete(root);
+    return AIRY_SUCCESS;
+}
+
+int a2a_service_stats(a2a_service_t *svc, size_t *out_agents, size_t *out_tasks)
+{
+    a2a_svc_metrics_t m;
+    int rc = a2a_metrics_get(svc, &m);
+    if (rc != AIRY_SUCCESS)
+        return rc;
+    if (out_agents)
+        *out_agents = m.agents;
+    if (out_tasks)
+        *out_tasks = m.tasks;
     return AIRY_SUCCESS;
 }
 

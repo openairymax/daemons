@@ -32,6 +32,7 @@ set(A2A_COMMON_INCLUDES
     ${COREKERN_INCLUDE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/../../common/include
     ${PROTOCOLS_DIR}/include
+    ${PROTOCOLS_DIR}/standards/a2a/include
     ${PROTOCOLS_DIR}/common/include
 )
 

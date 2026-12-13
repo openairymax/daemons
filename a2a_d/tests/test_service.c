@@ -11,6 +11,7 @@
 
 #include "core/a2a_service.h"
 
+#include "a2a_v03_adapter.h"
 #include "airy_memory.h"
 
 #include <assert.h>
@@ -236,6 +237,41 @@ static void test_stats(void)
     assert(a2a_service_stats(svc, &agents, &tasks) == AIRY_SUCCESS);
     assert(agents == 2);
     assert(tasks == 0);
+
+    /* 生命周期统计必须随任务迁移落地：创建后在看板是活跃，完成后进完成
+     * 计数并清掉活跃位。此前守护进程统计面只报 agent/task 总数，这些
+     * 已维护的计数器无人读取，等于形同虚设。 */
+    result = NULL;
+    assert(a2a_service_create_task(svc, "agent_alpha", "stats job", "{}", &result) ==
+           AIRY_SUCCESS);
+    cJSON *root = A2A_PARSE(result);
+    assert(root != NULL);
+    cJSON *task = cJSON_GetObjectItem(root, "task");
+    assert(task != NULL && cJSON_IsObject(task));
+    cJSON *id = cJSON_GetObjectItem(task, "id");
+    assert(id != NULL && cJSON_IsString(id));
+    char task_id[64];
+    snprintf(task_id, sizeof(task_id), "%s", id->valuestring);
+    cJSON_Delete(root);
+
+    a2a_svc_metrics_t m = {0};
+    assert(a2a_metrics_get(svc, &m) == AIRY_SUCCESS);
+    assert(m.agents == 2);
+    assert(m.tasks == 1);
+    assert(m.active == 1);
+    assert(m.completed == 0);
+    assert(m.failed == 0);
+
+    result = NULL;
+    assert(a2a_service_update_task(svc, task_id, A2A_TASK_COMPLETED, "{\"ok\":true}", 1.0,
+                                   &result) == AIRY_SUCCESS);
+    a2a_result_free(result);
+
+    assert(a2a_metrics_get(svc, &m) == AIRY_SUCCESS);
+    assert(m.active == 0);
+    assert(m.completed == 1);
+    assert(m.failed == 0);
+    assert(m.avg_delegation_ms >= 0.0);
 
     a2a_service_destroy(svc);
 
