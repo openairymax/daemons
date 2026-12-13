@@ -35,6 +35,8 @@ set(AIRY_TRANSPORT_SOURCES
     src/core/http_hop.c
     # 请求装配与响应解析信封
     src/core/envelope.c
+    # 字节累积与控制帧发射（与分帧无关，适配层与工具续接共用）
+    src/core/streambuf.c
     # 流式解析（SSE 帧）
     src/core/sse.c
     # 退避重试循环壳（http 非流式 / sse 流式共用）

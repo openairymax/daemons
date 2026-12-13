@@ -16,10 +16,10 @@
  * 两模式共享分帧（CR 剥离、缓冲扫描、重试复位）、错误体诊断（raw_buf）与
  * 重试循环；适配层只填回调，禁止自持 curl 循环副本。域拆分自 provider.c
  * （2026-08-27）；anthropic/google 私有 SSE 状态机于 c4 收敛至此；流式重试
- * 循环于 c8 收敛至 core/retry.c（本件只提供单次尝试与两个钩子）。
+ * 循环于 c8 收敛至 core/retry.c（本件只提供单次尝试与两个钩子）。字节累积
+ * 与控制帧发射不属分帧语义，归 core/streambuf.c。
  */
 
-#include "airy_llm_stream.h"
 #include "airy_memory.h"
 #include "error.h"
 #include "airy_prov/prov_diag.h"
@@ -32,71 +32,6 @@
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-
-char *prov_buf_add(char *buf, size_t *cap, size_t *len, const char *data, size_t dlen)
-{
-    if (!data || dlen == 0)
-        return buf;
-
-    size_t needed = *len + dlen + 1;
-    if (needed > *cap) {
-        size_t new_cap = *cap > 0 ? *cap : 4096;
-        while (new_cap < needed)
-            new_cap *= 2;
-        char *ptr = (char *)AIRY_REALLOC(buf, new_cap);
-        if (!ptr)
-            return NULL;
-        buf = ptr;
-        *cap = new_cap;
-    }
-    __builtin_memcpy(buf + *len, data, dlen);
-    *len += dlen;
-    buf[*len] = '\0';
-    return buf;
-}
-
-char *provider_buf_append(char *buf, size_t *cap, size_t *len, const char *text)
-{
-    return text ? prov_buf_add(buf, cap, len, text, strlen(text)) : buf;
-}
-
-/* ── 流式控制帧发射（帧格式权威：commons/include/airy_llm_stream.h，
- * openai/deepseek/local 共用，见 provider.h） ──
- * 帧各段须 NUL 结尾：llm_stream_callback 对 chunk 调 strlen()，非结尾数组
- * 会栈越界（ASan 2026-08-16 实测捕获）。
- * 三段任一返回非 0 立即停止，避免取消后继续向已断开的对端写帧。 */
-int provider_emit_tool_frame(llm_stream_callback_t cb, void *ud, const char *tc_json)
-{
-    if (!cb || !tc_json)
-        return 0;
-    char pre[3] = {(char)AIRY_LLM_STREAM_RS, AIRY_LLM_STREAM_TAG_TOOL, '\0'};
-    char post[2] = {(char)AIRY_LLM_STREAM_RS, '\0'};
-    int rc = cb(pre, ud);
-    if (rc)
-        return rc;
-    rc = cb(tc_json, ud);
-    if (rc)
-        return rc;
-    return cb(post, ud);
-}
-
-/* Reasoning frame: RS 'R' <reasoning_content> RS。DeepSeek thinking 模式要求
- * assistant 轮的 reasoning_content 在工具续接轮回传（否则上游 400），流式
- * 路径必须透出，否则工具循环断裂。 */
-int provider_emit_reasoning_frame(llm_stream_callback_t cb, void *ud, const char *reasoning)
-{
-    if (!cb || !reasoning || !reasoning[0])
-        return 0;
-    char pre[3] = {(char)AIRY_LLM_STREAM_RS, AIRY_LLM_STREAM_TAG_REASON, '\0'};
-    char post[2] = {(char)AIRY_LLM_STREAM_RS, '\0'};
-    int rc = cb(pre, ud);
-    if (rc)
-        return rc;
-    rc = cb(reasoning, ud);
-    if (rc)
-        return rc;
-    return cb(post, ud);
-}
 
 typedef struct {
     char *line_buf;
