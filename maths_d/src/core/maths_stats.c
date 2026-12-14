@@ -12,6 +12,7 @@
  */
 
 #include "maths_service.h"
+#include "expr/expr_eval.h"
 
 #include <ctype.h>
 #include <math.h>
