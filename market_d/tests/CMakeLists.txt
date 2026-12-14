@@ -15,6 +15,7 @@ set(MARKET_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/market_service_registry.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/market_service_query.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/market_service_install.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/market_install_fetch.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/market_service_config.c
 )
 
