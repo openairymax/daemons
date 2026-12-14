@@ -154,6 +154,15 @@ static void mkt_mark_done(market_service_t *svc, const char *id)
     airy_mtx_unlock(&svc->lock);
 }
 
+/* 包源受理判据：0=已取包，1=无包源仅登记元数据，-1=取包或解包失败。
+ * 合法性判定留在状态机这侧，取包层只收已受理的 URL。 */
+static int mkt_pkg_stage(const mkt_inst_t *c)
+{
+    if (!c->repo || !c->repo[0] || !is_valid_url(c->repo))
+        return 1;
+    return mkt_fetch_pkg(c->repo, c->dir, c->req->id);
+}
+
 /* 统一失败出口：结果落地并释放快照；语义为「已受理但未成功」，返回 0。 */
 static int mkt_inst_fail(mkt_inst_t *c, int code, const char *msg)
 {
@@ -208,10 +217,7 @@ int market_service_install_agent(market_service_t *service, const install_reques
 
     /* O-17：下载/解包失败必须显式失败；只有真正拿到包才置 AVAILABLE。
      * 无包源（registry 仅登记）保持元数据安装，但文案如实说明。 */
-    /* 包源合法性属于安装受理判据，留在状态机这侧；取包层只收已受理的 URL。 */
-    int pkg = 1;
-    if (c.repo && c.repo[0] && is_valid_url(c.repo))
-        pkg = mkt_fetch_pkg(c.repo, c.dir, c.req->id);
+    int pkg = mkt_pkg_stage(&c);
     if (pkg < 0)
         return mkt_inst_fail(&c, -6, "Package download or unpack failed");
 
