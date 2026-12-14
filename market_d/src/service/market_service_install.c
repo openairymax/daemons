@@ -18,13 +18,6 @@
 #include <string.h>
 #include <time.h>
 
-#ifndef _WIN32
-#include <unistd.h>
-#include <sys/wait.h>
-#else
-#include <windows.h>
-#endif
-
 #include "market_service_internal.h"
 
 /* 安装装配上下文：agent 字段在持锁期间拷出，解锁后原对象可能被并发改写
@@ -149,84 +142,6 @@ static int mkt_meta_write(mkt_inst_t *c)
     return 0;
 }
 
-#ifdef _WIN32
-/* Windows 等价实现：win_run_command（CreateProcess）替代 fork/execlp/waitpid。
- * O-17：下载或解包失败返回 -1，由调用方转成安装失败——不得只在日志里
- * 留一句“metadata only install”却对上层报成功。 */
-static int mkt_dl_win(mkt_inst_t *c, const char *dl)
-{
-    const char *const curl_args[] = {"-sfL", "-o", dl, c->repo, NULL};
-    if (win_run_command("curl", curl_args) != 0) {
-        SVC_LOG_WARN("Download failed for agent %s from %s", c->req->id, c->repo);
-        return -1;
-    }
-    const char *const tar_args[] = {"-xzf", dl, "-C", c->dir, NULL};
-    int xr = win_run_command("tar", tar_args);
-    remove(dl);
-    if (xr != 0) {
-        SVC_LOG_WARN("Unpack failed for agent %s from %s (tar_ret=%d)", c->req->id, c->repo, xr);
-        return -1;
-    }
-    return 0;
-}
-#else
-/* 执行外部命令并等待退出：返回退出码；-1 表示 fork 失败或非正常终止。 */
-static int mkt_run(const char *cmd, const char *a1, const char *a2, const char *a3,
-                   const char *a4)
-{
-    pid_t pid = fork();
-    if (pid < 0)
-        return -1;
-    if (pid == 0) {
-        execlp(cmd, cmd, a1, a2, a3, a4, (char *)NULL);
-        _exit(127);
-    }
-    int status = 0;
-    waitpid(pid, &status, 0);
-    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-}
-
-static int mkt_dl_posix(mkt_inst_t *c, const char *dl)
-{
-    int ret = mkt_run("curl", "-sfL", "-o", dl, c->repo);
-    if (ret < 0) {
-        SVC_LOG_WARN("fork failed for agent %s download: %s", c->req->id, strerror(errno));
-        return -1;
-    }
-    if (ret > 0) {
-        SVC_LOG_WARN("Download failed for agent %s from %s (curl_ret=%d)", c->req->id, c->repo,
-                     ret);
-        return -1;
-    }
-    int xr = mkt_run("tar", "-xzf", dl, "-C", c->dir);
-    remove(dl);
-    if (xr != 0) {
-        SVC_LOG_WARN("Unpack failed for agent %s from %s (tar_ret=%d)", c->req->id, c->repo, xr);
-        return -1;
-    }
-    return 0;
-}
-#endif
-
-/* 拉取并解包：0=成功，1=无包源（仅登记元数据），-1=下载或解包失败。
- * 返回值决定 install 的 success，不再由日志承担失败语义。 */
-static int mkt_fetch_pkg(mkt_inst_t *c)
-{
-    if (!c->repo || !c->repo[0] || !is_valid_url(c->repo))
-        return 1;
-
-    char dl[sizeof(c->dir) + 32];
-    int n = snprintf(dl, sizeof(dl), "%s/package.tar.gz", c->dir);
-    if (n < 0 || (size_t)n >= sizeof(dl))
-        return -1;
-
-#ifdef _WIN32
-    return mkt_dl_win(c, dl);
-#else
-    return mkt_dl_posix(c, dl);
-#endif
-}
-
 static void mkt_mark_done(market_service_t *svc, const char *id)
 {
     airy_mtx_lock(&svc->lock);
@@ -292,7 +207,7 @@ int market_service_install_agent(market_service_t *service, const install_reques
 
     /* O-17：下载/解包失败必须显式失败；只有真正拿到包才置 AVAILABLE。
      * 无包源（registry 仅登记）保持元数据安装，但文案如实说明。 */
-    int pkg = mkt_fetch_pkg(&c);
+    int pkg = mkt_fetch_pkg(c.repo, c.dir, c.req->id);
     if (pkg < 0)
         return mkt_inst_fail(&c, -6, "Package download or unpack failed");
 
