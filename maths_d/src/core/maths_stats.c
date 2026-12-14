@@ -14,6 +14,8 @@
 #include "maths_service.h"
 #include "expr/expr_eval.h"
 
+#include "airy_memory.h"
+
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
