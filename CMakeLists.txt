@@ -32,6 +32,10 @@ option(BUILD_ALL_PLATFORMS "Build for all platforms (cross-compile)" OFF)
 # 等 NOT WIN32）与此中央开关双重保险。
 if(WIN32)
     set(BUILD_TESTS OFF)
+    # 排除必须留痕：此前只写在注释里，configure 日志无从判断「Windows 腿
+    # 少掉的用例是平台排除还是注册丢失」，跨平台用例数差异因此只能靠猜。
+    airy_print_warn("daemons: Windows 不注册 daemon 链测试（P25），"
+                    "覆盖由 Linux/macOS 腿承担")
 endif()
 
 # 版本信息：目录级注入编译定义（R-0 尾巴：启动日志版本标识）。子目录
