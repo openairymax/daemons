@@ -19,6 +19,7 @@
  */
 
 #include "plugin_service.h"
+#include "plugin_internal.h"
 /* P0.17 phase 2: service.c uses airy_dl_* daemon-specific functions, so
  * include daemon_platform_ext.h for their declarations (the commons
  * platform.h lacks them). */
@@ -46,33 +47,9 @@
         }                                                              \
     } while (0)
 
-#define PLUGIN_MAX_COUNT 64
+plugin_registry_t g_plugin_registry;
 
-/**
- * @brief Plugin registry node
- */
-typedef struct plugin_node {
-    plugin_descriptor_t desc;
-    plugin_stats_t stats;
-    uint64_t load_time_ns;
-    struct plugin_node *next;
-} plugin_node_t;
-
-/**
- * @brief Global plugin registry
- */
-static struct {
-    plugin_node_t *head;
-    size_t count;
-    sync_rwlock_t rwlock;
-    bool initialized;
-} g_plugin_registry;
-
-/**
- * @brief Find a plugin node by name
- * @return Node pointer, NULL if not found
- */
-static plugin_node_t *find_node(const char *name)
+plugin_node_t *plg_node_find(const char *name)
 {
     if (!name)
         return NULL;
@@ -143,7 +120,7 @@ int plugin_service_load(const char *library_path, const char *config_path, const
     }
 
     sync_rwlock_write_lock_ex(g_plugin_registry.rwlock, NULL);
-    if (find_node(metadata->name)) {
+    if (plg_node_find(metadata->name)) {
         sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
         SVC_LOG_WARN("P2.2: PluginD: Plugin already loaded: %s", metadata->name);
         airy_dl_close(handle);
@@ -269,7 +246,7 @@ int plugin_service_start(const char *name)
     void *user_data = NULL;
 
     sync_rwlock_write_lock_ex(g_plugin_registry.rwlock, NULL);
-    plugin_node_t *node = find_node(name);
+    plugin_node_t *node = plg_node_find(name);
     if (!node) {
         sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
         return AIRY_ERR_NOT_FOUND;
@@ -298,7 +275,7 @@ int plugin_service_start(const char *name)
     }
 
     sync_rwlock_write_lock_ex(g_plugin_registry.rwlock, NULL);
-    plugin_node_t *n2 = find_node(name);
+    plugin_node_t *n2 = plg_node_find(name);
     if (!n2) {
         sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
         return AIRY_ERR_NOT_FOUND;
@@ -324,7 +301,7 @@ int plugin_service_stop(const char *name)
         return AIRY_ERR_INVALID_PARAM;
 
     sync_rwlock_write_lock_ex(g_plugin_registry.rwlock, NULL);
-    plugin_node_t *node = find_node(name);
+    plugin_node_t *node = plg_node_find(name);
     if (!node) {
         sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
         return AIRY_ERR_NOT_FOUND;
@@ -349,120 +326,6 @@ int plugin_service_stop(const char *name)
     return 0;
 }
 
-int plugin_service_get_metadata(const char *name, plugin_metadata_t *metadata)
-{
-    if (!name || !metadata)
-        return AIRY_ERR_INVALID_PARAM;
-
-    sync_rwlock_read_lock_ex(g_plugin_registry.rwlock, NULL);
-    plugin_node_t *node = find_node(name);
-    if (!node) {
-        sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
-        return AIRY_ERR_NOT_FOUND;
-    }
-
-    AIRY_MEMCPY(metadata, &node->desc.metadata, sizeof(plugin_metadata_t));
-    sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
-    return 0;
-}
-
-plugin_state_t plugin_service_get_state(const char *name)
-{
-    if (!name)
-        return PLUGIN_STATE_UNLOADED;
-
-    sync_rwlock_read_lock_ex(g_plugin_registry.rwlock, NULL);
-    plugin_node_t *node = find_node(name);
-    plugin_state_t state = node ? node->desc.state : PLUGIN_STATE_UNLOADED;
-    sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
-    return state;
-}
-
-int plugin_service_get_stats(const char *name, plugin_stats_t *stats)
-{
-    if (!name || !stats)
-        return AIRY_ERR_INVALID_PARAM;
-
-    sync_rwlock_read_lock_ex(g_plugin_registry.rwlock, NULL);
-    plugin_node_t *node = find_node(name);
-    if (!node) {
-        sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
-        return AIRY_ERR_NOT_FOUND;
-    }
-
-    AIRY_MEMCPY(stats, &node->stats, sizeof(plugin_stats_t));
-
-    if (node->desc.state == PLUGIN_STATE_RUNNING) {
-        stats->uptime_ns += airy_time_ns() - node->load_time_ns;
-    }
-
-    sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
-    return 0;
-}
-
-int plugin_service_get_daemon_stats(size_t *out_count, uint64_t *out_loads,
-                                    uint64_t *out_errors)
-{
-    if (!out_count || !out_loads || !out_errors)
-        return AIRY_ERR_INVALID_PARAM;
-
-    sync_rwlock_read_lock_ex(g_plugin_registry.rwlock, NULL);
-    size_t count = 0;
-    uint64_t loads = 0, errors = 0;
-    plugin_node_t *node = g_plugin_registry.head;
-    while (node) {
-        count++;
-        loads += node->stats.load_count;
-        errors += node->stats.error_count;
-        node = node->next;
-    }
-    sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
-
-    *out_count = count;
-    *out_loads = loads;
-    *out_errors = errors;
-    return 0;
-}
-
-int plugin_service_list(char ***names, size_t *count, int type_filter)
-{
-    if (!names || !count)
-        return AIRY_ERR_INVALID_PARAM;
-
-    sync_rwlock_read_lock_ex(g_plugin_registry.rwlock, NULL);
-
-    size_t total = 0;
-    plugin_node_t *node = g_plugin_registry.head;
-    while (node) {
-        if (type_filter < 0 || (int)node->desc.metadata.type == type_filter) {
-            total++;
-        }
-        node = node->next;
-    }
-
-    char **name_array = (char **)AIRY_CALLOC(total, sizeof(char *));
-    if (!name_array && total > 0) {
-        sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
-        return AIRY_ERR_OUT_OF_MEMORY;
-    }
-
-    size_t idx = 0;
-    node = g_plugin_registry.head;
-    while (node && idx < total) {
-        if (type_filter < 0 || (int)node->desc.metadata.type == type_filter) {
-            name_array[idx] = AIRY_STRDUP(node->desc.metadata.name);
-            idx++;
-        }
-        node = node->next;
-    }
-
-    sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
-
-    *names = name_array;
-    *count = total;
-    return 0;
-}
-
 int plugin_service_execute(const char *name, const char *json_input, char **json_output)
 {
     if (!name || !json_input || !json_output)
@@ -474,7 +337,7 @@ int plugin_service_execute(const char *name, const char *json_input, char **json
      * outside the lock) */
     int (*exec_fn)(const char *, char **) = NULL;
     sync_rwlock_read_lock_ex(g_plugin_registry.rwlock, NULL);
-    plugin_node_t *node = find_node(name);
+    plugin_node_t *node = plg_node_find(name);
     if (!node) {
         sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
         return AIRY_ERR_NOT_FOUND;

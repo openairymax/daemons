@@ -83,6 +83,7 @@ set(TOOL_SERVICE_SOURCES
     src/sandbox/os_sandbox_win.c
     # plugin_d → tool_d 整编——插件 dlopen 引擎随迁
     src/plugin/plugin_service.c
+    src/plugin/plugin_query.c
     src/plugin/plugin_discovery.c
     src/plugin/plugin_permission.c
     # 注入 atoms 侧 tool ops 抽象表（服务实现在本库，表存储在 airy_tool_ops）

@@ -30,7 +30,7 @@
 #ifndef AIRY_RT_PLUGIN_DISCOVERY_H
 #define AIRY_RT_PLUGIN_DISCOVERY_H
 
-#include "plugin_service.h"
+#include "plugin_types.h"
 
 #include "airy_abi.h"
 
