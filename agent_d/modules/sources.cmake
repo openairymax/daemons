@@ -9,6 +9,7 @@ set(AGENT_D_SOURCES
     src/main.c
     src/svc.c
     src/rpc/agent_d_rpc.c
+    src/rpc/agent_run_args.c
     src/rpc/agent_run_rpc.c
     src/rpc/agent_turn_rpc.c
     src/monitor/agent_d_monitor.c

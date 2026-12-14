@@ -14,6 +14,7 @@
  */
 
 #include "run/agent_run_engine.h"
+#include "agent_run_args.h"
 #include "agent_d_internal.h"
 #include "svc_agent_d.h"
 
@@ -60,64 +61,6 @@ static void rs_sink_emit(const char *type, cJSON *env, void *ud)
     if (airy_sock_send(ctx->fd, frame, jl + 1) < 0)
         ctx->failed = 1;
     AIRY_FREE(frame);
-}
-
-/* agent.run / agent.run_stream 公共入参：JSON params -> 引擎七参。 */
-typedef struct {
-    const char *prompt;
-    const char *model;
-    cJSON *history;    /* 借用 messages 数组节点（可 NULL） */
-    const char *gccp_answers;
-    cJSON *agent_spec; /* 借用 params.agent 节点（可 NULL） */
-    const char *agent_file;
-    const char *session_id;
-    int rounds;               /* params.rounds（缺省 0，交由引擎按策略解析） */
-    const char *resume_token; /* params.resume_token（可 NULL） */
-} run_args_t;
-
-/* 取对象字符串字段；非字符串或空串视同缺省，返回 NULL。 */
-static const char *json_str(cJSON *o, const char *key)
-{
-    cJSON *v = cJSON_GetObjectItem(o, key);
-    return (cJSON_IsString(v) && v->valuestring && v->valuestring[0]) ? v->valuestring : NULL;
-}
-
-/* 解析公共入参；缺参时下发 JSON-RPC 错误并返回 -1。 */
-static int parse_run_args(cJSON *params, int id, airy_sock_t fd, run_args_t *out)
-{
-    if (!params) {
-        JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS, "Missing params", id);
-        return -1;
-    }
-
-    cJSON *p = cJSON_GetObjectItem(params, "prompt");
-    const char *prompt = cJSON_IsString(p) ? p->valuestring : NULL;
-    const char *resume = json_str(params, "resume_token");
-    cJSON *messages = cJSON_GetObjectItem(params, "messages");
-    cJSON *m0 = (cJSON_IsArray(messages) && cJSON_GetArraySize(messages) > 0) ?
-                    cJSON_GetArrayItem(messages, 0) :
-                    NULL;
-    if (!prompt && m0)
-        prompt = json_str(m0, "content");
-    /* 续跑请求可以只带令牌：原始诉求与已完成步骤都在令牌里，客户端无需
-     * 重发 messages（C-14 的「不得整轮重放」）。 */
-    if ((!prompt || !*prompt) && !resume) {
-        JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS,
-                           "Invalid params: missing prompt or resume_token", id);
-        return -1;
-    }
-
-    cJSON *rounds = cJSON_GetObjectItem(params, "rounds");
-    out->prompt = prompt;
-    out->model = json_str(params, "model");
-    out->history = (cJSON_IsArray(messages) && cJSON_GetArraySize(messages) > 0) ? messages : NULL;
-    out->gccp_answers = json_str(params, "gccp_answers");
-    out->agent_spec = cJSON_GetObjectItem(params, "agent");
-    out->agent_file = json_str(params, "agent_file");
-    out->session_id = json_str(params, "session_id");
-    out->rounds = cJSON_IsNumber(rounds) ? rounds->valueint : 0;
-    out->resume_token = resume;
-    return 0;
 }
 
 /* agent.run_stream 请求处理：解析 params -> 引擎（带事件 sink 流式推送）。 */
@@ -226,128 +169,6 @@ static void handle_run(cJSON *params, int id, airy_sock_t client_fd)
 }
 
 /* ---- task.submit / task.submit_stream：统一任务编排入口（C-15） ---- */
-
-/* task 入参：goal 与 agent.run 的 prompt 同义，另带模式声明与 GCCP 材料。 */
-typedef struct {
-    const char *goal;
-    const char *model;
-    cJSON *history;            /* 借用 messages 数组节点（可 NULL） */
-    const char *gccp_answers;  /* 借用字符串，或指向 gccp_owned */
-    char *gccp_owned;          /* 对象答案序列化后的临时串（自持有） */
-    const char *session_id;
-    const char *resume_token;
-    const char *declared_mode; /* "chat"/"task"/"auto"/NULL */
-    const char *success_criteria;
-    char *criteria_owned;      /* success_criteria 为数组时的序列化副本（自持有） */
-    bool mode_declared;        /* 客户端显式声明 chat/task（非 auto） */
-    const char *client;
-    int rounds;
-    long tokens;              /* budget.tokens（0 = 取策略/机制缺省） */
-    long seconds;             /* budget.seconds（0 = 不设时间预算） */
-    bool gccp_confirmed;
-    bool allow_dangerous; /* 高危工具放行声明（透传到 tool_d 审批门） */
-} task_args_t;
-
-/* goal 三形态（goal / messages[0].content / prompt）+ resume_token 兜底校验。 */
-static int parse_goal(cJSON *params, task_args_t *out, int id, airy_sock_t fd)
-{
-    cJSON *p = cJSON_GetObjectItem(params, "goal");
-    const char *goal = cJSON_IsString(p) ? p->valuestring : NULL;
-    cJSON *messages = cJSON_GetObjectItem(params, "messages");
-    cJSON *m0 = (cJSON_IsArray(messages) && cJSON_GetArraySize(messages) > 0)
-                    ? cJSON_GetArrayItem(messages, 0)
-                    : NULL;
-    if (!goal && m0)
-        goal = json_str(m0, "content");
-    if (!goal)
-        goal = json_str(params, "prompt");
-    const char *resume = json_str(params, "resume_token");
-    if ((!goal || !*goal) && !resume) {
-        JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS,
-                           "Invalid params: missing goal or resume_token", id);
-        return -1;
-    }
-    out->goal = goal;
-    out->resume_token = resume;
-    out->history = m0 ? messages : NULL;
-    return 0;
-}
-
-/* 预算：线协议以 budget{rounds,tokens,seconds} 为主形态，顶层 rounds 保留
- * 兼容旧调用面（N-7：tokens 此前只解析未生效，现在直通引擎作为安全阀）。 */
-static void parse_budget(cJSON *params, task_args_t *out)
-{
-    cJSON *budget = cJSON_GetObjectItem(params, "budget");
-    cJSON *rounds = cJSON_GetObjectItem(params, "rounds");
-    cJSON *tok = cJSON_IsObject(budget) ? cJSON_GetObjectItem(budget, "tokens") : NULL;
-    cJSON *sec = cJSON_IsObject(budget) ? cJSON_GetObjectItem(budget, "seconds") : NULL;
-    if (!cJSON_IsNumber(rounds) && cJSON_IsObject(budget))
-        rounds = cJSON_GetObjectItem(budget, "rounds");
-    out->rounds = cJSON_IsNumber(rounds) ? rounds->valueint : 0;
-    /* token 计数可越 int 上界，按 double 取值后收敛到 long。 */
-    out->tokens = cJSON_IsNumber(tok) && tok->valuedouble > 0 ? (long)tok->valuedouble : 0;
-    out->seconds = cJSON_IsNumber(sec) && sec->valuedouble > 0 ? (long)sec->valuedouble : 0;
-}
-
-/* "auto" 与缺省同义：交给服务端规则裁决，客户端不自行推断模式。 */
-static const char *parse_mode(cJSON *params, bool *declared)
-{
-    const char *mode = json_str(params, "mode");
-    if (mode && strcmp(mode, AGENT_TASK_MODE_AUTO) == 0)
-        mode = NULL;
-    *declared = mode != NULL;
-    return mode;
-}
-
-/* C-17 判据：字符串与原生数组两种线形态都接受；数组序列化后交给引擎。 */
-static void parse_criteria(cJSON *params, task_args_t *out)
-{
-    cJSON *crit = cJSON_GetObjectItem(params, "success_criteria");
-    if (cJSON_IsArray(crit)) {
-        out->criteria_owned = cJSON_PrintUnformatted(crit);
-        out->success_criteria = out->criteria_owned;
-        return;
-    }
-    out->success_criteria = json_str(params, "success_criteria");
-}
-
-/* gccp_answers 兼容字符串与对象：对象需序列化后才能作为引擎入参。 */
-static void parse_answers(cJSON *params, task_args_t *out)
-{
-    cJSON *ans = cJSON_GetObjectItem(params, "gccp_answers");
-    if (cJSON_IsString(ans) && ans->valuestring && ans->valuestring[0]) {
-        out->gccp_answers = ans->valuestring;
-        return;
-    }
-    if (cJSON_IsObject(ans)) {
-        out->gccp_owned = cJSON_PrintUnformatted(ans);
-        out->gccp_answers = out->gccp_owned;
-    }
-}
-
-static int parse_task_args(cJSON *params, int id, airy_sock_t fd, task_args_t *out)
-{
-    AIRY_MEMSET(out, 0, sizeof(*out));
-    if (!params) {
-        JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS, "Missing params", id);
-        return -1;
-    }
-    if (parse_goal(params, out, id, fd) != 0)
-        return -1;
-
-    cJSON *conf = cJSON_GetObjectItem(params, "gccp_confirmed");
-    cJSON *ad = cJSON_GetObjectItem(params, "allow_dangerous");
-    out->model = json_str(params, "model");
-    out->session_id = json_str(params, "session_id");
-    out->declared_mode = parse_mode(params, &out->mode_declared);
-    parse_criteria(params, out);
-    out->client = json_str(params, "client");
-    parse_budget(params, out);
-    out->gccp_confirmed = cJSON_IsBool(conf) && cJSON_IsTrue(conf);
-    out->allow_dangerous = cJSON_IsBool(ad) && cJSON_IsTrue(ad);
-    parse_answers(params, out);
-    return 0;
-}
 
 /* needs_intent / needs_criteria 等「零执行」结果的唯一下发口：同步请求走
  * JSON-RPC 成功帧，流式请求作为 task_state 帧下发（state 与 status 同名），

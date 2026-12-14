@@ -27,6 +27,7 @@
   "modules": [
     {"name": "rpc", "sources": [
       "rpc/agent_d_rpc.c",
+      "rpc/agent_run_args.c",
       "rpc/agent_run_rpc.c",
       "rpc/agent_turn_rpc.c"
     ]},
