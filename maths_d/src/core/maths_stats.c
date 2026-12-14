@@ -77,34 +77,60 @@ static int stats_median(const double *v, size_t n, double *out)
     return 0;
 }
 
+/* 操作表：group 0 = 矩统计（mode 0 sum/1 mean/2 var/3 stddev），
+ * group 1 = 极值（mode 1 max/0 min），group 2 = 中位数。 */
+typedef struct {
+    const char *name;
+    int group;
+    int mode;
+} stats_op_t;
+
+static const stats_op_t g_stats_ops[] = {
+    {"sum", 0, 0},   {"mean", 0, 1}, {"avg", 0, 1},  {"variance", 0, 2},
+    {"var", 0, 2},   {"stddev", 0, 3}, {"max", 1, 1}, {"min", 1, 0},
+    {"median", 2, 0},
+};
+
+static const stats_op_t *stats_op_find(const char *op)
+{
+    size_t count = sizeof(g_stats_ops) / sizeof(g_stats_ops[0]);
+    for (size_t i = 0; i < count; i++) {
+        if (strcmp(op, g_stats_ops[i].name) == 0)
+            return &g_stats_ops[i];
+    }
+    return NULL;
+}
+
+static int stats_run(const stats_op_t *entry, const double *v, size_t n,
+                     double *out, char *err, size_t err_sz)
+{
+    if (entry->group == 0) {
+        stats_moment(v, n, out, entry->mode);
+        return 0;
+    }
+    if (entry->group == 1) {
+        stats_extreme(v, n, out, entry->mode);
+        return 0;
+    }
+    if (stats_median(v, n, out) != 0) {
+        snprintf(err, err_sz, "out of memory");
+        return -1;
+    }
+    return 0;
+}
+
 static int maths_stats_dispatch(const char *op, const double *v, size_t n,
                                 double *out, char *err, size_t err_sz)
 {
     if (!op || !v || n == 0 || !out || !err || err_sz == 0)
         return -1;
 
-    if (strcmp(op, "sum") == 0)
-        stats_moment(v, n, out, 0);
-    else if (strcmp(op, "mean") == 0 || strcmp(op, "avg") == 0)
-        stats_moment(v, n, out, 1);
-    else if (strcmp(op, "max") == 0)
-        stats_extreme(v, n, out, 1);
-    else if (strcmp(op, "min") == 0)
-        stats_extreme(v, n, out, 0);
-    else if (strcmp(op, "median") == 0) {
-        if (stats_median(v, n, out) != 0) {
-            snprintf(err, err_sz, "out of memory");
-            return -1;
-        }
-    } else if (strcmp(op, "variance") == 0 || strcmp(op, "var") == 0)
-        stats_moment(v, n, out, 2);
-    else if (strcmp(op, "stddev") == 0)
-        stats_moment(v, n, out, 3);
-    else {
+    const stats_op_t *entry = stats_op_find(op);
+    if (!entry) {
         snprintf(err, err_sz, "unsupported stats op '%s'", op);
         return -1;
     }
-    return 0;
+    return stats_run(entry, v, n, out, err, err_sz);
 }
 
 int maths_d_stats(const char *op, const double *values, size_t count,
@@ -115,6 +141,58 @@ int maths_d_stats(const char *op, const double *values, size_t count,
 }
 
 /* ==================== 模式识别 ==================== */
+
+static int recog_digit(const char *text, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        if (isdigit((unsigned char)text[i]))
+            return 1;
+    }
+    return 0;
+}
+
+static int recog_hasmark(const char *text, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (strchr("+-*/^%!()=,", (int)c))
+            return 1;
+        if (c == ' ' || c == '\t')
+            continue;
+        if (strncmp(text + i, "pi", 2) == 0)
+            return 1;
+        if (strncmp(text + i, "e^", 2) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static int recog_numeric(const char *text, size_t len)
+{
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if (!(isdigit(c) || c == '.' || c == ' ' || c == '\t' ||
+              c == '-' || c == '+'))
+            return 0;
+    }
+    return 1;
+}
+
+static int recog_func(const char *text)
+{
+    /* 常见数学函数名 */
+    static const char *const funcs[] = {
+        "sqrt(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "exp(",
+        "log(", "ln(", "abs(", "floor(", "ceil(", "round(", "pow(", "min(",
+        "max(", "factorial(", "cbrt(", "sign(", "mod(", "atan2(",
+    };
+    size_t count = sizeof(funcs) / sizeof(funcs[0]);
+    for (size_t f = 0; f < count; f++) {
+        if (strstr(text, funcs[f]))
+            return 1;
+    }
+    return 0;
+}
 
 /* 文本是否包含数学表达式特征：数字+运算符/函数名/括号/常量。
  * 用于 gateway 在送 LLM 前决策（决策结果记录 decision_reason 供审计）。 */
@@ -127,61 +205,12 @@ int maths_d_recognize(const char *text)
     if (len > MATHS_MAX_EXPR_LEN)
         return 0;
 
-    int has_digit = 0;
-    int has_math_marker = 0;
-
-    /* 常见数学函数名 */
-    static const char *const funcs[] = {
-        "sqrt(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "exp(",
-        "log(", "ln(", "abs(", "floor(", "ceil(", "round(", "pow(", "min(",
-        "max(", "factorial(", "cbrt(", "sign(", "mod(", "atan2(",
-    };
-
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)text[i];
-        if (isdigit(c))
-            has_digit = 1;
-    }
-
-    if (!has_digit)
+    if (!recog_digit(text, len))
         return 0;
-
-    /* 纯数字（单个数值）也算简单表达式 */
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)text[i];
-        if (strchr("+-*/^%!()=,", (int)c)) {
-            has_math_marker = 1;
-            break;
-        }
-        if (c == ' ' || c == '\t')
-            continue;
-        if (strncmp(text + i, "pi", 2) == 0 || strncmp(text + i, "e^", 2) == 0) {
-            has_math_marker = 1;
-            break;
-        }
-    }
-    if (!has_math_marker) {
-        /* 纯数字（单个数值，如 "42" / "3.14"）也视为简单表达式 */
-        int all_numeric = 1;
-        for (size_t i = 0; i < len; i++) {
-            unsigned char c = (unsigned char)text[i];
-            if (!(isdigit(c) || c == '.' || c == ' ' || c == '\t' ||
-                  c == '-' || c == '+')) {
-                all_numeric = 0;
-                break;
-            }
-        }
-        if (all_numeric)
-            has_math_marker = 1;
-    }
-    if (!has_math_marker) {
-        for (size_t f = 0; f < sizeof(funcs) / sizeof(funcs[0]); f++) {
-            if (strstr(text, funcs[f])) {
-                has_math_marker = 1;
-                break;
-            }
-        }
-    }
-
-    return has_math_marker;
+    if (recog_hasmark(text, len))
+        return 1;
+    /* 纯数字（单个数值，如 "42" / "3.14"）也视为简单表达式 */
+    if (recog_numeric(text, len))
+        return 1;
+    return recog_func(text);
 }
