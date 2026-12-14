@@ -9,7 +9,8 @@
  * 元数据与结果对象，返回码语义由安装域翻译。
  */
 
-#include "market_service_internal.h"
+#include "market_fetch.h"
+#include "svc_logger.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -78,10 +79,10 @@ static int mkt_fetch_posix(const char *repo, const char *dir, const char *dl, co
 #endif
 
 /* 拉取并解包：0=成功，1=无包源（仅登记元数据），-1=下载或解包失败。
- * 返回值决定 install 的 success，不再由日志承担失败语义。 */
+ * 包源合法性由调用方（安装状态机）判定，本件只处理已受理的 URL。 */
 int mkt_fetch_pkg(const char *repo, const char *dir, const char *id)
 {
-    if (!repo || !repo[0] || !is_valid_url(repo))
+    if (!repo || !repo[0])
         return 1;
 
     /* 容量按安装目录上限推导，编译期可证不截断。 */

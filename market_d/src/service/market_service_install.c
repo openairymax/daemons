@@ -18,6 +18,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "market_fetch.h"
 #include "market_service_internal.h"
 
 /* 安装装配上下文：agent 字段在持锁期间拷出，解锁后原对象可能被并发改写
@@ -207,7 +208,10 @@ int market_service_install_agent(market_service_t *service, const install_reques
 
     /* O-17：下载/解包失败必须显式失败；只有真正拿到包才置 AVAILABLE。
      * 无包源（registry 仅登记）保持元数据安装，但文案如实说明。 */
-    int pkg = mkt_fetch_pkg(c.repo, c.dir, c.req->id);
+    /* 包源合法性属于安装受理判据，留在状态机这侧；取包层只收已受理的 URL。 */
+    int pkg = 1;
+    if (c.repo && c.repo[0] && is_valid_url(c.repo))
+        pkg = mkt_fetch_pkg(c.repo, c.dir, c.req->id);
     if (pkg < 0)
         return mkt_inst_fail(&c, -6, "Package download or unpack failed");
 

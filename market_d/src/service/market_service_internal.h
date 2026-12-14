@@ -46,8 +46,6 @@ int is_safe_for_shell(const char *str);
 int is_valid_url(const char *url);
 int is_safe_path_component(const char *str);
 const char *market_default_storage(const char *subdir);
-/* 安装包拉取（market_install_fetch.c）：0=成功，1=无包源，-1=失败。 */
-int mkt_fetch_pkg(const char *repo, const char *dir, const char *id);
 
 #ifdef __cplusplus
 }
