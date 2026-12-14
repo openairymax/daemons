@@ -39,7 +39,7 @@
     "optional": []
   },
   "modules": [
-    { "name": "core", "sources": ["core/maths_service.c"] },
+    { "name": "core", "sources": ["core/maths_service.c", "core/maths_stats.c"] },
     { "name": "expr", "sources": ["expr/expr_eval.c", "expr/maths_funcs.c"] },
     { "name": "backend", "sources": ["backend/python_backend.c"] }
   ]

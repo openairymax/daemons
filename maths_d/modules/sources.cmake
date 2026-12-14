@@ -9,6 +9,7 @@ set(MATHS_D_SOURCES
     src/main.c
     src/svc.c
     src/core/maths_service.c
+    src/core/maths_stats.c
     src/expr/expr_eval.c
     src/expr/maths_funcs.c
     src/backend/python_backend.c
