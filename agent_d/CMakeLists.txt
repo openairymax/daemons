@@ -31,6 +31,7 @@ set(AGENT_SERVICE_SOURCES
     src/service/service_child.c        # Agent 服务-子进程域（跨平台公共部分）
     src/service/service_child_posix.c  # Agent 服务-子进程 fork/pipe 传输
     src/service/service_child_win.c    # Agent 服务-子进程 CreateProcess/Job 传输
+    src/service/service_child_win_cmd.c # Agent 服务-子进程 Windows 命令行构造域
     src/service/service_spawn.c   # Agent 服务-spawn 域
     src/service/service_invoke.c  # Agent 服务-调用/会话域
     src/service/service_stats.c   # Agent 服务-状态/统计域

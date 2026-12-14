@@ -16,6 +16,7 @@
 #include "io.h"
 
 #include "agent_child_internal.h"
+#include "service_child_win_internal.h"
 
 #ifdef _WIN32
 
@@ -32,9 +33,6 @@ int _open_osfhandle(intptr_t osfhandle, int flags);
 
 #define AIRY_O_BINARY 0x8000
 
-/* Windows command lines are capped at 32767 characters; the spec JSON is
- * passed verbatim as one argument, so keep a headroomed fixed buffer. */
-#define WIN_CMD_MAX 32768
 #define WIN_PATH_BUF 1024
 /* Slot table is process-lifetime state; agent_service_create() caps agents far
  * below this, so exhaustion only degrades tree-kill to leader-kill. */
@@ -113,72 +111,6 @@ static int win_child_take(long pid, HANDLE *proc, HANDLE *job)
     return found;
 }
 
-/* ── command line construction (MSVCRT argv quoting) ─────────────────────── */
-
-typedef struct {
-    char *buf;
-    size_t len;
-    size_t cap;
-} win_cmd_t;
-
-static int cmd_put(win_cmd_t *c, char ch)
-{
-    if (c->len + 1 >= c->cap)
-        return -1;
-    c->buf[c->len++] = ch;
-    c->buf[c->len] = '\0';
-    return 0;
-}
-
-static int cmd_putn(win_cmd_t *c, char ch, size_t n)
-{
-    for (size_t i = 0; i < n; i++) {
-        if (cmd_put(c, ch) != 0)
-            return -1;
-    }
-    return 0;
-}
-
-/* Append one argument wrapped in double quotes. Escaping follows the MSVCRT
- * parsing rules so a spec JSON full of quotes/backslashes survives intact:
- *   - n backslashes followed by '"'  -> 2n backslashes + '"' (delimiter);
- *   - n backslashes at end of arg    -> 2n backslashes before closing quote;
- *   - backslashes elsewhere          -> emitted verbatim. */
-static int cmd_append_arg(win_cmd_t *c, const char *arg)
-{
-    if (c->len > 0 && cmd_put(c, ' ') != 0)
-        return -1;
-    if (cmd_put(c, '"') != 0)
-        return -1;
-
-    size_t bs = 0;
-    for (const char *p = arg;; p++) {
-        if (*p == '\\') {
-            bs++;
-            continue;
-        }
-        if (*p == '\0') {
-            if (cmd_putn(c, '\\', bs * 2) != 0)
-                return -1;
-            break;
-        }
-        if (*p == '"') {
-            if (cmd_putn(c, '\\', bs * 2 + 1) != 0)
-                return -1;
-            if (cmd_put(c, '"') != 0)
-                return -1;
-            bs = 0;
-            continue;
-        }
-        if (cmd_putn(c, '\\', bs) != 0)
-            return -1;
-        bs = 0;
-        if (cmd_put(c, *p) != 0)
-            return -1;
-    }
-    return cmd_put(c, '"');
-}
-
 /* Locate a Python interpreter on PATH. python.exe first (the canonical
  * install), then python3.exe, then the py launcher (needs a "-3" argument). */
 static int win_find_python(char *out, size_t cap, int *use_launcher)
@@ -195,22 +127,6 @@ static int win_find_python(char *out, size_t cap, int *use_launcher)
 }
 
 /* ── launch ──────────────────────────────────────────────────────────────── */
-
-static int win_build_cmd(win_cmd_t *cmd, const char *exe, const char *spec, int run_python,
-                         int use_launcher)
-{
-    int bad = 0;
-    bad |= cmd_append_arg(cmd, exe);
-    if (run_python) {
-        if (use_launcher)
-            bad |= cmd_append_arg(cmd, "-3");
-        bad |= cmd_append_arg(cmd, "-m");
-        bad |= cmd_append_arg(cmd, "airymax_agents.runner");
-    }
-    bad |= cmd_append_arg(cmd, "--spec");
-    bad |= cmd_append_arg(cmd, spec);
-    return bad;
-}
 
 static int win_make_pipes(SECURITY_ATTRIBUTES *sa, HANDLE *in_r, HANDLE *in_w, HANDLE *out_r,
                           HANDLE *out_w)
@@ -306,7 +222,6 @@ static int win_launch(const char *spec, const char *agent_id, const char *exe, i
                       int use_launcher, long *out_pid, int *out_stdin, int *out_stdout)
 {
     char *cmd_buf = (char *)AIRY_MALLOC(WIN_CMD_MAX);
-    win_cmd_t cmd;
     SECURITY_ATTRIBUTES sa;
     HANDLE in_r = NULL, in_w = NULL, out_r = NULL, out_w = NULL;
     HANDLE err_h = INVALID_HANDLE_VALUE;
@@ -321,12 +236,8 @@ static int win_launch(const char *spec, const char *agent_id, const char *exe, i
 
     if (!cmd_buf)
         return -1;
-    cmd.cap = WIN_CMD_MAX;
-    cmd.len = 0;
-    cmd.buf = cmd_buf;
-    cmd_buf[0] = '\0';
 
-    if (win_build_cmd(&cmd, exe, spec, run_python, use_launcher)) {
+    if (win_cmd_build(cmd_buf, WIN_CMD_MAX, exe, spec, run_python, use_launcher) != 0) {
         AIRY_FREE(cmd_buf);
         SVC_LOG_WARN("Agent child command line too long: agent_id=%s", agent_id);
         return -1;
