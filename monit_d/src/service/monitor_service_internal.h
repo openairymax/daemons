@@ -6,8 +6,8 @@
  * @brief Monitor 服务拆分文件间的共享内部类型与声明（2026-08-27）。
  *
  * service.c 按单一职责拆分为三个文件：
- *   - service.c              生命周期与配置域（create/destroy/reload_config）
- *   - service_subsystems.c   指标/日志/告警/健康/报告域
+ *   - service.c              生命周期、配置与健康探针域（create/destroy/reload_config/health_check）
+ *   - service_subsystems.c   指标/日志/告警/报告域
  *   - service_agent_trace.c  Agent 执行追踪域（loop 检测等）
  * 内部结构体（struct monitor_service）与各子系统条目类型经此头共享。
  */

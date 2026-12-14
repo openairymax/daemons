@@ -3,10 +3,10 @@
 
 /*
  * @file service.c
- * @brief Monitor service 生命周期与配置域：monitor_service_create /
- *        monitor_service_destroy。
+ * @brief Monitor service 生命周期、配置与健康探针域：monitor_service_create /
+ *        monitor_service_destroy / monitor_service_health_check。
  *
- * 2026-08-27 域拆分（原 900 行 → 3 文件）：指标/日志/告警/健康/报告域见
+ * 2026-08-27 域拆分（原 900 行 → 3 文件）：指标/日志/告警/报告域见
  * service_subsystems.c，Agent 执行追踪域见 service_agent_trace.c；
  * struct monitor_service 与各子系统条目类型经 monitor_service_internal.h
  * 共享。
@@ -183,4 +183,48 @@ int monitor_service_destroy(monitor_service_t *service)
 const monitor_config_t *monit_svc_config(const monitor_service_t *service)
 {
     return service ? &service->config : NULL;
+}
+
+/* 健康探针与 create/destroy 同域：它答的是「这个服务实例自身是否可用」，
+ * 判据取 initialized 与未决告警计数——后者只经 alert_lock 读，告警的登记、
+ * 解除与查询仍在 service_subsystems.c。 */
+int monitor_service_health_check(monitor_service_t *service, const char *service_name,
+                                 health_check_result_t **result)
+{
+    if (!service || !result) {
+        return AIRY_ERR_INVALID_PARAM;
+    }
+
+    health_check_result_t *hr =
+        (health_check_result_t *)AIRY_CALLOC(1, sizeof(health_check_result_t));
+    if (!hr) {
+        AIRY_ERROR(AIRY_ERR_OUT_OF_MEMORY, "failed to allocate health check result");
+    }
+
+    hr->service_name = service_name ? AIRY_STRDUP(service_name) : AIRY_STRDUP("monitor_service");
+    hr->is_healthy = service->initialized ? true : false;
+    hr->timestamp = airy_time_wall_ms();
+    hr->error_code = 0;
+
+    airy_mtx_lock(&service->alert_lock);
+    size_t unresolved_critical = 0;
+    for (size_t i = 0; i < service->alert_count; i++) {
+        if (!service->alerts[i].is_resolved && service->alerts[i].level >= ALERT_LEVEL_ERROR) {
+            unresolved_critical++;
+        }
+    }
+    airy_mtx_unlock(&service->alert_lock);
+
+    if (unresolved_critical > 5) {
+        hr->is_healthy = false;
+        hr->status_message = AIRY_STRDUP("Too many unresolved critical alerts");
+        hr->error_code = 1;
+    } else if (unresolved_critical > 0) {
+        hr->status_message = AIRY_STRDUP("Some unresolved alerts present");
+    } else {
+        hr->status_message = AIRY_STRDUP("Healthy");
+    }
+
+    *result = hr;
+    return AIRY_SUCCESS;
 }

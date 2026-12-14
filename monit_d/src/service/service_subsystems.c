@@ -4,10 +4,10 @@
 /**
  * @file service_subsystems.c
  * @brief Monitor service 子系统域：指标记录/查询、日志记录、告警触发/解除、
- *        健康检查与文本报告生成。
+ *        未决告警查询与文本报告生成。
  *
- * 2026-08-27 域拆分（原 service.c 900 行 → 3 文件）：生命周期与配置域见
- * service.c，Agent 执行追踪域见 service_agent_trace.c。
+ * 2026-08-27 域拆分（原 service.c 900 行 → 3 文件）：生命周期、配置与
+ * 健康探针域见 service.c，Agent 执行追踪域见 service_agent_trace.c。
  */
 
 #include "airy_memory.h"
@@ -173,47 +173,6 @@ int monitor_service_resolve_alert(monitor_service_t *service, const char *alert_
 
     airy_mtx_unlock(&service->alert_lock);
     AIRY_ERROR(AIRY_ERR_NOT_FOUND, "alert not found");
-}
-
-int monitor_service_health_check(monitor_service_t *service, const char *service_name,
-                                 health_check_result_t **result)
-{
-    if (!service || !result) {
-        return AIRY_ERR_INVALID_PARAM;
-    }
-
-    health_check_result_t *hr =
-        (health_check_result_t *)AIRY_CALLOC(1, sizeof(health_check_result_t));
-    if (!hr) {
-        AIRY_ERROR(AIRY_ERR_OUT_OF_MEMORY, "failed to allocate health check result");
-    }
-
-    hr->service_name = service_name ? AIRY_STRDUP(service_name) : AIRY_STRDUP("monitor_service");
-    hr->is_healthy = service->initialized ? true : false;
-    hr->timestamp = airy_time_wall_ms();
-    hr->error_code = 0;
-
-    airy_mtx_lock(&service->alert_lock);
-    size_t unresolved_critical = 0;
-    for (size_t i = 0; i < service->alert_count; i++) {
-        if (!service->alerts[i].is_resolved && service->alerts[i].level >= ALERT_LEVEL_ERROR) {
-            unresolved_critical++;
-        }
-    }
-    airy_mtx_unlock(&service->alert_lock);
-
-    if (unresolved_critical > 5) {
-        hr->is_healthy = false;
-        hr->status_message = AIRY_STRDUP("Too many unresolved critical alerts");
-        hr->error_code = 1;
-    } else if (unresolved_critical > 0) {
-        hr->status_message = AIRY_STRDUP("Some unresolved alerts present");
-    } else {
-        hr->status_message = AIRY_STRDUP("Healthy");
-    }
-
-    *result = hr;
-    return AIRY_SUCCESS;
 }
 
 int monitor_service_get_metrics(monitor_service_t *service, const char *metric_name,
