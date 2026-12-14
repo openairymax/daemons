@@ -9,9 +9,12 @@
  *          parallel batch workers (sched_dag_worker.c). The helpers declared
  *          in sched_dag_internal.h were promoted from static when
  *          sched_dag_impl.c was split by functional domain; all of them
- *          expect the caller to hold service->lock. The DAG public APIs
- *          (submit/get/cancel/checkpoint) live in sched_dag_impl.c, JSON
- *          parsing/validation in sched_dag_parse.c.
+ *          expect the caller to hold service->lock. The agent-input
+ *          projection and the backoff-wait probe moved to sched_dag_worker.c
+ *          (their only consumer) when this file crossed the single-file
+ *          ceiling. The DAG public APIs (submit/get/cancel/checkpoint) live
+ *          in sched_dag_impl.c, JSON parsing/validation in
+ *          sched_dag_parse.c.
  */
 
 #include "sched_dag_internal.h"
@@ -33,16 +36,6 @@
  * 防止 retry_count 来自外部配置时 1ULL << n 位移越界或时间溢出。 */
 #define DAG_BACKOFF_SHIFT_MAX 20
 #define DAG_BACKOFF_MAX_MS 300000ULL
-
-/* Agent input for a node: the node goal when it carries real intent, else the
- * graph-level task input. A goal that equals the node id (e.g. "reactive_1_step1")
- * or is empty is only a plan label, not a task description. */
-const char *sched_dag_agent_input(const sched_dag_t *dag, const sched_dag_node_t *node)
-{
-    if (node->goal && node->goal[0] && strcmp(node->goal, node->id) != 0)
-        return node->goal;
-    return (dag->input && dag->input[0]) ? dag->input : "";
-}
 
 /* Node of a graph by id (NULL when absent). Graph layout is immutable after
  * sched_dag_validate_and_build(), so read-only lookups need no ownership. */
@@ -495,26 +488,4 @@ void sched_dag_finalize_terminal(sched_service_t *svc)
         dag->finished_at_ms = airy_time_wall_ms();
         SVC_LOG_INFO("DAG %s: %s (%zu nodes)", dag->dag_id, label, dag->node_count);
     }
-}
-
-/* Smallest retry_at_ms among nodes in backoff wait (PENDING with
- * retry_at_ms > now) across all active graphs; 0 when no node is in backoff.
- * Caller holds the lock. Lets the dag thread wait the shortest backoff
- * instead of busy-polling or blocking forever during backoff periods. */
-uint64_t sched_dag_min_retry_at(sched_service_t *svc)
-{
-    uint64_t min = 0;
-    uint64_t now = airy_time_wall_ms();
-    for (size_t i = 0; i < svc->dag_count; i++) {
-        sched_dag_t *dag = svc->dags[i];
-        if (dag->status != SCHED_DAG_STATUS_ACTIVE)
-            continue;
-        for (size_t j = 0; j < dag->node_count; j++) {
-            sched_dag_node_t *n = dag->nodes[j];
-            if (n->status == SCHED_DAG_NODE_PENDING && n->retry_at_ms > now &&
-                (min == 0 || n->retry_at_ms < min))
-                min = n->retry_at_ms;
-        }
-    }
-    return min;
 }

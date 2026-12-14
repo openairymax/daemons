@@ -9,8 +9,9 @@
  *          mac_framework delegation-mode parallel batch path) and its batch
  *          machinery (batch item, batch worker, ready-batch collector).
  *          The engine helpers it calls (node readiness, write-back, failure
- *          propagation, graph convergence, backoff wait) live in
- *          sched_dag_engine.c and are declared in sched_dag_internal.h.
+ *          propagation, graph convergence) live in sched_dag_engine.c and are
+ *          declared in sched_dag_internal.h. The agent-input projection and
+ *          the backoff-wait probe live here: this file is their only consumer.
  *          Moved out of sched_dag_impl.c (single-responsibility split); the
  *          DAG public APIs live in sched_dag_impl.c.
  */
@@ -306,4 +307,36 @@ void *sched_dag_worker_thread(void *arg)
             sched_dag_run_one(svc);
     }
     return NULL;
+}
+
+/* Agent input for a node: the node goal when it carries real intent, else the
+ * graph-level task input. A goal that equals the node id (e.g. "reactive_1_step1")
+ * or is empty is only a plan label, not a task description. */
+const char *sched_dag_agent_input(const sched_dag_t *dag, const sched_dag_node_t *node)
+{
+    if (node->goal && node->goal[0] && strcmp(node->goal, node->id) != 0)
+        return node->goal;
+    return (dag->input && dag->input[0]) ? dag->input : "";
+}
+
+/* Smallest retry_at_ms among nodes in backoff wait (PENDING with
+ * retry_at_ms > now) across all active graphs; 0 when no node is in backoff.
+ * Caller holds the lock. Lets the dag thread wait the shortest backoff
+ * instead of busy-polling or blocking forever during backoff periods. */
+uint64_t sched_dag_min_retry_at(sched_service_t *svc)
+{
+    uint64_t min = 0;
+    uint64_t now = airy_time_wall_ms();
+    for (size_t i = 0; i < svc->dag_count; i++) {
+        sched_dag_t *dag = svc->dags[i];
+        if (dag->status != SCHED_DAG_STATUS_ACTIVE)
+            continue;
+        for (size_t j = 0; j < dag->node_count; j++) {
+            sched_dag_node_t *n = dag->nodes[j];
+            if (n->status == SCHED_DAG_NODE_PENDING && n->retry_at_ms > now &&
+                (min == 0 || n->retry_at_ms < min))
+                min = n->retry_at_ms;
+        }
+    }
+    return min;
 }
