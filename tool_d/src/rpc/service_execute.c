@@ -17,7 +17,7 @@
 #include "job/tool_job.h"
 #include "rpc/service.h"
 #include "svc_logger.h"
-#include "rpc/tool_service_internal.h"
+#include "rpc/tool_probe.h"
 
 #include <cjson/cJSON.h>
 #include <stdlib.h>

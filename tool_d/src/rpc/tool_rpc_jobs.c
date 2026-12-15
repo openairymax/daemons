@@ -24,7 +24,7 @@
 #include "svc_logger.h"
 
 #include "job/tool_job.h"
-#include "rpc/tool_service_internal.h"
+#include "rpc/tool_probe.h"
 #include "verify/tool_verify.h"
 
 static void handle_health_check(int id, airy_sock_t fd);

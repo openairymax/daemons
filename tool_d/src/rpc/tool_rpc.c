@@ -25,7 +25,6 @@
 #include "core/tool_contract.h"
 #include "job/tool_job.h"
 #include "platform_time.h"
-#include "rpc/tool_service_internal.h"
 
 static void handle_register(cJSON *params, int id, airy_sock_t fd);
 static void handle_list(cJSON *params, int id, airy_sock_t fd);
