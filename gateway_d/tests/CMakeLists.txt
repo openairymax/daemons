@@ -38,7 +38,7 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # svcdispatch e2e 直接链接 airy_gateway_service（含 svc.c 与业务面），
     # 再编译 svc.c 会与之重复定义。
     set(TEST_OWN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../src/svc.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/svc_config.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/config/svc_config.c
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/metrics/gw_metrics.c)
     if(${TEST_NAME} STREQUAL "test_svcdispatch_e2e")
         set(TEST_OWN_SOURCES "")

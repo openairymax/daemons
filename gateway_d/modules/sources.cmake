@@ -6,7 +6,7 @@
 set(GATEWAY_D_SVC_SOURCES
     src/svc.c
     # 配置域（默认值 + key=value 加载），自 svc.c 拆出（G24）
-    src/svc_config.c
+    src/config/svc_config.c
     src/metrics/gw_metrics.c
 )
 
