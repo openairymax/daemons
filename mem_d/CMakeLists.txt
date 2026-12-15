@@ -34,6 +34,7 @@ set(MEM_SERVICE_SOURCES
     src/engine/emb_client.c
     src/engine/cache.c
     src/engine/ledger.c
+    src/engine/ledger_append.c
     src/engine/compress.c
 )
 

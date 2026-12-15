@@ -9,68 +9,25 @@
  * commons token_standard（airy_token_counter），C 侧单一权威。
  */
 
-#include "ledger.h"
+#include "ledger_internal.h"
+
 #include "airy_memory.h"
 #include "platform.h"
 #include "token.h"
-#include "token_standard.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
-#define LEDGER_ENTRY_ID_HEX 32
-#define LEDGER_FAMILY_NAME_MAX 16
 #define DEFAULT_BUDGET 32768UL
 #define DEFAULT_WARN_RATIO 0.8
-#define MAX_SESSION_ID_LEN 255
 #define DEFAULT_MAX_SESSIONS 1024UL   /* 会话数上限：防 session 洪水 DoS */
 #define DEFAULT_MAX_ENTRIES 200000UL  /* 全局条目上限：防台账无限增长 DoS */
 
-/* ─── 内部结构 ─────────────────────────────────────────────────────────── */
-
-typedef struct ledger_entry {
-    uint64_t seq;
-    char entry_id[LEDGER_ENTRY_ID_HEX + 1];
-    char *session_id;
-    int entry_type;
-    size_t token_in;
-    size_t token_out;
-    char *source;
-    int status;
-    uint64_t created_at;
-    char *ref_id;
-    struct ledger_entry *next;
-} ledger_entry_t;
-
-typedef struct ledger_session {
-    char *session_id;
-    ledger_entry_t *head;   /* append-only 链（旧 → 新） */
-    ledger_entry_t *tail;
-    size_t entry_count;
-    size_t active_tokens;   /* active 条目 token_in 合计（预算依据） */
-    size_t budget;
-    struct ledger_session *next;
-} ledger_session_t;
-
-struct mem_ledger {
-    ledger_session_t *sessions;
-    size_t session_count;
-    size_t entry_count;
-    size_t total_tokens;
-    size_t default_budget;
-    double warn_ratio;
-    size_t max_sessions;
-    size_t max_entries;
-    airy_token_counter_t *counter;
-    char token_family[LEDGER_FAMILY_NAME_MAX];   /* 声明注入的计数分词族（B5） */
-    unsigned long seq;
-};
-
 /* ─── 工具 ─────────────────────────────────────────────────────────────── */
 
-static void entry_id_gen(mem_ledger_t *ledger, char out[LEDGER_ENTRY_ID_HEX + 1])
+void entry_id_gen(mem_ledger_t *ledger, char out[LEDGER_ENTRY_ID_HEX + 1])
 {
     uint64_t now = airy_time_ns();
     uint64_t r = (uint64_t)rand() ^ (uint64_t)(uintptr_t)ledger;
@@ -79,7 +36,7 @@ static void entry_id_gen(mem_ledger_t *ledger, char out[LEDGER_ENTRY_ID_HEX + 1]
              (uint32_t)(r & 0xFFFFFFFFUL), (uint32_t)((unsigned long)++ledger->seq & 0xFFFFFFFFUL));
 }
 
-static ledger_session_t *session_find(mem_ledger_t *ledger, const char *session_id)
+ledger_session_t *session_find(mem_ledger_t *ledger, const char *session_id)
 {
     for (ledger_session_t *s = ledger->sessions; s; s = s->next) {
         if (strcmp(s->session_id, session_id) == 0)
@@ -124,25 +81,6 @@ static ledger_entry_view_t *view_from_entry(const ledger_entry_t *e)
     v->created_at = e->created_at;
     v->ref_id = e->ref_id ? AIRY_STRDUP(e->ref_id) : NULL;
     return v;
-}
-
-/* 批内失败回滚：释放已建 [0,n) 条目与批数组；新会话未入链则一并丢弃，
-   保证 append 原子性（不残留空会话、不残留半批）。 */
-static void append_rollback(ledger_session_t *s, ledger_entry_t **batch, size_t n)
-{
-    if (batch) {
-        for (size_t j = 0; j < n; j++) {
-            AIRY_FREE(batch[j]->session_id);
-            AIRY_FREE(batch[j]->source);
-            AIRY_FREE(batch[j]->ref_id);
-            AIRY_FREE(batch[j]);
-        }
-        AIRY_FREE(batch);
-    }
-    if (!s->head) {
-        AIRY_FREE(s->session_id);
-        AIRY_FREE(s);
-    }
 }
 
 /* ─── 生命周期 ─────────────────────────────────────────────────────────── */
@@ -212,157 +150,6 @@ void mem_ledger_destroy(mem_ledger_t *ledger)
     if (ledger->counter)
         airy_token_counter_destroy(ledger->counter);
     AIRY_FREE(ledger);
-}
-
-/* ─── 追加（append-only） ─────────────────────────────────────────────── */
-
-/* 参数与容量前置校验：任何一项不满足即拒绝，不产生副作用。 */
-static int append_args_ok(mem_ledger_t *ledger, const char *session_id,
-                          const ledger_entry_in_t *entries, size_t count)
-{
-    size_t len;
-
-    if (!ledger || !session_id || (!entries && count > 0))
-        return AIRY_ERR_INVALID_PARAM;
-    len = strlen(session_id);
-    if (len == 0 || len > MAX_SESSION_ID_LEN)
-        return AIRY_ERR_INVALID_PARAM;
-    if (count == 0)
-        return AIRY_SUCCESS;
-    for (size_t i = 0; i < count; i++) {
-        if (entries[i].entry_type < LEDGER_ENTRY_SYSTEM ||
-            entries[i].entry_type > LEDGER_ENTRY_CACHE_HIT)
-            return AIRY_ERR_INVALID_PARAM;
-    }
-    if (ledger->entry_count + count > ledger->max_entries)
-        return AIRY_ERR_OVERFLOW;
-    return AIRY_SUCCESS;
-}
-
-/* 取会话；新会话只分配不入链，批内失败时由 append_rollback 一并释放。 */
-static int append_session(mem_ledger_t *ledger, const char *session_id,
-                          ledger_session_t **out)
-{
-    ledger_session_t *s = session_find(ledger, session_id);
-
-    if (s) {
-        *out = s;
-        return AIRY_SUCCESS;
-    }
-    if (ledger->session_count >= ledger->max_sessions)
-        return AIRY_ERR_OVERFLOW;
-    s = AIRY_CALLOC(1, sizeof(ledger_session_t));
-    if (!s)
-        return AIRY_ERR_OUT_OF_MEMORY;
-    s->session_id = AIRY_STRDUP(session_id);
-    s->budget = ledger->default_budget;
-    if (!s->session_id) {
-        AIRY_FREE(s);
-        return AIRY_ERR_OUT_OF_MEMORY;
-    }
-    *out = s;
-    return AIRY_SUCCESS;
-}
-
-/* 两阶段之一：全部分配成功才返回；失败时已分配部分就地回滚（含新会话）。 */
-static int append_fill(mem_ledger_t *ledger, ledger_session_t *s,
-                       const char *session_id, const ledger_entry_in_t *entries,
-                       size_t count, ledger_entry_t **batch, char *first_id)
-{
-    for (size_t i = 0; i < count; i++) {
-        const ledger_entry_in_t *in = &entries[i];
-        ledger_entry_t *e = AIRY_CALLOC(1, sizeof(ledger_entry_t));
-
-        if (!e) {
-            append_rollback(s, batch, i);
-            return AIRY_ERR_OUT_OF_MEMORY;
-        }
-        entry_id_gen(ledger, e->entry_id);
-        if (i == 0)
-            AIRY_STRNCPY_TERM(first_id, e->entry_id, LEDGER_ENTRY_ID_HEX + 1);
-        e->session_id = AIRY_STRDUP(session_id);
-        if (!e->session_id) {
-            AIRY_FREE(e);
-            append_rollback(s, batch, i);
-            return AIRY_ERR_OUT_OF_MEMORY;
-        }
-        e->entry_type = in->entry_type;
-        e->token_in = in->token_in > 0
-                          ? in->token_in
-                          : (in->text ? airy_token_counter_count(ledger->counter, in->text) : 0);
-        e->token_out = in->token_out;
-        e->source = in->source ? AIRY_STRDUP(in->source) : NULL;
-        e->status = LEDGER_STATUS_ACTIVE;
-        e->created_at = airy_time_ns();
-        e->ref_id = in->ref_id ? AIRY_STRDUP(in->ref_id) : NULL;
-        e->seq = ++ledger->seq;
-        batch[i] = e;
-    }
-    return AIRY_SUCCESS;
-}
-
-/* 两阶段之二：批全部就绪后一次链接，新会话此刻才入链。 */
-static void append_link(mem_ledger_t *ledger, ledger_session_t *s,
-                        ledger_entry_t **batch, size_t count)
-{
-    if (!s->head) {
-        s->next = ledger->sessions;
-        ledger->sessions = s;
-        ledger->session_count++;
-    }
-    for (size_t i = 0; i < count; i++) {
-        ledger_entry_t *e = batch[i];
-
-        if (s->tail)
-            s->tail->next = e;
-        else
-            s->head = e;
-        s->tail = e;
-        s->entry_count++;
-        s->active_tokens += e->token_in;
-        ledger->entry_count++;
-        ledger->total_tokens += e->token_in;
-    }
-}
-
-int mem_ledger_append(mem_ledger_t *ledger, const char *session_id,
-                      const ledger_entry_in_t *entries, size_t count,
-                      char **out_ledger_id)
-{
-    ledger_session_t *s = NULL;
-    ledger_entry_t **batch;
-    char first_id[LEDGER_ENTRY_ID_HEX + 1] = {0};
-    int rc;
-
-    if (out_ledger_id)
-        *out_ledger_id = NULL;
-    rc = append_args_ok(ledger, session_id, entries, count);
-    if (rc != AIRY_SUCCESS)
-        return rc;
-    if (count == 0)
-        return AIRY_SUCCESS;
-
-    rc = append_session(ledger, session_id, &s);
-    if (rc != AIRY_SUCCESS)
-        return rc;
-
-    batch = AIRY_MALLOC(sizeof(ledger_entry_t *) * count);
-    if (!batch) {
-        append_rollback(s, NULL, 0);
-        return AIRY_ERR_OUT_OF_MEMORY;
-    }
-
-    /* append_fill 失败时连 batch 一并回滚，此处不得再释放 */
-    rc = append_fill(ledger, s, session_id, entries, count, batch, first_id);
-    if (rc != AIRY_SUCCESS)
-        return rc;
-
-    append_link(ledger, s, batch, count);
-    AIRY_FREE(batch);
-
-    if (out_ledger_id)
-        *out_ledger_id = AIRY_STRDUP(first_id);
-    return AIRY_SUCCESS;
 }
 
 int mem_ledger_window(mem_ledger_t *ledger, const char *session_id, ledger_window_t *out)
