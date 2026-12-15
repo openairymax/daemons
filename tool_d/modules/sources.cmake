@@ -9,5 +9,6 @@ set(TOOL_D_SOURCES
     src/main.c
     src/svc.c
     src/rpc/tool_rpc.c
+    src/rpc/tool_rpc_jobs.c
     src/plugin/plugin_rpc.c
 )

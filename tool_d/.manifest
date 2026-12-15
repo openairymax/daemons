@@ -24,7 +24,7 @@
   },
   "deps": { "required": [], "optional": [] },
   "modules": [
-    { "name": "rpc", "sources": ["rpc/tool_rpc.c"] },
+    { "name": "rpc", "sources": ["rpc/tool_rpc.c", "rpc/tool_rpc_jobs.c"] },
     { "name": "plugin", "sources": ["plugin/plugin_rpc.c"] }
   ]
 }

@@ -32,6 +32,26 @@ extern tooljob_t *g_jobs;
  * executor_pool 按内置默认起池。service.c 建 executor 时消费）。 */
 extern int g_tool_max_workers;
 
+/* g_service 未就绪是全部 tool.* 方法共有的失败前置，收敛为单一出口。 */
+#define TOOLRPC_REQUIRE_SERVICE(fd, id)                                        \
+    do {                                                                       \
+        if (!g_service) {                                                      \
+            JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR,                     \
+                               "Tool service not ready", id);                  \
+            return;                                                            \
+        }                                                                      \
+    } while (0)
+
+/* 作业存储未就绪与 g_service 同属「能力缺失」，统一返回内部错误。 */
+#define TOOLRPC_REQUIRE_JOBS(fd, id)                                           \
+    do {                                                                       \
+        if (!g_jobs) {                                                         \
+            JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR,                     \
+                               "Job store not ready", id);                     \
+            return;                                                            \
+        }                                                                      \
+    } while (0)
+
 #ifdef __cplusplus
 }
 #endif
