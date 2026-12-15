@@ -30,6 +30,9 @@ set(CORELOOPTHREE_DIR ${ATOMS_DIR}/coreloopthree)
 set(THINK_SERVICE_SOURCES
     # think_service.c 域拆分（2026-08-27：1067 行 → 2 个职责模块）
     src/service/think_service.c
+    # 2026-12-16 再拆分：GCCP 会话与事件环、配置自证与结果序列化独立成域
+    src/service/think_service_gccp.c
+    src/service/think_service_json.c
     src/service/think_orch.c
     # 0.1.20 W4：演化观测面采样（A6 monitoring 救活的落点）
     src/service/think_evolve.c
