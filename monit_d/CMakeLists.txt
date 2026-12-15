@@ -30,10 +30,14 @@ set(COMMONS_INCLUDE_DIR ${COMMONS_DIR})
 #   service/service.c            生命周期与配置域（create/destroy/reload_config）
 #   service/service_subsystems.c 指标/日志/告警/健康/报告域
 #   service/service_agent_trace.c Agent 执行追踪域（loop 检测等）
+#   service/service_trace_export.c 轨迹导出域（JSON/文本投影）
+#   service/service_trace_query.c  轨迹查询与句柄操作域
 set(MONIT_SERVICE_SOURCES
     src/service/service.c
     src/service/service_subsystems.c
     src/service/service_agent_trace.c
+    src/service/service_trace_export.c
+    src/service/service_trace_query.c
     src/export/prometheus_exporter.c
     src/observe/observe_rpc.c
     src/info/info_rpc.c

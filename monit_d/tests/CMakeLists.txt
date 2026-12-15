@@ -14,6 +14,9 @@ set(MONIT_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/service.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/service_subsystems.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/service_agent_trace.c
+    # G24 拆件：追踪导出域与查询/句柄域随核心域一并编入单测
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/service_trace_export.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/service_trace_query.c
 )
 
 set(MONIT_TEST_SOURCES
