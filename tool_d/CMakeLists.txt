@@ -63,6 +63,8 @@ set(TOOL_SERVICE_SOURCES
     src/builtin/builtin_net_http.c
     # 0.1.21 归位：网络通信族自 commons 迁入，唯一消费者是 builtin_net
     src/net/network_common.c
+    # 0.1.21 G24：收发 IO 与超时设置域自 network_common 拆出
+    src/net/network_io.c
     src/net/network_http.c
     src/net/network_pool.c
     src/net/network_dns.c

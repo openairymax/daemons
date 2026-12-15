@@ -41,6 +41,7 @@ set(TOOL_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/builtin/builtin_net_http.c
     # 0.1.21 归位：网络通信族随 builtin_net 迁入 tool_d
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/net/network_common.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/net/network_io.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/net/network_http.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/net/network_pool.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/net/network_dns.c
