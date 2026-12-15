@@ -10,7 +10,7 @@
 #define MEM_D_LEDGER_INTERNAL_H
 
 #include "ledger.h"
-#include "token_standard.h"
+#include "token.h"
 
 #include <stddef.h>
 #include <stdint.h>
