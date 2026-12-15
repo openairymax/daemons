@@ -6,10 +6,11 @@
  * @brief Network built-in tools internal contract: URL shape, SSRF host
  *        policy, configurable search provider and provider JSON parsing.
  *
- *        The network domain is split into three translation units so each
+ *        The network domain is split into four translation units so each
  *        one stays small and independently testable:
  *          - builtin_net_fetch.c  web_fetch (URL parse + in-process transport)
- *          - builtin_net_search.c web_search (provider JSON + SERP scrape)
+ *          - builtin_net_search.c web_search (provider transport + SERP scrape)
+ *          - builtin_net_parse.c  SERP HTML text parse + provider JSON parse
  *          - builtin_net_guard.c  SSRF host policy + provider config reader
  *
  *        Serves as the family prelude: the result-envelope helpers
@@ -92,6 +93,22 @@ int net_cfg_auth(char *scheme, size_t cap);
 /* 解析 provider 的 JSON 响应，按 "[N] title\n    url\n    snippet\n"
  * 写入 buf 并累计长度；返回提取到的条目数（0 表示无结果或非法 JSON）。 */
 int net_search_json(const char *json, int max, char *buf, size_t cap, size_t *len);
+
+/* ---- 搜索文本解析与查询改写域（builtin_net_parse.c）---- */
+
+/* URL 查询参数百分号编码（保留 RFC 3986 unreserved 字符）。 */
+void builtin_url_encode(const char *in, char *out, size_t out_cap);
+
+/* 从 SERP HTML 按结果/摘要正则提取条目写入 buf 并累计长度；
+ * 返回 0 成功（截断时追加截断标记），-1 结果正则编译失败。 */
+int web_search_extract(const char *html, const char *res_pattern, const char *snip_pattern, int max,
+                       char *buf, size_t buf_cap, size_t *buf_len, int *count);
+
+/* 结果条目 ≥2 且过半命中字典特征 → 1（判定查询分词退化），否则 0。 */
+int web_search_results_degraded(const char *buf);
+
+/* 改写退化查询（去意图词 + 连续中文插空格）；有改动返回 1，否则 0。 */
+int web_search_rewrite_query(const char *in, char *out, size_t cap);
 
 #ifdef __cplusplus
 }
