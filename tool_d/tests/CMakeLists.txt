@@ -16,6 +16,7 @@ set(TOOL_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/rpc/service_execute.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/cache.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/executor.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/executor_observe.c
     # R1-a: 执行面专用有界 worker 池（隔离 RPC 共享池）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/executor_pool.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/core/validator.c
