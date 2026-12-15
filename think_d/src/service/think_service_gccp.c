@@ -8,8 +8,6 @@
  * 2026-12-16 自 think_service.c 拆分：GCCP 交互会话表管理、引擎反馈
  * 回调、两段式交互回调、本轮事件环与失败归因快照。
  */
-
-#include "think_orch_internal.h"
 #include "think_service_int.h"
 
 #include <stdlib.h>

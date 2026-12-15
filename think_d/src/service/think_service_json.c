@@ -8,8 +8,6 @@
  * 2026-12-16 自 think_service.c 拆分：model.yaml 启动快照与配置生效自证、
  * 三角色槽位热重载、计划/事件/元数据 JSON 序列化与统计读取。
  */
-
-#include "think_orch_internal.h"
 #include "think_service_int.h"
 
 #include "config_attest.h"

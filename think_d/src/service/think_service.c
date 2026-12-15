@@ -26,8 +26,6 @@
  *   and returned with the think.process result for TUI/upper-layer process
  *   visualization.
  */
-
-#include "think_orch_internal.h"
 #include "think_service_int.h"
 
 /* §271：规划策略工厂经契约分发——reactive/reflective 载荷已迁出机制核，
