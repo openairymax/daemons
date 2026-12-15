@@ -6,6 +6,9 @@ set(NOTIFY_D_SOURCES
     src/svc.c
     src/bootstrap/nf_boot.c
     src/service/notify_service.c
+    # G24 拆件：广播域与 JSON-RPC 分派域各自成编译单元
+    src/service/notify_broadcast.c
+    src/service/notify_rpc.c
     src/net/net.c
     src/hook/hook_svc.c
     src/hook/hook_rpc.c

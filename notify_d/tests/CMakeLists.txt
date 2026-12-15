@@ -6,6 +6,9 @@ add_compile_definitions(AIRY_COMPLIANCE_IMPL)
 
 set(NOTIFY_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/notify_service.c
+    # G24 拆件：广播域与 JSON-RPC 分派域随核心域一并编入单测
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/notify_broadcast.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/notify_rpc.c
 )
 
 set(NOTIFY_TEST_SOURCES
