@@ -96,6 +96,8 @@ set(TOOL_SERVICE_SOURCES
     src/rpc/skill_rpc.c
     # C-11 长任务作业句柄：内存状态机 / 后台执行 / 落盘恢复
     src/job/tool_job.c
+    # C-11 作业落盘域：槽位分配 / 历史记录读写 / wire JSON（与核心分离）
+    src/job/tool_job_store.c
     # D-9 审计留痕：风险分级 / 参数脱敏 / 输出摘要 / 沙箱标记
     src/job/tool_audit.c
     # C-17 完成判据复核：tool.verify 只读实现（cmd/file/service/rpc）
