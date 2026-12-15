@@ -6,48 +6,18 @@
  * @brief Network module internal shared definitions: connection/connection
  * pool structs and cross-file helper declarations.
  *
- * Also serves as the family prelude: the shared socket/system headers and
- * the platform shims (Winsock init, strdup mapping) live here so each
- * split unit (common/dns/http/pool) keeps only its own doc block plus this
- * single include.
+ * 平台底屏（系统套接字头与 Winsock 初始化声明）见 network_prelude.h；
+ * common/dns/http/pool/io 五个翻译单元各自只引本头，共享连接/池结构与
+ * 跨文件辅助声明。
  */
 
 #ifndef AIRY_NETWORK_COMMON_INTERNAL_H
 #define AIRY_NETWORK_COMMON_INTERNAL_H
 
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#pragma comment(lib, "ws2_32.lib")
-#endif
+#include "network_prelude.h"
 
 #include "airy_memory.h"
 #include "network_common.h"
-
-#include <stddef.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#define _CRT_NONSTDC_NO_DEPRECATE
-#ifdef _WIN32
-#define strdup _strdup
-#endif
-#include <stdarg.h>
-#include "atomic_compat.h"
-
-#include "error.h"
-
-#ifndef _WIN32
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
 
 struct network_connection {
     network_config_t config;
@@ -70,8 +40,6 @@ struct network_pool {
     size_t current_size;
     struct network_connection **connections;
 };
-
-int network_init_winsock(void);
 
 void set_nonblocking_mode(void *handle);
 

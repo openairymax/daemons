@@ -18,7 +18,7 @@
 
 #include "builtin/builtin_net_internal.h"
 
-#include "network_common_internal.h"
+#include "network_prelude.h"
 
 #include <stdio.h>
 #include <stdlib.h>
