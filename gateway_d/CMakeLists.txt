@@ -551,6 +551,7 @@ install(TARGETS gateway_d
 )
 
 install(FILES
+    include/gateway_config.h
     include/gateway_service.h
     DESTINATION include/agentrt/daemons/gateway_d
 )
