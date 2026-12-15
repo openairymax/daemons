@@ -37,6 +37,11 @@ set(COMMONS_INCLUDE_DIR ${COMMONS_DIR})
 # （svc.c / rpc/methods.c / rpc/dispatch.c，gen5 装配下随可执行目标构建）。
 set(LLM_SERVICE_SOURCES
     src/rpc/service.c
+    # G24 单文件行数收敛（2026-12-16）：原 962 行 service.c 按职责切分——
+    # 核心装配与跨域桥 / 降级位阶与端点登记 / 统计快照 / 模型清单与槽位。
+    src/rpc/service_endpoint.c
+    src/rpc/service_stats.c
+    src/rpc/service_slots.c
     src/config/service_config.c
     # service_config.c 域拆分（2026-08-27：1159 行 → 核心 + 4 个职责模块）
     src/config/service_config_json.c
