@@ -14,6 +14,7 @@
 #include "airy_memory.h"
 #include "platform.h"
 #include "token.h"
+#include "token_standard.h"
 
 #include <stdio.h>
 #include <stdlib.h>
