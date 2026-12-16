@@ -24,6 +24,6 @@
   },
   "deps": { "required": [], "optional": [] },
   "modules": [
-    { "name": "rpc", "sources": ["rpc/methods.c", "rpc/dispatch.c"] }
+    { "name": "rpc", "sources": ["rpc/methods.c", "rpc/methods_err.c", "rpc/methods_probe.c", "rpc/methods_stream.c", "rpc/dispatch.c"] }
   ]
 }

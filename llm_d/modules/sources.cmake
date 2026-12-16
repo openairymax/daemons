@@ -9,5 +9,8 @@ set(LLM_D_SOURCES
     src/main.c
     src/svc.c
     src/rpc/methods.c
+    src/rpc/methods_err.c
+    src/rpc/methods_probe.c
+    src/rpc/methods_stream.c
     src/rpc/dispatch.c
 )
