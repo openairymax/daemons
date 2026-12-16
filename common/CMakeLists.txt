@@ -51,6 +51,8 @@ set(SVC_COMMON_SOURCES
     src/security/daemon_security_acl.c       # Phase 2.3a: daemon 安全-ACL 权限域（从 daemon_security.c 拆分）
     src/security/daemon_security_audit.c     # Phase 2.3a: daemon 安全-审计域（原 vault 域，单元五十三裁撤凭据存取消亡后归位）
     src/security/daemon_security_rotate.c    # 0.1.21 A-3: 审计轮转（500MB/365/zstd+AES-GCM，契约件）
+    src/security/daemon_security_rotate_base.c   # 0.1.21 §45.194: 审计轮转平台小件/密钥/成对流
+    src/security/daemon_security_rotate_codec.c  # 0.1.21 §45.194: 审计轮转 zstd/AES-GCM 编解码
     # 0c A 类直搬：platform_compat 实现迁 commons/platform（src/platform_compat.c），
     # 声明平台扩展头 daemon_platform_ext.h 亦迁 commons，daemons 留 re-export。
     src/daemon/daemon_event_driver.c # 统一事件驱动框架
