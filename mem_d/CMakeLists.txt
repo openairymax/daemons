@@ -36,6 +36,8 @@ set(MEM_SERVICE_SOURCES
     src/engine/ledger.c
     src/engine/ledger_append.c
     src/engine/compress.c
+    src/engine/compress_text.c
+    src/engine/compress_stages.c
 )
 
 add_library(airy_mem_service STATIC ${MEM_SERVICE_SOURCES})
