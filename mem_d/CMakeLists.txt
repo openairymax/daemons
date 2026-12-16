@@ -33,6 +33,10 @@ set(MEM_SERVICE_SOURCES
     src/engine/vector.c
     src/engine/emb_client.c
     src/engine/cache.c
+    src/engine/cache_get.c
+    src/engine/cache_sha.c
+    src/engine/cache_sem.c
+    src/engine/cache_admit.c
     src/engine/ledger.c
     src/engine/ledger_append.c
     src/engine/compress.c
