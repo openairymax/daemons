@@ -40,6 +40,16 @@ void run_ev_send(loop_ctx_t *r, const char *type, cJSON *ev)
     agent_run_emit_event(r->args->sink, run_seqp(r), r->run_id, r->sess, type, ev);
 }
 
+/* 释放一次流消费的产物（已接管字段调用方先行摘除）。 */
+static void stream_res_free(agent_stream_result_t *sr)
+{
+    AIRY_FREE(sr->text);
+    AIRY_FREE(sr->reason);
+    if (sr->tools)
+        cJSON_Delete(sr->tools);
+    AIRY_MEMSET(sr, 0, sizeof(*sr));
+}
+
 /* 上游失败：回填原始码与文案供终态帧，返回终局失败码。 */
 static int llm_fail_fill(loop_ctx_t *r, int lrc, agent_stream_result_t *sr)
 {

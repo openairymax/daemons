@@ -46,7 +46,6 @@ typedef struct {
 
 char *mk_llm_params(const char *model, const cJSON *messages, const cJSON *tools_src, int has_snapshot);
 void run_emit_delta(const char *delta, size_t dlen, void *ud);
-void stream_res_free(agent_stream_result_t *sr);
 char *run_fail_text(int rc);
 airy_cancel_token_t *run_tok(const agent_run_session_t *s);
 char *run_tool_params(const char *name, const char *args_json, bool allow_dangerous, const char *agent_id, const char *audit_id, const char *approval_request_id);

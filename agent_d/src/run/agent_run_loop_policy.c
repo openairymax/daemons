@@ -11,6 +11,8 @@
 
 #include "agent_run_loop_policy.h"
 
+#include "airy_tool_schema.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -175,16 +177,6 @@ void run_emit_delta(const char *delta, size_t dlen, void *ud)
     }
     if (buf != stackbuf)
         AIRY_FREE(buf);
-}
-
-/* 释放一次流消费的产物（已接管字段调用方先行摘除）。 */
-void stream_res_free(agent_stream_result_t *sr)
-{
-    AIRY_FREE(sr->text);
-    AIRY_FREE(sr->reason);
-    if (sr->tools)
-        cJSON_Delete(sr->tools);
-    AIRY_MEMSET(sr, 0, sizeof(*sr));
 }
 
 /* L2 呈现层按 class 分诊（0.1.19 §3.7.2 N1）：只有 transport 才允许说
