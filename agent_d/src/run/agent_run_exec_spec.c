@@ -194,7 +194,7 @@ static int agent_path_in(const char *path)
  * AIRY_HOME 为基准（守护进程 cwd 与客户端不同，按 cwd 解析会跨进程
  * 静默失效）；裸 agent id 解析为 $AIRY_HOME/agents/<id>.json。
  * 返回 0 可用，-2 越出受控根，-1 其他不可解析。 */
-static int agent_path_res(const char *in, char *out, size_t cap)
+int agent_path_res(const char *in, char *out, size_t cap)
 {
     const char *home = getenv("AIRY_HOME");
     int n;

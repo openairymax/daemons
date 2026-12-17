@@ -16,6 +16,7 @@
 #define AIRY_RT_DAEMON_AGENT_RUN_EXEC_INTERNAL_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <cjson/cJSON.h>
@@ -95,6 +96,7 @@ int agent_think(const char *session_id, const char *prompt, const char *gccp_ans
                 cJSON **out_think);
 void agent_persist(const char *session_id, const char *user_prompt, const char *assistant_text);
 cJSON *agent_spec_from_file(const char *path);
+int agent_path_res(const char *in, char *out, size_t cap);
 
 /* 计划与主对话（agent_run_exec_plan.c）。 */
 void run_think(run_ctx_t *c);
