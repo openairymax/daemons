@@ -112,9 +112,15 @@ int agent_think(const char *session_id, const char *prompt,
         return -1;
     }
     /* daemon_rpc_call 已提取 result 字段；think.process 的 result 是
-     * 双思考结果的 JSON 字符串（与旧 gateway 解析一致）。 */
+     * 双思考结果的 JSON 字符串（与旧 gateway 解析一致），需再析一层
+     * 才是双思考对象；对象形状回包直接消费。 */
     cJSON *think = cJSON_Parse(resp);
     AIRY_FREE(resp);
+    if (cJSON_IsString(think)) {
+        cJSON *inner = cJSON_Parse(think->valuestring);
+        cJSON_Delete(think);
+        think = inner;
+    }
     if (!think || !cJSON_IsObject(think)) {
         if (think)
             cJSON_Delete(think);
