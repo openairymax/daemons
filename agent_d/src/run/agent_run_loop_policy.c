@@ -10,7 +10,6 @@
  */
 
 #include "agent_run_loop_policy.h"
-
 #include "airy_tool_schema.h"
 
 #include <stdio.h>
