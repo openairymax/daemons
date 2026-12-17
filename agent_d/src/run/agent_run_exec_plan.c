@@ -114,12 +114,25 @@ static const char *plan_step_text(const cJSON *step)
     return NULL;
 }
 
+/* 计划步骤视图：GRAD 计划为 nodes 数组，旧计划为 steps；两者同为有序
+ * 步骤清单，统一取其一供 step 帧与 step_count 消费。 */
+static const cJSON *plan_steps_arr(const cJSON *plan)
+{
+    if (!cJSON_IsObject(plan))
+        return cJSON_IsArray(plan) ? plan : NULL;
+    const cJSON *steps = cJSON_GetObjectItemCaseSensitive(plan, "steps");
+    if (cJSON_IsArray(steps))
+        return steps;
+    const cJSON *nodes = cJSON_GetObjectItemCaseSensitive(plan, "nodes");
+    return cJSON_IsArray(nodes) ? nodes : NULL;
+}
+
 /* step 帧：计划一经确认即逐条下发（step_status=planned）。客户端据此在
  * 第一个工具调用之前就能渲染步骤清单，而不是等执行完才拿到事后计划。 */
 static void run_plan_steps(run_ctx_t *c, const cJSON *plan)
 {
-    const cJSON *steps = cJSON_IsObject(plan) ? cJSON_GetObjectItem(plan, "steps") : plan;
-    if (!cJSON_IsArray(steps))
+    const cJSON *steps = plan_steps_arr(plan);
+    if (!steps)
         return;
     int n = cJSON_GetArraySize(steps);
     for (int i = 0; i < n; i++) {
@@ -166,8 +179,8 @@ static void run_plan_out(run_ctx_t *c, const cJSON *plan, const char *plan_str)
         if (c->task->plan_id[0])
             cJSON_AddStringToObject(ps, AIRY_RS_K_PLAN_ID, c->task->plan_id);
     }
-    const cJSON *steps = cJSON_IsObject(plan) ? cJSON_GetObjectItem(plan, "steps") : plan;
-    if (cJSON_IsArray(steps))
+    const cJSON *steps = plan_steps_arr(plan);
+    if (steps)
         cJSON_AddNumberToObject(ps, AIRY_RS_K_STEP_COUNT, cJSON_GetArraySize(steps));
     agent_run_emit_event(c->sink, &c->seq, c->active->run_id, c->sess, AIRY_RS_TYPE_PLAN, ps);
 }
