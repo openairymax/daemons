@@ -22,6 +22,7 @@
 #include <cjson/cJSON.h>
 
 #include "agent_run_internal.h"
+#include "agent_run_loop.h"
 
 #ifdef __cplusplus
 extern "C" {

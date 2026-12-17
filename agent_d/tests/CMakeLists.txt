@@ -63,6 +63,15 @@ set(AGENT_RUN_EXEC_DOMAIN_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_exec_tail.c
 )
 
+# agent_run_loop.c 按职责域拆出的兄弟翻译单元：白盒测试同编以闭合符号面。
+set(AGENT_RUN_LOOP_DOMAIN_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_loop_policy.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_loop_exec.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_loop_seed.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_loop_catalog.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_loop_toolcall.c
+)
+
 set(AGENT_COMMON_INCLUDES
     ${CMAKE_CURRENT_SOURCE_DIR}/../include
     ${CMAKE_CURRENT_SOURCE_DIR}/../src
@@ -97,6 +106,7 @@ foreach(TEST_SRC ${AGENT_TEST_SOURCES})
             ${AGENT_RUN_CORE_SOURCES}
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_exec.c
             ${AGENT_RUN_EXEC_DOMAIN_SOURCES}
+            ${AGENT_RUN_LOOP_DOMAIN_SOURCES}
         )
     endif()
 
@@ -105,6 +115,7 @@ foreach(TEST_SRC ${AGENT_TEST_SOURCES})
         target_sources(test_agent_${TEST_NAME} PRIVATE
             ${AGENT_RUN_CORE_SOURCES}
             ${AGENT_RUN_EXEC_DOMAIN_SOURCES}
+            ${AGENT_RUN_LOOP_DOMAIN_SOURCES}
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_loop.c
         )
     endif()
@@ -115,6 +126,7 @@ foreach(TEST_SRC ${AGENT_TEST_SOURCES})
             ${AGENT_RUN_CORE_SOURCES}
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_run_exec.c
             ${AGENT_RUN_EXEC_DOMAIN_SOURCES}
+            ${AGENT_RUN_LOOP_DOMAIN_SOURCES}
         )
     endif()
 

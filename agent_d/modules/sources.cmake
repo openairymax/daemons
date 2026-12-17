@@ -24,6 +24,11 @@ set(AGENT_D_SOURCES
     src/run/agent_run_exec_tail.c
     src/run/agent_run_ledger.c
     src/run/agent_run_loop.c
+    src/run/agent_run_loop_catalog.c
+    src/run/agent_run_loop_exec.c
+    src/run/agent_run_loop_policy.c
+    src/run/agent_run_loop_seed.c
+    src/run/agent_run_loop_toolcall.c
     src/run/agent_run_mem.c
     src/run/agent_run_stream.c
     src/run/agent_run_sub.c

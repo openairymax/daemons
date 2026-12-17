@@ -11,7 +11,6 @@
 
 #include "agent_run_exec_internal.h"
 
-#include "agent_run_loop.h"
 #include "agent_task_ledger.h"
 
 #include "airy_memory.h"
