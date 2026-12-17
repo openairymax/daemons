@@ -29,13 +29,13 @@ static void run_reason_add(loop_ctx_t *r, const char *add)
 }
 
 /* 事件序号取用点：嵌套 run（子任务）沿用父计数器，两条链的帧不能撞号。 */
-static uint64_t *run_seqp(loop_ctx_t *r)
+uint64_t *run_seqp(loop_ctx_t *r)
 {
     return r->args->seq_ext ? r->args->seq_ext : &r->seq;
 }
 
 /* 事件投递：agent_run_emit_event 自行处理无 sink / 建包失败时的载荷释放。 */
-static void run_ev_send(loop_ctx_t *r, const char *type, cJSON *ev)
+void run_ev_send(loop_ctx_t *r, const char *type, cJSON *ev)
 {
     agent_run_emit_event(r->args->sink, run_seqp(r), r->run_id, r->sess, type, ev);
 }
