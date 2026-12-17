@@ -124,6 +124,24 @@ int agent_think(const char *session_id, const char *prompt,
     return 0;
 }
 
+/* C-19/R-6b：查询模型槽位是否处于降级态（槽位缺失时 llm_d 回落默认模型）。
+ * llm_d 不可达时按「未降级」处理，避免把依赖不可用误判为槽位降级。 */
+bool slots_degraded(void)
+{
+    cJSON *params = cJSON_CreateObject();
+    if (!params)
+        return false;
+    char *resp = run_rpc("llm.sock", "slots_get", params, 1000);
+    cJSON_Delete(params);
+    if (!resp)
+        return false;
+    cJSON *root = cJSON_Parse(resp);
+    AIRY_FREE(resp);
+    bool degraded = root && cJSON_IsTrue(cJSON_GetObjectItem(root, "degraded"));
+    cJSON_Delete(root);
+    return degraded;
+}
+
 /* 会话持久化：成功后把本轮问答写入 mem_d（best effort），记录树由本函数释放；
  * 写失败只降级为日志，不回滚已完成的一轮。 */
 void agent_persist(const char *session_id, const char *user_prompt,

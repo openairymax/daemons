@@ -37,6 +37,11 @@ void run_chain(run_ctx_t *c)
     if (c->gccp_round)
         return;
 
+    const char *key = ledger_key(c->task, c->sess);
+    bool grad_deg = c->task && slots_degraded();
+    if (grad_deg && c->rc == 0)
+        c->rc = AGENT_RUN_RC_UNVERIFIED;
+
     cJSON *evt = cJSON_CreateObject();
     if (!evt)
         return;
@@ -51,7 +56,6 @@ void run_chain(run_ctx_t *c)
     char buf[520];
     AIRY_STRNCPY_TERM(buf, c->text ? c->text : "", sizeof(buf));
     cJSON_AddStringToObject(evt, "text", buf);
-    const char *key = ledger_key(c->task, c->sess);
     ag_ev_rec(key, "result", evt);
     cJSON_Delete(evt);
 
@@ -60,6 +64,8 @@ void run_chain(run_ctx_t *c)
     if (c->task) {
         if (c->cancelled)
             (void)ledger_issue(key, c->rc, "cancelled");
+        else if (grad_deg)
+            (void)ledger_issue(key, c->rc, "grad_degraded");
         else if (c->rc == AGENT_RUN_RC_UNVERIFIED)
             (void)ledger_issue(key, c->rc, "unverified");
         else if (c->rc != 0)
