@@ -88,21 +88,9 @@ static const char *boot_pick_cfg(const char *cfg, svc_model_llm_config_t *out)
     return NULL;
 }
 
-/* 默认模型/提供方/输出上限的读取与用户覆盖合并（只读配置，不落 svc）。 */
-static void boot_def_load(const char *cfg, llm_boot_t *b)
+/* 用户覆盖文件（$AIRY_CONFIG_DIR/model.yaml）逐段合并进暂存态。 */
+static void boot_usr_load(const char *up, llm_boot_t *b)
 {
-    char up[1024];
-    if (cfg) {
-        svc_model_defaults_from_yaml(cfg, b->model, sizeof(b->model), b->pname, sizeof(b->pname));
-        /* 默认模型的来源与输出上限相互独立：上限仍须从 llm 段（或 models
-         * 表首条）读出。 */
-        b->src = boot_pick_cfg(cfg, &b->llm);
-        /* C-19：槽位与注册表同一次读入；启用位缺省为启用。 */
-        b->slots.enabled = 1;
-        (void)svc_slot_load(cfg, &b->slots);
-    }
-    if (!llm_boot_usr_path(up, sizeof(up)))
-        return;
     /* 用户覆盖里的槽位逐角色胜出；未写该角色则继承主配置。 */
     svc_model_slots_t us;
     __builtin_memset(&us, 0, sizeof(us));
@@ -134,6 +122,43 @@ static void boot_def_load(const char *cfg, llm_boot_t *b)
     (void)boot_pick_cfg(up, &uc);
     if (uc.model[0] && uc.max_output_tokens > 0)
         b->llm.max_output_tokens = uc.max_output_tokens;
+}
+
+/* C-19：env 覆盖优先级最高（env > slots > 旧 think 键）；旧变量名命中时
+ * 置 legacy 位，由调用方统一告警。 */
+static void boot_env_load(svc_model_slots_t *s)
+{
+    for (unsigned i = 0; i < SVC_SLOT_N; ++i) {
+        char v[SVC_MODEL_ID_MAX];
+        int leg = 0;
+        if (!svc_slot_env(i, v, sizeof(v), &leg))
+            continue;
+        AIRY_STRNCPY_TERM(svc_slot_buf(s, i), v, SVC_MODEL_ID_MAX);
+        if (leg)
+            s->legacy_mask |= 1u << i;
+    }
+}
+
+/* 默认模型/提供方/输出上限的读取与用户覆盖合并（只读配置，不落 svc）。 */
+static void boot_def_load(const char *cfg, llm_boot_t *b)
+{
+    if (cfg) {
+        svc_model_defaults_from_yaml(cfg, b->model, sizeof(b->model), b->pname, sizeof(b->pname));
+        /* 默认模型的来源与输出上限相互独立：上限仍须从 llm 段（或 models
+         * 表首条）读出。 */
+        b->src = boot_pick_cfg(cfg, &b->llm);
+        /* C-19：槽位与注册表同一次读入；启用位缺省为启用。 */
+        b->slots.enabled = 1;
+        (void)svc_slot_load(cfg, &b->slots);
+    }
+    char up[1024];
+    if (llm_boot_usr_path(up, sizeof(up)))
+        boot_usr_load(up, b);
+    boot_env_load(&b->slots);
+    if (b->slots.legacy_mask)
+        SVC_LOG_WARN("C-19: llm_d deprecated model keys in use (mask=0x%x); migrate to "
+                     "model.yaml slots or AIRY_MODEL_T2/T1F/T1P",
+                     (unsigned)b->slots.legacy_mask);
 }
 
 /* 价格唯一来源是 model.yaml 的 models[].input/output_cost_per_1k；未配置

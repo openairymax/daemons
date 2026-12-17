@@ -11,7 +11,9 @@
  *   3. set 成功即落盘（只改 slots 行，其余字节保留）并触发重载，get/
  *      list_models 与服务内视图一致
  *   4. 清空槽位 → degraded=true，effective 回落 default_model
- *   5. 悬空引用（配置里指向未注册模型）整次重载作废，旧槽位继续服务；
+ *   5. env 覆盖优先于文件（旧 env 名置 legacy 位）；set 只改目标角色，
+ *      不把 env 覆盖值固化进文件
+ *   6. 悬空引用（配置里指向未注册模型）整次重载作废，旧槽位继续服务；
  *      旧 env 名仍可读且带 legacy 标记
  */
 
@@ -175,7 +177,39 @@ int main(void)
         check_has("set.file_keep_t2", txt, "t2: \"alpha\"");
     }
 
-    /* 4) 清空槽位：degraded 显式暴露，effective 回落 default_model。 */
+    /* 4) env 覆盖优先于文件；旧 env 名置 legacy 位。 */
+    setenv("AIRY_MODEL_T1F", "alpha", 1);
+    setenv("AIRY_THINK1_PROF_MODEL", "alpha", 1);
+    rc = llm_service_reload(svc);
+    check_int("env.reload", rc, 0);
+    check_str("env.t1f_wins", svc->slots.t1f, "alpha");
+    check_str("env.t1p_legacy", svc->slots.t1p, "alpha");
+    check_int("env.legacy_bit", (int)((svc->slots.legacy_mask >> SVC_SLOT_T1P) & 1u), 1);
+    check_int("env.new_env_no_legacy", (int)((svc->slots.legacy_mask >> SVC_SLOT_T1F) & 1u), 0);
+    js = llm_slots_get(svc);
+    check_has("env.get_t1f", js ? js : "",
+              "\"t1f\":{\"declared\":\"alpha\",\"effective\":\"alpha\"}");
+    free(js);
+
+    /* 5) env 存在时 set 只改目标角色，不把 env 值固化进文件。 */
+    rc = llm_slots_set(svc, "t2", "alpha", err, sizeof(err));
+    check_int("env_set.rc", rc, 0);
+    {
+        const char *txt = slurp(g_cfg);
+        check_has("env_set.file_t2", txt, "t2: \"alpha\"");
+        check_has("env_set.file_t1f_kept", txt, "t1f: \"mini\"");
+        check_has("env_set.file_t1p_kept", txt, "t1p: \"mini\"");
+        check_int("env_set.file_no_env_t1f",
+                  txt && strstr(txt, "t1f: \"alpha\"") ? 1 : 0, 0);
+    }
+    unsetenv("AIRY_MODEL_T1F");
+    unsetenv("AIRY_THINK1_PROF_MODEL");
+    rc = llm_service_reload(svc);
+    check_int("env_off.reload", rc, 0);
+    check_str("env_off.t1f_file", svc->slots.t1f, "mini");
+    check_str("env_off.t1p_file", svc->slots.t1p, "mini");
+
+    /* 6) 清空槽位：degraded 显式暴露，effective 回落 default_model。 */
     rc = llm_slots_set(svc, "t2", "", err, sizeof(err));
     check_int("clear.rc", rc, 0);
     js = llm_slots_get(svc);
@@ -184,7 +218,7 @@ int main(void)
               "\"t2\":{\"declared\":\"\",\"effective\":\"alpha\"}");
     free(js);
 
-    /* 5) 旧 env 名：仍可读，但必须带 legacy 标记（调用方据此告警）。 */
+    /* 7) 旧 env 名：仍可读，但必须带 legacy 标记（调用方据此告警）。 */
     setenv("AIRY_THINK2_SLOW_MODEL", "alpha", 1);
     {
         svc_model_slots_t s;
@@ -195,7 +229,7 @@ int main(void)
     }
     unsetenv("AIRY_THINK2_SLOW_MODEL");
 
-    /* 6) 悬空引用：重载整次作废，旧槽位继续服务。最后执行——
+    /* 8) 悬空引用：重载整次作废，旧槽位继续服务。最后执行——
      *    失败会进入 30s 退避窗口，不影响上面各步。 */
     put_file(g_cfg, "global:\n"
                     "  default_model: alpha\n"

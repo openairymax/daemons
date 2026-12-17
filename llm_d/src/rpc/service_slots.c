@@ -224,7 +224,6 @@ int llm_slots_set(llm_service_t *svc, const char *role, const char *model, char 
 
     airy_mtx_lock(&svc->lock);
     int hit = !m[0] || provider_registry_find(svc->registry, m) != NULL;
-    svc_model_slots_t next = svc->slots;
     airy_mtx_unlock(&svc->lock);
     if (!hit) {
         char names[1024] = {0};
@@ -236,13 +235,19 @@ int llm_slots_set(llm_service_t *svc, const char *role, const char *model, char 
                  names[0] ? names : "(none)");
         return AIRY_ERR_INVALID_PARAM;
     }
-    AIRY_STRNCPY_TERM(svc_slot_buf(&next, (unsigned)r), m, SVC_MODEL_ID_MAX);
 
     char path[1024];
     if (slots_target(svc, path, sizeof(path)) != 0) {
         snprintf(err, cap, "no writable model.yaml (config dir unavailable)");
         return AIRY_ERR_IO;
     }
+    /* 按文件现值改写目标角色，而不是把内存视图整体落盘：内存里的槽位
+     * 可能来自 env 覆盖，固化进文件会让下次去 env 后行为悄悄改变。 */
+    svc_model_slots_t next;
+    __builtin_memset(&next, 0, sizeof(next));
+    next.enabled = 1;
+    (void)svc_slot_load(path, &next);
+    AIRY_STRNCPY_TERM(svc_slot_buf(&next, (unsigned)r), m, SVC_MODEL_ID_MAX);
     int rc = svc_slot_save(path, &next);
     if (rc != 0) {
         snprintf(err, cap, "write %s failed rc=%d", path, rc);
