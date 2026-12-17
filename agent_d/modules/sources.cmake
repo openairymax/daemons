@@ -18,6 +18,10 @@ set(AGENT_D_SOURCES
     src/run/agent_run_alt.c
     src/run/agent_run_engine.c
     src/run/agent_run_exec.c
+    src/run/agent_run_exec_chain.c
+    src/run/agent_run_exec_plan.c
+    src/run/agent_run_exec_spec.c
+    src/run/agent_run_exec_tail.c
     src/run/agent_run_ledger.c
     src/run/agent_run_loop.c
     src/run/agent_run_mem.c
