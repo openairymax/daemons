@@ -269,7 +269,10 @@ static void run_plan_none(run_ctx_t *c, const char *reason)
 void run_think(run_ctx_t *c)
 {
     uint64_t t0 = airy_time_ms();
-    int think_rc = agent_think(c->sess, c->prompt, c->gccp_answers, &c->think);
+    /* L-8（0.1.21）：task 模式能走到这里必然已过 GCCP 门禁（confirmed
+     * 为真），把确认状态贯通给 think_d，执行轮不再被交互挂起截停。 */
+    int think_rc = agent_think(c->sess, c->prompt, c->gccp_answers,
+                               c->task && c->task->gccp_confirmed, &c->think);
     c->think_ms += airy_time_ms() - t0;
     if (think_rc != 0 || !c->think) {
         run_plan_none(c, "think_unavailable");

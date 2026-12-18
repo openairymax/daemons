@@ -88,9 +88,10 @@ void ag_ev_rec(const char *session_id, const char *category, cJSON *content)
 }
 
 /* GCCP 双思考：think_d.process（降级容忍：不可达时返回非零，调用方回退直接
- * LLM 工具循环，对话可用性不受影响）。 */
+ * LLM 工具循环，对话可用性不受影响）。gccp_confirmed 非零表示目标已经带外
+ * 确认（task 执行轮），think_d 据此跳过交互挂起直接产出计划。 */
 int agent_think(const char *session_id, const char *prompt,
-                               const char *gccp_answers, cJSON **out_think)
+                const char *gccp_answers, int gccp_confirmed, cJSON **out_think)
 {
     *out_think = NULL;
     if (!prompt || !prompt[0])
@@ -104,6 +105,8 @@ int agent_think(const char *session_id, const char *prompt,
         cJSON_AddStringToObject(params, "session_id", session_id);
     if (gccp_answers && gccp_answers[0])
         cJSON_AddStringToObject(params, "gccp_answers", gccp_answers);
+    if (gccp_confirmed)
+        cJSON_AddBoolToObject(params, "gccp_confirmed", 1);
 
     char *resp = run_rpc("think.sock", "process", params, AGENT_RUN_THINK_TIMEOUT_MS);
     cJSON_Delete(params);

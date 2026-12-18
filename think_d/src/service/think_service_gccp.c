@@ -140,6 +140,42 @@ void think_fb_cb(int level, const char *module, const char *event, const char *d
                   event ? event : "?");
 }
 
+/* 从 probe 的 prefill 合成答案 JSON（契约键 endpoint/start/bottleneck/
+ * audience/verify，见 gccp.h）。策略层 confirm 把答案 JSON 嵌入确认提示，
+ * 缺失维度由 LLM/启发式推断；全缺时返回 NULL（等同无答案确认）。 */
+static char *think_ans_from_prefill(const airy_gccp_goal_t *prefill)
+{
+    static const char *const keys[] = {"endpoint", "start", "bottleneck", "audience", "verify",
+                                       NULL};
+    const char *vals[5];
+    cJSON *obj;
+    int n = 0;
+
+    if (!prefill)
+        return NULL;
+    vals[0] = prefill->goal_endpoint;
+    vals[1] = prefill->goal_start;
+    vals[2] = prefill->goal_bottleneck;
+    vals[3] = prefill->goal_audience;
+    vals[4] = prefill->goal_verify;
+    obj = cJSON_CreateObject();
+    if (!obj)
+        return NULL;
+    for (size_t i = 0; i < 5; i++) {
+        if (vals[i] && vals[i][0]) {
+            cJSON_AddStringToObject(obj, keys[i], vals[i]);
+            n++;
+        }
+    }
+    if (!n) {
+        cJSON_Delete(obj);
+        return NULL;
+    }
+    char *out = cJSON_PrintUnformatted(obj);
+    cJSON_Delete(obj);
+    return out;
+}
+
 /* ── GCCP 交互回调（两段式协议, P-A 2026-08-23）─────────────────────
  *
  * think_d↔客户端是异步 RPC 往返，回调内无法同步收集答案，因此：
@@ -176,6 +212,17 @@ char *think_probe_cb(const airy_gccp_probe_t *probe, void *user_data)
         SVC_LOG_INFO("ThinkDual: GCCP answers consumed (pass 2, session=%s), resuming",
                      sess->session_id);
         return answers; /* OWNER -> airy_gccp_confirm 释放 */
+    }
+
+    /* 预确认轮（L-8, 0.1.21）：客户端已带外确认目标（think.process 入参
+     * gccp_confirmed，如 TUI/CLI 在 GRAD 确认后提交的执行轮）。再挂起只会
+     * 让执行轮零工具调用停在 paused——直接以本轮 prefill 合成答案交给
+     * confirm，不捕获问题集，避免污染下一轮第一段语义。 */
+    if (svc->active_confirmed) {
+        char *synth = think_ans_from_prefill(probe->prefill);
+        SVC_LOG_INFO("ThinkDual: GCCP pre-confirmed (session=%s), skipping interaction (%s)",
+                     sess->session_id, synth ? "prefill answers" : "no prefill");
+        return synth; /* OWNER -> airy_gccp_confirm 释放 */
     }
 
     /* 第一段：序列化问题集到当前会话，返回哨兵挂起本轮处理。 */

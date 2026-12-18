@@ -92,6 +92,9 @@ void think_service_destroy(think_service_t *svc);
  *   第二段：客户端收集答案后以 answers JSON（如 {"endpoint":"...",
  *     "start":"...","bottleneck":"...","audience":"..."}）重发，引擎据此
  *     完成目标确认并继续 GCCP+GRAD 完整链路（结果含 plan/feedback/stats）。
+ *   预确认轮（gccp_confirmed 非 0）：目标已经带外交互确认（如 TUI 在
+ *     GRAD 确认后提交执行轮），交互回调不再挂起，直接以 probe 的 prefill
+ *     合成答案进入 confirm，执行轮得以产出 plan 并进入工具循环。
  *   用户放弃问答：直接省略重发即可（无副作用）。
  *
  * 会话隔离（2026-08-25 修复）：GCCP 交互状态（问题集/答案）按 session_id
@@ -103,11 +106,14 @@ void think_service_destroy(think_service_t *svc);
  * @param session_id 会话标识（可 NULL；GCCP 交互状态隔离维度）
  * @param prompt User input (UTF-8)
  * @param gccp_answers 用户答案 JSON（可 NULL；第二段携带）
+ * @param gccp_confirmed 客户端已带外确认目标（非 0 时交互回调不再挂起，
+ *     以本轮 probe 的 prefill 合成答案直达 confirm；L-8 执行轮修复）
  * @param out_result Output result (OWNER, caller frees via think_result_free)
  * @return 0 on success (含 gccp_need_interaction=1 的问答轮), non-zero on failure
  */
 int think_service_process(think_service_t *svc, const char *session_id, const char *prompt,
-                          const char *gccp_answers, think_process_result_t *out_result);
+                          const char *gccp_answers, int gccp_confirmed,
+                          think_process_result_t *out_result);
 
 void think_result_free(think_process_result_t *res);
 

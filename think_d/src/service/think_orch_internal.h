@@ -105,6 +105,9 @@ struct think_service {
 
     think_gccp_session_t gccp_sessions[THINK_GCCP_MAX_SESSIONS];
     char active_session[THINK_GCCP_SESSION_ID_LEN];
+    /* L-8（0.1.21）：本轮请求是否已带外确认目标（think.process 入参
+     * gccp_confirmed）。交互回调据此跳过挂起，直接以 prefill 合成答案。 */
+    unsigned active_confirmed;
     uint64_t gccp_last_expire_ms;
 
     /* 0.1.19 §3.5 缺陷5：model.yaml 启动快照；C-19 起请求侧检出演进后

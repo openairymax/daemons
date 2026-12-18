@@ -64,8 +64,16 @@ static void handle_process(cJSON *params, int id, airy_sock_t client_fd)
     if (cJSON_IsString(sid) && sid->valuestring && sid->valuestring[0])
         session_id = sid->valuestring;
 
+    /* L-8（0.1.21）：预确认标记。客户端（agent_d 执行轮）已带外确认目标时
+     * 置真，交互回调据此跳过挂起、直接产出计划，执行轮不再停在交互态。 */
+    int gccp_confirmed = 0;
+    cJSON *confirmed = cJSON_GetObjectItem(params, "gccp_confirmed");
+    if (cJSON_IsBool(confirmed) && cJSON_IsTrue(confirmed))
+        gccp_confirmed = 1;
+
     think_process_result_t res = {0};
-    int ret = think_service_process(g_svc, session_id, prompt->valuestring, gccp_answers, &res);
+    int ret = think_service_process(g_svc, session_id, prompt->valuestring, gccp_answers,
+                                    gccp_confirmed, &res);
     if (ret != AIRY_SUCCESS) {
         /* 失败带诊断：err_code/feedback/stats/degraded 进 error.data，客户端
          * 可区分真实失败与 GCCP 挂起（后者在服务层按成功返回）。 */

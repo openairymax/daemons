@@ -17,6 +17,8 @@
  *      由交互回调消费并完成目标确认）。
  *   3. 答案单次有效：第二段结束后服务端暂存答案被清理——第三次调用
  *      （不带答案）重新进入第一段语义（再次挂起），答案不泄漏到下一轮。
+ *   4. 预确认轮（L-8, 0.1.21）：gccp_confirmed=1 且不带答案的调用不再挂起，
+ *      交互回调以 probe 的 prefill 合成答案直达 confirm，本轮产出 plan。
  *
  * @note 不依赖 llm_d 守护进程（LLM 不可用走启发式/降级路径）。策略
  * 挂载面（are_ops_set_tc/mc/gccp）由本 harness 以 think_d svc_prepare
@@ -177,12 +179,42 @@ static void pass3_check(const char *json)
 #endif
 }
 
+/* 预确认轮断言（L-8, 0.1.21）：gccp_confirmed=1 且不带答案时不得再挂起——
+ * 交互回调以 prefill 合成答案直达 confirm，本轮必须产出 plan。 */
+static void pass4_check(const char *json)
+{
+#ifdef AIRY_HAS_CJSON
+    cJSON *root = cJSON_Parse(json);
+    cJSON *need = root ? cJSON_GetObjectItem(root, "gccp_need_interaction") : NULL;
+    cJSON *plan = root ? cJSON_GetObjectItem(root, "plan") : NULL;
+
+    CHECK(!need || !cJSON_IsTrue(need), "pass4: no interaction pending (pre-confirmed)",
+          "pre-confirmed round still pending");
+    if (!plan || !cJSON_IsObject(plan)) {
+        TEST_FAIL("pass4: plan generated (pre-confirmed)", "plan missing");
+    } else {
+        cJSON *nodes = cJSON_GetObjectItem(plan, "nodes");
+
+        CHECK(nodes && cJSON_IsArray(nodes) && cJSON_GetArraySize(nodes) >= 1,
+              "pass4: plan nodes non-empty", "plan nodes empty");
+    }
+    if (root)
+        cJSON_Delete(root);
+#else
+    CHECK(strstr(json, "\"gccp_need_interaction\":1") == NULL,
+          "pass4: no interaction pending (pre-confirmed)", "still pending");
+    CHECK(strstr(json, "\"plan\"") != NULL, "pass4: plan generated (pre-confirmed)",
+          "plan missing");
+#endif
+}
+
 /* 跑一段：process → 断言 → 释放结果，返回 rc 供调用方判断是否继续。 */
 static int pass_run(think_service_t *svc, const char *sess, const char *prompt,
-                    const char *answers, const char *label, void (*check)(const char *))
+                    const char *answers, int confirmed, const char *label,
+                    void (*check)(const char *))
 {
     think_process_result_t r = {0};
-    int rc = think_service_process(svc, sess, prompt, answers, &r);
+    int rc = think_service_process(svc, sess, prompt, answers, confirmed, &r);
     char name[64];
 
     snprintf(name, sizeof(name), "%s: rc==0", label);
@@ -220,9 +252,10 @@ static void test_gccp_twopass(void)
         return;
     }
 
-    pass_run(svc, sess, prompt, NULL, "pass1", pass1_check);
-    pass_run(svc, sess, prompt, answers, "pass2", pass2_check);
-    pass_run(svc, sess, prompt, NULL, "pass3", pass3_check);
+    pass_run(svc, sess, prompt, NULL, 0, "pass1", pass1_check);
+    pass_run(svc, sess, prompt, answers, 0, "pass2", pass2_check);
+    pass_run(svc, sess, prompt, NULL, 0, "pass3", pass3_check);
+    pass_run(svc, sess, prompt, NULL, 1, "pass4", pass4_check);
     think_service_destroy(svc);
 }
 

@@ -94,7 +94,7 @@ void run_task_state(run_ctx_t *c, const char *state, const char *reason);
 /* 依赖域适配与角色解析（agent_run_exec_spec.c）。 */
 void ag_ev_rec(const char *session_id, const char *category, cJSON *content);
 int agent_think(const char *session_id, const char *prompt, const char *gccp_answers,
-                cJSON **out_think);
+                int gccp_confirmed, cJSON **out_think);
 bool slots_degraded(void);
 void agent_persist(const char *session_id, const char *user_prompt, const char *assistant_text);
 cJSON *agent_spec_from_file(const char *path);

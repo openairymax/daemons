@@ -298,7 +298,8 @@ void think_service_destroy(think_service_t *svc)
 }
 
 int think_service_process(think_service_t *svc, const char *session_id, const char *prompt,
-                          const char *gccp_answers, think_process_result_t *out_result)
+                          const char *gccp_answers, int gccp_confirmed,
+                          think_process_result_t *out_result)
 {
     if (!svc || !prompt || !out_result)
         return AIRY_ERR_INVALID_PARAM;
@@ -324,6 +325,9 @@ int think_service_process(think_service_t *svc, const char *session_id, const ch
      * 杜绝多客户端并发串台。active_session 供回调在引擎同步调用中读取。 */
     const char *sid = (session_id && *session_id) ? session_id : "default";
     AIRY_STRNCPY_TERM(svc->active_session, sid, sizeof(svc->active_session));
+    /* L-8（0.1.21）：预确认标记与 active_session 同步落位（每请求显式
+     * 赋值，无跨轮残留）；交互回调据此跳过挂起。 */
+    svc->active_confirmed = gccp_confirmed ? 1u : 0u;
     think_gc_expire(svc);
     think_gccp_session_t *sess = think_sess_get(svc, sid);
 

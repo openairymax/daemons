@@ -136,7 +136,7 @@ static int service_process_once(const char *sess, const char *prompt)
         think_service_destroy(svc);
         return -1;
     }
-    rc = think_service_process(svc, sess, prompt, NULL, &r);
+    rc = think_service_process(svc, sess, prompt, NULL, 0, &r);
     if (rc == 0 && r.json)
         think_result_free(&r);
     else
@@ -164,7 +164,7 @@ static int control_process_once(const char *sess, const char *prompt)
         TEST_FAIL("control service create", "think_service_create failed");
         return -1;
     }
-    rc = think_service_process(svc, sess, prompt, NULL, &r);
+    rc = think_service_process(svc, sess, prompt, NULL, 0, &r);
     if (rc == 0 && r.json)
         think_result_free(&r);
     think_service_destroy(svc);

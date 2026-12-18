@@ -82,7 +82,7 @@ CLI / SDK ──▶ gateway_d ──(think.process / orchestrate / lang_* / revi
 
 | 方法 | 参数 | 返回 | 描述 |
 |------|------|------|------|
-| `process` | `{prompt: string, gccp_answers?: string(JSON), session_id?: string}` | **JSON 字符串** | 双思考处理。完成时含 `plan`（`task_plan_id` / `node_count` / `nodes[]` / `entry_points`）、`feedback`（`level` / `module` / `event` / `data` 数组）、`stats`；问答轮含 `gccp_need_interaction: 1` 与 `gccp_questions`（不含 `plan`） |
+| `process` | `{prompt: string, gccp_answers?: string(JSON), gccp_confirmed?: bool, session_id?: string}` | **JSON 字符串** | 双思考处理。完成时含 `plan`（`task_plan_id` / `node_count` / `nodes[]` / `entry_points`）、`feedback`（`level` / `module` / `event` / `data` 数组）、`stats`；问答轮含 `gccp_need_interaction: 1` 与 `gccp_questions`（不含 `plan`）；`gccp_confirmed: true` 表示目标已带外确认，交互回调不再挂起，以 probe 预填目标合成答案直达 confirm |
 | `orchestrate` | `{input: string, timeout_ms?: int}` | `{run_id, phases: [{phase, status, error_code, duration_ms, output}], success}` | 编排管线执行；`phase` 取 `decomposition`/`planning`/`generation`/`critique`/`verification`/`audit`/`alignment`，`status` 取 `pending`/`running`/`completed`/`failed`/`cancelled`/`timeout`；任一阶段未 `completed` 则 `success: false` |
 | `get_stats` | `{}` | 引擎健康 JSON + `{dual_invocations, dual_corrections, llm_adapter_connected}` | 认知引擎健康与双思考统计 |
 | `health_check` | `{}` | `{service: "think_d", healthy, timestamp}` | 服务健康检查（引擎与 LLM 适配器就绪） |
