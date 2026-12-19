@@ -143,7 +143,7 @@ void think_fb_cb(int level, const char *module, const char *event, const char *d
 /* 从 probe 的 prefill 合成答案 JSON（契约键 endpoint/start/bottleneck/
  * audience/verify，见 gccp.h）。策略层 confirm 把答案 JSON 嵌入确认提示，
  * 缺失维度由 LLM/启发式推断；全缺时返回 NULL（等同无答案确认）。 */
-static char *think_ans_from_prefill(const airy_gccp_goal_t *prefill)
+static char *prefill_answers(const airy_gccp_goal_t *prefill)
 {
     static const char *const keys[] = {"endpoint", "start", "bottleneck", "audience", "verify",
                                        NULL};
@@ -219,7 +219,7 @@ char *think_probe_cb(const airy_gccp_probe_t *probe, void *user_data)
      * 让执行轮零工具调用停在 paused——直接以本轮 prefill 合成答案交给
      * confirm，不捕获问题集，避免污染下一轮第一段语义。 */
     if (svc->active_confirmed) {
-        char *synth = think_ans_from_prefill(probe->prefill);
+        char *synth = prefill_answers(probe->prefill);
         SVC_LOG_INFO("ThinkDual: GCCP pre-confirmed (session=%s), skipping interaction (%s)",
                      sess->session_id, synth ? "prefill answers" : "no prefill");
         return synth; /* OWNER -> airy_gccp_confirm 释放 */
