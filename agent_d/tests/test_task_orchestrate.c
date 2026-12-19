@@ -249,6 +249,22 @@ static void test_criteria_from_plan(void)
     }
     cJSON_Delete(plan);
 
+    /* GRAD 计划以 nodes 承载步骤：与 steps 同源派生，不得因键名不同漏判。 */
+    cJSON *gplan = cJSON_CreateObject();
+    cJSON *nodes = cJSON_AddArrayToObject(gplan, "nodes");
+    cJSON *n0 = cJSON_CreateObject();
+    cJSON *npost = cJSON_AddObjectToObject(n0, "postcondition");
+    cJSON_AddStringToObject(npost, "type", "file");
+    cJSON_AddStringToObject(npost, "path", "out/node.txt");
+    cJSON_AddItemToArray(nodes, n0);
+    char *gderived = criteria_from_plan(gplan);
+    CHECK(gderived != NULL, "nodes plan must derive criteria from postconditions");
+    if (gderived) {
+        CHECK(criteria_ok(gderived), "nodes-derived criteria must be verifier-ready");
+        free(gderived);
+    }
+    cJSON_Delete(gplan);
+
     /* 只有自然语言：派生不出任何判据，必须返回 NULL（上层记 unverified）。 */
     cJSON *plain = cJSON_CreateObject();
     cJSON *psteps = cJSON_AddArrayToObject(plain, "steps");

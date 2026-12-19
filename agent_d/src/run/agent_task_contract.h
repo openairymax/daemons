@@ -180,12 +180,15 @@ cJSON *need_intent(const agent_run_task_meta_t *meta,
  */
 bool criteria_ok(const char *criteria);
 
+/** @brief 计划步骤视图：steps 优先、nodes 回退（GRAD 计划节点同为步骤）。 */
+const cJSON *atk_plan_steps(const cJSON *plan);
+
 /**
  * @brief 由计划节点汇总生成判据串（用户未给判据时的唯一派生路径）。
  *
- * 读取 plan.steps[].postcondition（对象/数组形态，字段同 success_criteria
- * 条目）；不含显式 type 的文本型 postcondition 一律忽略——不得把自然语言
- * 说明猜成 shell 命令，否则会制造假失败。
+ * 读取计划步骤（steps 或 nodes）的 postcondition（对象/数组形态，字段同
+ * success_criteria 条目）；不含显式 type 的文本型 postcondition 一律忽略
+ * ——不得把自然语言说明猜成 shell 命令，否则会制造假失败。
  *
  * @param plan think_d 计划对象
  * @return 判据 JSON 数组串（AIRY_MALLOC，调用方释放）；无可派生项返回 NULL

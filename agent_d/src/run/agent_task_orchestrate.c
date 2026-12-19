@@ -290,11 +290,21 @@ static void plan_post_append(cJSON *dst, const cJSON *post)
     }
 }
 
+const cJSON *atk_plan_steps(const cJSON *plan)
+{
+    if (!cJSON_IsObject(plan))
+        return cJSON_IsArray(plan) ? plan : NULL;
+    const cJSON *steps = cJSON_GetObjectItemCaseSensitive(plan, "steps");
+    if (cJSON_IsArray(steps))
+        return steps;
+    const cJSON *nodes = cJSON_GetObjectItemCaseSensitive(plan, "nodes");
+    return cJSON_IsArray(nodes) ? nodes : NULL;
+}
+
 char *criteria_from_plan(const cJSON *plan)
 {
-    const cJSON *steps =
-        cJSON_IsObject(plan) ? cJSON_GetObjectItemCaseSensitive(plan, "steps") : plan;
-    if (!cJSON_IsArray(steps))
+    const cJSON *steps = atk_plan_steps(plan);
+    if (!steps)
         return NULL;
 
     cJSON *arr = cJSON_CreateArray();
