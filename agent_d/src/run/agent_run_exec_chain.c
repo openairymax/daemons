@@ -29,6 +29,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* 终态 issue 留痕（C-18）：取消/降级/未复核/失败/成功五类结论逐轮落账，
+ * 看板与回放才能判读字段级原因，而不只看到文本结果。独立成件使 run_chain
+ * 的圈复杂度回到基线内（C-19 接线曾把它顶到 16）。 */
+static void chain_issue_rec(const char *key, const run_ctx_t *c, bool grad_deg)
+{
+    if (c->cancelled)
+        (void)ledger_issue(key, c->rc, "cancelled");
+    else if (grad_deg)
+        (void)ledger_issue(key, c->rc, "grad_degraded");
+    else if (c->rc == AGENT_RUN_RC_UNVERIFIED)
+        (void)ledger_issue(key, c->rc, "unverified");
+    else if (c->rc != 0)
+        (void)ledger_issue(key, c->rc, c->text);
+    else
+        (void)ledger_issue(key, 0, "ok"); /* 成功也留 issue 结论，回放三类齐全 */
+}
+
 /* 决策链收尾：工具轨迹事件 + run_result（GCCP 交互轮不发 run_result）。 */
 void run_chain(run_ctx_t *c)
 {
@@ -59,20 +76,9 @@ void run_chain(run_ctx_t *c)
     ag_ev_rec(key, "result", evt);
     cJSON_Delete(evt);
 
-    /* 失败与取消必留 issue（C-18）：看板/回放不能只看到文本结果，
-     * 还要能判读字段级原因（rc + 引擎给出的可读说明）。 */
-    if (c->task) {
-        if (c->cancelled)
-            (void)ledger_issue(key, c->rc, "cancelled");
-        else if (grad_deg)
-            (void)ledger_issue(key, c->rc, "grad_degraded");
-        else if (c->rc == AGENT_RUN_RC_UNVERIFIED)
-            (void)ledger_issue(key, c->rc, "unverified");
-        else if (c->rc != 0)
-            (void)ledger_issue(key, c->rc, c->text);
-        else
-            (void)ledger_issue(key, 0, "ok"); /* 成功也留 issue 结论，回放三类齐全 */
-    }
+    /* 失败与取消必留 issue（C-18）：留痕分支独立成件（见 chain_issue_rec）。 */
+    if (c->task)
+        chain_issue_rec(key, c, grad_deg);
 }
 
 /* C-17：模型自报完成后，由 tool_d verifier 在独立上下文只读复核判据。
