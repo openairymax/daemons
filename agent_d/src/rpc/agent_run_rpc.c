@@ -193,6 +193,17 @@ static void task_send_notice(int id, airy_sock_t fd, const agent_run_event_sink_
     agent_run_emit_event(sink, &seq, task_id ? task_id : "", "", AIRY_RS_TYPE_TASK_STATE, obj);
 }
 
+/* 流式裁决失败：必须回一帧错误事件；静默 EOF 会被客户端误判为服务重启。 */
+static void task_emit_fail(const agent_run_event_sink_t *sink, const char *msg)
+{
+    cJSON *err = cJSON_CreateObject();
+    if (!err)
+        return;
+    cJSON_AddStringToObject(err, AIRY_RS_K_MSG, msg);
+    uint64_t seq = 0;
+    agent_run_emit_event(sink, &seq, "", "", AIRY_RS_TYPE_ERROR, err);
+}
+
 /* 裁决执行模式；失败时释放自持串并按需回错。 */
 static int task_decide_mode(task_args_t *a, agent_run_task_meta_t *meta, int id, airy_sock_t fd,
                             const agent_run_event_sink_t *sink)
@@ -201,7 +212,9 @@ static int task_decide_mode(task_args_t *a, agent_run_task_meta_t *meta, int id,
                         meta->mode_reason, sizeof(meta->mode_reason)) != 0) {
         AIRY_FREE(a->gccp_owned);
         AIRY_FREE(a->criteria_owned);
-        if (!sink)
+        if (sink)
+            task_emit_fail(sink, "task.submit failed: mode decision");
+        else
             JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR, "task.submit failed: mode decision", id);
         return -1;
     }
