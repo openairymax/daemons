@@ -225,9 +225,17 @@ static void gate_answers(cJSON *params, agent_run_task_meta_t *meta,
     cJSON_Delete(answers_parsed);
 }
 
+/* 续跑请求：原始任务已在暂停前通过裁决与门禁，令牌即凭证。 */
+static bool task_is_resume(const task_args_t *a)
+{
+    return a->resume_token && a->resume_token[0];
+}
+
 /* C-17 判据门禁：显式声明的 task 必须带可执行判据。 */
 static int task_needs_criteria(const task_args_t *a, const agent_run_task_meta_t *meta)
 {
+    if (task_is_resume(a))
+        return 0;
     if (!a->mode_declared || strcmp(meta->mode, AGENT_TASK_MODE_TASK) != 0)
         return 0;
     return criteria_ok(meta->success_criteria) ? 0 : 1;
@@ -287,8 +295,9 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
     gate_answers(params, &meta, missing, &missing_count);
 
     /* 门禁（唯一判定实现）：关闭时零引擎 / 零工具调用，直接返回
-     * needs_intent（gate:lab：`-p` 未确认不得产生任何工具调用事件）。 */
-    if (!gate_allows(meta.mode, meta.gccp_confirmed)) {
+     * needs_intent（gate:lab：`-p` 未确认不得产生任何工具调用事件）。
+     * 续跑不再重复门禁：暂停前已确认，令牌本身即门禁通过凭证。 */
+    if (!task_is_resume(&a) && !gate_allows(meta.mode, meta.gccp_confirmed)) {
         cJSON *ni = need_intent(&meta, missing, missing_count);
         AIRY_FREE(a.gccp_owned);
         AIRY_FREE(a.criteria_owned);

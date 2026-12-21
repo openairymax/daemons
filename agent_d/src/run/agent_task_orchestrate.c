@@ -71,10 +71,12 @@ static size_t goal_char_count(const char *s)
 int atk_decide_mode(const char *goal, const char *declared_mode, char *mode,
                            size_t mode_size, char *reason, size_t reason_size)
 {
-    if (!goal || !mode || !reason || mode_size == 0 || reason_size == 0)
+    if (!mode || !reason || mode_size == 0 || reason_size == 0)
         return -1;
 
-    /* 1. 显式声明优先：客户端明确要求 chat/task 时不再跑规则。 */
+    /* 1. 显式声明优先：客户端明确要求 chat/task 时不再跑规则。
+     *    续跑请求（resume_token）没有 goal，同样以声明模式为准；规则裁决
+     *    依赖 goal 文本，缺 goal 且未声明才视为非法入参。 */
     if (declared_mode && strcmp(declared_mode, AGENT_TASK_MODE_CHAT) == 0) {
         AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_CHAT, mode_size);
         AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_EXPLICIT_CHAT, reason_size);
@@ -85,6 +87,8 @@ int atk_decide_mode(const char *goal, const char *declared_mode, char *mode,
         AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_EXPLICIT_TASK, reason_size);
         return 0;
     }
+    if (!goal)
+        return -1;
 
     /* 2. 长目标：有足够上下文即视为任务（先于动词规则，避免长文本误判 chat）。 */
     if (goal_char_count(goal) >= AGENT_TASK_LONG_GOAL_CHARS) {

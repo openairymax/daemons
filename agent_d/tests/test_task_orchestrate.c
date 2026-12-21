@@ -64,6 +64,16 @@ static void test_mode_rules(void)
 
     /* auto 与 NULL 等价 */
     expect_mode("打开火狐", "auto", AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_RESOURCE_VERB);
+
+    /* 续跑请求没有 goal：显式声明的模式仍须生效；未声明则非法入参。 */
+    expect_mode(NULL, "task", AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_EXPLICIT_TASK);
+    expect_mode(NULL, "chat", AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_EXPLICIT_CHAT);
+    {
+        char mode[8] = {0};
+        char reason[AGENT_TASK_REASON_LEN] = {0};
+        CHECK(atk_decide_mode(NULL, NULL, mode, sizeof(mode), reason, sizeof(reason)) == -1,
+              "NULL goal without declared mode must be rejected");
+    }
 }
 
 static void test_task_id(void)
