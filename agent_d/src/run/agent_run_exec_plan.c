@@ -189,6 +189,10 @@ static void run_plan_msgs(run_ctx_t *c, const char *plan_str)
                           "dual-thinking system (GCCP goal confirmation + "
                           "GRAD plan critique). A verified action plan has "
                           "been produced. Follow this DAG plan strictly:\n%s\n"
+                          "【执行纪律】必须调用可用工具实际完成计划步骤，不得"
+                          "只复述计划、只描述打算或只给文字步骤。首步需要写"
+                          "文件或执行命令时，本轮立即发出对应工具调用；工具"
+                          "返回后再判断是否完成，全部完成才给简短最终答复。\n"
                           "【轮次边界】历史消息（若有）仅供指代消解；回答必须"
                           "直接针对本任务的最后一条用户消息，禁止延续历史"
                           "主题作答。",
