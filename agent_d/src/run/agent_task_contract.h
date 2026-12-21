@@ -50,6 +50,7 @@ extern "C" {
 
 #define AGENT_TASK_REASON_EXPLICIT_CHAT "explicit:client_declared_chat"
 #define AGENT_TASK_REASON_EXPLICIT_TASK "explicit:client_declared_task"
+#define AGENT_TASK_REASON_QUESTION_CHAT "rule:question_goal"
 #define AGENT_TASK_REASON_LONG_GOAL "rule:long_goal"
 #define AGENT_TASK_REASON_RESOURCE_VERB "rule:resource_operation_verb"
 #define AGENT_TASK_REASON_ENGINEERING_VERB "rule:engineering_verb"

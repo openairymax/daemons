@@ -62,6 +62,14 @@ static void test_mode_rules(void)
     /* 无任务证据的普通句子保持对话 */
     expect_mode("今天天气怎么样", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_DEFAULT_CHAT);
 
+    /* 疑问句优先对话：动词子串（安装/更新/配置）不代表执行意图 */
+    expect_mode("怎么安装火狐？", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_QUESTION_CHAT);
+    expect_mode("如何更新配置", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_QUESTION_CHAT);
+    expect_mode("安装和更新的区别是什么", NULL, AGENT_TASK_MODE_CHAT,
+                AGENT_TASK_REASON_QUESTION_CHAT);
+    expect_mode("你可以打开这个文件吗", NULL, AGENT_TASK_MODE_CHAT,
+                AGENT_TASK_REASON_QUESTION_CHAT);
+
     /* auto 与 NULL 等价 */
     expect_mode("打开火狐", "auto", AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_RESOURCE_VERB);
 

@@ -49,6 +49,29 @@ static bool has_any_keyword(const char *goal, const char *const *keywords)
     return false;
 }
 
+/* 疑问句线索：普通对话里出现"怎么安装/如何更新/有什么区别"并不代表
+ * 用户要执行任务。疑问句优先判 chat，避免被动词子串误拉进任务集。 */
+static const char *const k_question_markers[] = {
+    "怎么", "如何", "为什么", "是什么", "什么是", "什么意思", "有什么区别",
+    "区别", "原理", "能否", "能不能", "可不可以", "是否", "吗", "呢",
+    "有哪些", "介绍下", "解释", "讲讲", "说说", "你觉得", NULL,
+};
+
+/* 疑问句判定：问号结尾或含疑问词。 */
+static bool looks_like_question(const char *goal)
+{
+    size_t n = strlen(goal);
+    while (n > 0 && (goal[n - 1] == ' ' || goal[n - 1] == '\t' || goal[n - 1] == '\n'))
+        n--;
+    if (n > 0 && goal[n - 1] == '?')
+        return true;
+    /* 全角问号 U+FF1F 的 UTF-8 编码为 EF BC 9F。 */
+    if (n >= 3 && (unsigned char)goal[n - 3] == 0xef &&
+        (unsigned char)goal[n - 2] == 0xbc && (unsigned char)goal[n - 1] == 0x9f)
+        return true;
+    return has_any_keyword(goal, k_question_markers);
+}
+
 /* UTF-8 码点数（非法字节按单字符计，保证阈值判定不会无限循环）。 */
 static size_t goal_char_count(const char *s)
 {
@@ -90,7 +113,15 @@ int atk_decide_mode(const char *goal, const char *declared_mode, char *mode,
     if (!goal)
         return -1;
 
-    /* 2. 长目标：有足够上下文即视为任务（先于动词规则，避免长文本误判 chat）。 */
+    /* 2. 疑问句：普通提问一律保持对话。动词子串（更新/配置/生成…）
+     *    在"怎么更新配置"这类问题里不代表执行意图，放在动词规则之前。 */
+    if (looks_like_question(goal)) {
+        AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_CHAT, mode_size);
+        AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_QUESTION_CHAT, reason_size);
+        return 0;
+    }
+
+    /* 3. 长目标：有足够上下文即视为任务（先于动词规则，避免长文本误判 chat）。 */
     if (goal_char_count(goal) >= AGENT_TASK_LONG_GOAL_CHARS) {
         AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_TASK, mode_size);
         AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_LONG_GOAL, reason_size);
