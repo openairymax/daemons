@@ -189,6 +189,24 @@ static char *seed_content(loop_ctx_t *r)
     return AIRY_STRDUP(r->args->prompt ? r->args->prompt : "");
 }
 
+/* 以单条 user 消息建立初始消息集；content 所有权移交，失败时返回 -1。 */
+static int run_seed_user(loop_ctx_t *r, char *content)
+{
+    r->messages = cJSON_CreateArray();
+    cJSON *m0 = r->messages ? cJSON_CreateObject() : NULL;
+    if (!m0 || !content) {
+        AIRY_FREE(content);
+        cJSON_Delete(r->messages);
+        r->messages = NULL;
+        return -1;
+    }
+    cJSON_AddItemToArray(r->messages, m0);
+    cJSON_AddStringToObject(m0, "role", "user");
+    cJSON_AddStringToObject(m0, "content", content);
+    AIRY_FREE(content);
+    return 0;
+}
+
 /* 初始消息集与台账入口锚点：history 非空则整体复制，否则以 prompt 构造
  * 首条 user 消息。入口记账取首条真实 user 消息——注入的 system 前置不算
  * 入口，否则被保护的是提示词样板而非用户诉求。 */
@@ -205,37 +223,14 @@ int run_seed(loop_ctx_t *r)
         cJSON_Delete(p);
         if (!content)
             SVC_LOG_WARN("agent.run: resume_token unusable, falling back to history/prompt");
-        if (content) {
-            r->messages = cJSON_CreateArray();
-            cJSON *m0 = r->messages ? cJSON_CreateObject() : NULL;
-            if (!m0) {
-                AIRY_FREE(content);
-                cJSON_Delete(r->messages);
-                r->messages = NULL;
-                return -1;
-            }
-            cJSON_AddItemToArray(r->messages, m0);
-            cJSON_AddStringToObject(m0, "role", "user");
-            cJSON_AddStringToObject(m0, "content", content);
-            AIRY_FREE(content);
-        }
+        if (content && run_seed_user(r, content) != 0)
+            return -1;
     }
     if (!r->messages && h && cJSON_IsArray(h) && cJSON_GetArraySize(h) > 0)
         r->messages = cJSON_Duplicate(h, 1);
     if (!r->messages) {
-        char *content = seed_content(r);
-        r->messages = cJSON_CreateArray();
-        cJSON *m0 = r->messages ? cJSON_CreateObject() : NULL;
-        if (!m0 || !content) {
-            AIRY_FREE(content);
-            cJSON_Delete(r->messages);
-            r->messages = NULL;
+        if (run_seed_user(r, seed_content(r)) != 0)
             return -1;
-        }
-        cJSON_AddItemToArray(r->messages, m0);
-        cJSON_AddStringToObject(m0, "role", "user");
-        cJSON_AddStringToObject(m0, "content", content);
-        AIRY_FREE(content);
     }
     run_preamble(r->messages);
     cJSON *m = NULL;
