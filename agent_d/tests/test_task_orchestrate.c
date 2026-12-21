@@ -59,8 +59,9 @@ static void test_mode_rules(void)
         strcat(long_goal, "字");
     expect_mode(long_goal, NULL, AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_LONG_GOAL);
 
-    /* 无任务证据的普通句子保持对话 */
-    expect_mode("今天天气怎么样", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_DEFAULT_CHAT);
+    /* 无任务证据的普通句子保持对话（非疑问句走 default_chat） */
+    expect_mode("今天天气真不错啊", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_DEFAULT_CHAT);
+    expect_mode("今天天气怎么样", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_QUESTION_CHAT);
 
     /* 疑问句优先对话：动词子串（安装/更新/配置）不代表执行意图 */
     expect_mode("怎么安装火狐？", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_QUESTION_CHAT);
