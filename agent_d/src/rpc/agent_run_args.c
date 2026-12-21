@@ -153,6 +153,8 @@ int parse_task_args(cJSON *params, int id, airy_sock_t fd, task_args_t *out)
     cJSON *conf = cJSON_GetObjectItem(params, "gccp_confirmed");
     cJSON *ad = cJSON_GetObjectItem(params, "allow_dangerous");
     out->model = json_str(params, "model");
+    out->agent_spec = cJSON_GetObjectItem(params, "agent");
+    out->agent_file = json_str(params, "agent_file");
     out->session_id = json_str(params, "session_id");
     out->declared_mode = parse_mode(params, &out->mode_declared);
     parse_criteria(params, out);

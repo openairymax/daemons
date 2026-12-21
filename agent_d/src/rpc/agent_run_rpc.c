@@ -331,8 +331,9 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
     }
 
     cJSON *result = NULL;
-    int rc = agent_run_start(a.goal, a.model, a.history, a.gccp_answers, NULL, NULL,
-                               a.session_id, a.rounds, a.resume_token, &meta, sink, &result);
+    int rc = agent_run_start(a.goal, a.model, a.history, a.gccp_answers, a.agent_spec,
+                               a.agent_file, a.session_id, a.rounds, a.resume_token, &meta, sink,
+                               &result);
     AIRY_FREE(a.gccp_owned);
     AIRY_FREE(a.criteria_owned);
     if (sink) {

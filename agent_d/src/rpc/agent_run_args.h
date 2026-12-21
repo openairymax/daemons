@@ -37,6 +37,8 @@ typedef struct {
     const char *goal;
     const char *model;
     cJSON *history;            /* 借用 messages 数组节点（可 NULL） */
+    cJSON *agent_spec;         /* 借用 params.agent 节点（可 NULL） */
+    const char *agent_file;    /* params.agent_file（可 NULL） */
     const char *gccp_answers;  /* 借用字符串，或指向 gccp_owned */
     char *gccp_owned;          /* 对象答案序列化后的临时串（自持有） */
     const char *session_id;
