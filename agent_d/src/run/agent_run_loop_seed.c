@@ -146,19 +146,30 @@ char *run_seed_render(const cJSON *p)
     const char *pending = cJSON_GetStringValue(cJSON_GetObjectItem(p, "pending"));
     const cJSON *steps = cJSON_GetObjectItem(p, "steps");
     int n = cJSON_IsArray(steps) ? cJSON_GetArraySize(steps) : 0;
-    size_t cap = 512 + (prompt ? strlen(prompt) : 0) + (pending ? strlen(pending) : 0) +
+    size_t cap = 1024 + (prompt ? strlen(prompt) : 0) + (pending ? strlen(pending) : 0) +
                  (size_t)n * 256;
     char *buf = (char *)AIRY_MALLOC(cap);
     if (!buf)
         return NULL;
 
-    int w = snprintf(buf, cap, "【续跑】原始诉求：%s\n已完成步骤（不要重复执行已成功步骤）：\n",
+    int w = snprintf(buf, cap,
+                     "【续跑】之前已执行成功的步骤已经生效，不要再次调用相同工具或相同参数。\n"
+                     "原始诉求：%s\n已完成步骤：\n",
                      prompt ? prompt : "");
     size_t o = (w > 0 && (size_t)w < cap) ? (size_t)w : 0;
     o = seed_render(steps, n, buf, cap, o);
-    snprintf(buf + o, cap - o,
-             "待续目标：%s\n请从上述进度继续；若同一调用再次失败，必须换参数、换工具或询问用户。",
-             pending ? pending : "");
+    if (pending && pending[0]) {
+        snprintf(buf + o, cap - o,
+                 "待续目标：%s\n"
+                 "若上述已完成步骤已满足原始诉求，直接给出简短最终答复，不要再调用工具；"
+                 "只有仍有未完成部分时才调用工具；若同一调用再次失败，必须换参数、换工具或询问用户。",
+                 pending);
+    } else {
+        snprintf(buf + o, cap - o,
+                 "请判断原始诉求是否已由上述步骤完成：若已完成，直接给出简短最终答复，"
+                 "不要再调用工具；只有仍有未完成部分时才调用工具；"
+                 "若同一调用再次失败，必须换参数、换工具或询问用户。");
+    }
     return buf;
 }
 

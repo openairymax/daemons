@@ -402,12 +402,14 @@ int agent_run_tool_loop(const agent_run_loop_args_t *args, agent_run_loop_result
      * rc 停在 -1，整轮产物被当作失败丢弃，调用方只得到一句通用错误。 */
     if (r.more) {
         rc = AIRY_EBUDGET;
+        /* 暂停即可续跑：令牌自包含已执行步骤，客户端不必重发历史。
+         * 令牌必须在写入预算耗尽提示之前生成：该提示是终态文案，不是
+         * 待续目标，写进 pending 会让续跑种子丢掉真正的语义。 */
+        out->resume_token = run_resume_emit(&r);
         if (!r.text)
             r.text = AIRY_STRDUP(r.hit_tokens
                                      ? "Token budget exhausted; resume with the returned token"
                                      : "Tool round budget exhausted; resume with the returned token");
-        /* 暂停即可续跑：令牌自包含已执行步骤与待续目标，客户端不必重发历史。 */
-        out->resume_token = run_resume_emit(&r);
     }
     out->stop_reason = run_stop_reason(rc, r.cancelled, r.hit_tokens, r.denied);
     run_loop_ckpt(&r, out, r.cancelled, rc);
