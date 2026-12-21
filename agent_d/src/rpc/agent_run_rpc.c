@@ -262,7 +262,7 @@ static void task_finish_sync(airy_sock_t fd, int id, int rc, cJSON *result)
         cJSON_Delete(result);
         return;
     }
-    if ((rc != 0 && rc != AIRY_EBUDGET) || !result) {
+    if ((rc != 0 && rc != AIRY_EBUDGET && rc != AGENT_RUN_RC_UNVERIFIED) || !result) {
         const char *detail = NULL;
         const cJSON *failure = NULL;
         if (result) {
