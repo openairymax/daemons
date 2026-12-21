@@ -103,6 +103,9 @@ static void run_fill_trace(run_ctx_t *c, cJSON *result)
     if (c->gccp_round && c->rc == 0) {
         const cJSON *qstr = cJSON_GetObjectItem(c->think, "gccp_questions");
         cJSON_AddBoolToObject(result, "interaction_required", 1);
+        /* 客户端（TUI）按 think_d 同名字段判定入问答轮；两键并存兼容
+         * 既有调用方，否则交互轮会被当成空正文失败。 */
+        cJSON_AddBoolToObject(result, "gccp_need_interaction", 1);
         if (cJSON_IsString(qstr) && qstr->valuestring) {
             cJSON *q = cJSON_Parse(qstr->valuestring);
             if (q)
@@ -192,6 +195,15 @@ static void run_tail_end(run_ctx_t *c, const cJSON *res, const cJSON *rt, bool r
     const cJSON *tr = res ? cJSON_GetObjectItem(res, AIRY_RS_K_TOOL_TRACE) : NULL;
     if (cJSON_IsArray(tr) && cJSON_GetArraySize(tr) > 0)
         cJSON_AddItemToObject(end, AIRY_RS_K_TOOL_TRACE, cJSON_Duplicate(tr, 1));
+    /* 流式交互轮与同步 result 同源：问题集与引导标记随终态帧下发，
+     * 否则客户端只看到 paused 而拿不到问题，交互无法闭环。 */
+    if (c->gccp_round && c->rc == 0) {
+        cJSON_AddBoolToObject(end, "interaction_required", 1);
+        cJSON_AddBoolToObject(end, "gccp_need_interaction", 1);
+        const cJSON *q = res ? cJSON_GetObjectItem(res, "gccp_questions") : NULL;
+        if (q)
+            cJSON_AddItemToObject(end, "gccp_questions", cJSON_Duplicate(q, 1));
+    }
     agent_run_emit_event(c->sink, &c->seq, c->run_id, c->sess, AIRY_RS_TYPE_RUN_END, end);
 }
 
