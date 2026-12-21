@@ -268,6 +268,14 @@ void run_think(run_ctx_t *c)
         run_loop(c, c->history);
         return;
     }
+    /* chat 轮是纯对话文本生成：不得进入 think_d 的 GCCP/GRAD 规划门禁。
+     * 客户端 GCCP 提问与 GRAD 流程图生成显式声明 mode=chat，若同会话残留
+     * 未确认的 GCCP 状态，服务端探测器会回 gccp_need_interaction，本轮正文
+     * 为空，GRAD 永远为空并在确认后重复生成。 */
+    if (c->task && strcmp(c->task->mode, AGENT_TASK_MODE_CHAT) == 0) {
+        run_loop(c, c->history);
+        return;
+    }
     t0 = airy_time_ms();
     /* L-8（0.1.21）：task 模式能走到这里必然已过 GCCP 门禁（confirmed
      * 为真），把确认状态贯通给 think_d，执行轮不再被交互挂起截停。 */
