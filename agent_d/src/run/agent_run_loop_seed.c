@@ -184,7 +184,32 @@ static char *seed_content(loop_ctx_t *r)
 int run_seed(loop_ctx_t *r)
 {
     const cJSON *h = r->args->history;
-    if (h && cJSON_IsArray(h) && cJSON_GetArraySize(h) > 0)
+    const char *tok = r->args->resume_token;
+    /* 有效续跑令牌优先于客户端历史：历史重发会把全量对话灌回上下文，
+     * 令牌的压缩种子才是断点续跑的唯一来源。令牌损坏时仍走原有历史
+     * 或原始诉求路径。 */
+    if (tok && tok[0]) {
+        cJSON *p = resume_parse(tok);
+        char *content = p ? run_seed_render(p) : NULL;
+        cJSON_Delete(p);
+        if (!content)
+            SVC_LOG_WARN("agent.run: resume_token unusable, falling back to history/prompt");
+        if (content) {
+            r->messages = cJSON_CreateArray();
+            cJSON *m0 = r->messages ? cJSON_CreateObject() : NULL;
+            if (!m0) {
+                AIRY_FREE(content);
+                cJSON_Delete(r->messages);
+                r->messages = NULL;
+                return -1;
+            }
+            cJSON_AddItemToArray(r->messages, m0);
+            cJSON_AddStringToObject(m0, "role", "user");
+            cJSON_AddStringToObject(m0, "content", content);
+            AIRY_FREE(content);
+        }
+    }
+    if (!r->messages && h && cJSON_IsArray(h) && cJSON_GetArraySize(h) > 0)
         r->messages = cJSON_Duplicate(h, 1);
     if (!r->messages) {
         char *content = seed_content(r);

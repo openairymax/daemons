@@ -619,6 +619,50 @@ static void test_resume_roundtrip(void)
     AIRY_FREE(prompt);
 }
 
+/* C-14：续跑种子必须优先采用令牌压缩摘要，不得把客户端重发的全量历史
+ * 灌回上下文；否则续跑与首次全量的 token 无差异。 */
+static void test_resume_seed(void)
+{
+    char *prompt = AIRY_STRDUP("deploy staging");
+    CHECK(prompt != NULL, "seed: prompt alloc");
+    if (!prompt)
+        return;
+    agent_run_loop_args_t src_args = {.prompt = prompt};
+    agent_run_loop_result_t src_out = {0};
+    loop_ctx_t src = {.args = &src_args, .out = &src_out, .sess = "sess_sd"};
+    src.trace = cJSON_CreateArray();
+    cJSON *it = cJSON_CreateObject();
+    cJSON_AddStringToObject(it, "tool", "fs_write");
+    cJSON_AddStringToObject(it, "result", "written 5 bytes");
+    cJSON_AddNumberToObject(it, "ok", 1);
+    cJSON_AddItemToArray(src.trace, it);
+    src.text = AIRY_STRDUP("verify the file");
+    char *tok = run_resume_emit(&src);
+    CHECK(tok != NULL, "seed: token emitted");
+
+    cJSON *hist = cJSON_CreateArray();
+    cJSON *hm = cJSON_CreateObject();
+    cJSON_AddStringToObject(hm, "role", "user");
+    cJSON_AddStringToObject(hm, "content", "FULL_HISTORY_MARKER");
+    cJSON_AddItemToArray(hist, hm);
+    agent_run_loop_args_t args = {.prompt = prompt, .history = hist, .resume_token = tok};
+    agent_run_loop_result_t out = {0};
+    loop_ctx_t r = {.args = &args, .out = &out, .sess = "sess_sd"};
+    int rc = run_seed(&r);
+    CHECK(rc == 0 && r.messages != NULL, "seed: seeded from token");
+    const cJSON *m = r.messages ? cJSON_GetArrayItem(r.messages, 1) : NULL;
+    const char *body = m ? cJSON_GetStringValue(cJSON_GetObjectItem((cJSON *)m, "content")) : NULL;
+    CHECK(body && strstr(body, "【续跑】") != NULL, "seed: token digest used");
+    CHECK(body && strstr(body, "fs_write") != NULL, "seed: completed step kept");
+    CHECK(body && strstr(body, "FULL_HISTORY_MARKER") == NULL,
+          "seed: full history not replayed on resume");
+    cJSON_Delete(r.messages);
+    cJSON_Delete(hist);
+    AIRY_FREE(src.text);
+    cJSON_Delete(src.trace);
+    AIRY_FREE(prompt);
+}
+
 /* C-23：链事件定长字段（160 字节）截断必须停在完整 UTF-8 字符上。 */
 static void test_fit_boundary(void)
 {
@@ -972,6 +1016,7 @@ int main(void)
     test_switch_gate();
     test_resume_token();
     test_resume_roundtrip();
+    test_resume_seed();
     test_fit_boundary();
     test_evt_line();
     test_alt_table();

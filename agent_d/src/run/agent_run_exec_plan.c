@@ -255,7 +255,16 @@ static void run_plan_none(run_ctx_t *c, const char *reason)
 /* 主对话：think_d 不可达或无 plan 一律降级为直接 LLM 工具循环（既有语义）。 */
 void run_think(run_ctx_t *c)
 {
-    uint64_t t0 = airy_time_ms();
+    uint64_t t0;
+    /* C-14：续跑令牌已携带步骤摘要与待续目标，必须直接进入工具循环；
+     * 再走 think/GCCP/GRAD 会重放整轮规划并覆盖令牌种子，使续跑 token
+     * 与首次全量持平。 */
+    if (c->resume_token && c->resume_token[0]) {
+        run_plan_none(c, "resume_token");
+        run_loop(c, c->history);
+        return;
+    }
+    t0 = airy_time_ms();
     /* L-8（0.1.21）：task 模式能走到这里必然已过 GCCP 门禁（confirmed
      * 为真），把确认状态贯通给 think_d，执行轮不再被交互挂起截停。 */
     int think_rc = agent_think(c->sess, c->prompt, c->gccp_answers,
