@@ -232,9 +232,11 @@ static void gate_answers(cJSON *params, agent_run_task_meta_t *meta,
         answers_parsed = cJSON_Parse(ans_raw->valuestring);
         answers = answers_parsed;
     }
-    bool confirmed = meta->gccp_confirmed;
-    (void)gccp_ok(answers, &confirmed, missing, AGENT_TASK_MISSING_MAX, missing_count);
-    meta->gccp_confirmed = confirmed;
+    /* gccp_ok 会按槽位齐备重写 *confirmed；不能让它撤销客户端显式声明，
+     * 文档契约是"显式 confirmed 与槽位齐备二者其一即可放行"。 */
+    bool slot_confirmed = false;
+    (void)gccp_ok(answers, &slot_confirmed, missing, AGENT_TASK_MISSING_MAX, missing_count);
+    meta->gccp_confirmed = meta->gccp_confirmed || slot_confirmed;
     cJSON_Delete(answers_parsed);
 }
 
