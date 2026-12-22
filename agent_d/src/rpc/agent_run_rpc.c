@@ -144,7 +144,6 @@ static void handle_run(cJSON *params, int id, airy_sock_t client_fd)
                                a.agent_file, a.session_id, a.rounds, a.resume_token, NULL,
                                NULL, &result);
     task_finish_sync(client_fd, id, rc, result);
-    JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
 /* ---- task.submit / task.submit_stream：统一任务编排入口（C-15） ---- */
