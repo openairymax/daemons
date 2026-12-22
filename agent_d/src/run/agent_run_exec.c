@@ -234,12 +234,13 @@ static int exec_spec(run_ctx_t *c)
     return 0;
 }
 
-/* 主执行：显式角色走编排，否则走思考链。 */
+/* 主执行：C-15 统一任务入口一律走思考链（计划-执行-验证），显式角色只作
+ * 授权主体；仅非任务直调保留旧编排分支。 */
 static void exec_body(run_ctx_t *c)
 {
     if (exec_spec(c))
         c->rc = AIRY_ENOENT;
-    else if (c->agent_spec)
+    else if (!c->task && c->agent_spec)
         run_orch(c);
     else
         run_think(c);
