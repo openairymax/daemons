@@ -130,6 +130,8 @@ static void run_send_cancel(airy_sock_t fd, int id, const cJSON *result)
         cJSON_Delete(data);
 }
 
+static void task_finish_sync(airy_sock_t fd, int id, int rc, cJSON *result);
+
 /* agent.run 请求处理：解析 params -> 引擎 -> 组装响应。 */
 static void handle_run(cJSON *params, int id, airy_sock_t client_fd)
 {
@@ -141,30 +143,7 @@ static void handle_run(cJSON *params, int id, airy_sock_t client_fd)
     int rc = agent_run_start(a.prompt, a.model, a.history, a.gccp_answers, a.agent_spec,
                                a.agent_file, a.session_id, a.rounds, a.resume_token, NULL,
                                NULL, &result);
-    if (rc == 1) {
-        run_send_cancel(client_fd, id, result);
-        cJSON_Delete(result);
-        return;
-    }
-    /* 预算耗尽与判据无法取证都不是传输失败：result 携带 status=paused /
-     * unverified 与证据，客户端据此三选或补判据，因此按成功帧下发。 */
-    if ((rc != 0 && rc != AIRY_EBUDGET && rc != AGENT_RUN_RC_UNVERIFIED) || !result) {
-        /* 失败原因可判读：引擎把原因写入 response（如工具连败熔断说明），
-         * D-10 另带结构化 failure，客户端无需再解析文案。 */
-        const char *detail = NULL;
-        const cJSON *failure = NULL;
-        if (result) {
-            cJSON *resp = cJSON_GetObjectItem(result, "response");
-            if (cJSON_IsString(resp) && resp->valuestring && resp->valuestring[0])
-                detail = resp->valuestring;
-            failure = cJSON_GetObjectItem(result, AIRY_RS_K_FAILURE);
-        }
-        run_send_fail(client_fd, id, detail, failure);
-        if (result)
-            cJSON_Delete(result);
-        return;
-    }
-
+    task_finish_sync(client_fd, id, rc, result);
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 

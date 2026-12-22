@@ -58,7 +58,7 @@ static const char *const k_question_markers[] = {
 };
 
 /* 疑问句判定：问号结尾或含疑问词。 */
-static bool looks_like_question(const char *goal)
+static bool goal_is_q(const char *goal)
 {
     size_t n = strlen(goal);
     while (n > 0 && (goal[n - 1] == ' ' || goal[n - 1] == '\t' || goal[n - 1] == '\n'))
@@ -91,67 +91,55 @@ static size_t goal_char_count(const char *s)
     return count;
 }
 
+static int set_mode(char *mode, size_t mode_size, char *reason,
+                    size_t reason_size, const char *m, const char *r)
+{
+    AIRY_STRNCPY_TERM(mode, m, mode_size);
+    AIRY_STRNCPY_TERM(reason, r, reason_size);
+    return 0;
+}
+
+/* 规则命中：顺序即 mode_reason 的书写顺序，纯判定不触达外部状态。 */
+static int rule_decide(const char *goal, char *mode, size_t mode_size,
+                       char *reason, size_t reason_size)
+{
+    if (goal_is_q(goal))
+        return set_mode(mode, mode_size, reason, reason_size,
+                        AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_QUESTION_CHAT);
+    if (goal_char_count(goal) >= AGENT_TASK_LONG_GOAL_CHARS)
+        return set_mode(mode, mode_size, reason, reason_size,
+                        AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_LONG_GOAL);
+    if (has_any_keyword(goal, k_resource_verbs))
+        return set_mode(mode, mode_size, reason, reason_size,
+                        AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_RESOURCE_VERB);
+    if (has_any_keyword(goal, k_engineering_verbs))
+        return set_mode(mode, mode_size, reason, reason_size,
+                        AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_ENGINEERING_VERB);
+    if (has_any_keyword(goal, k_chat_markers) ||
+        goal_char_count(goal) <= AGENT_TASK_SHORT_CHAT_CHARS)
+        return set_mode(mode, mode_size, reason, reason_size,
+                        AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_SHORT_CHAT);
+    return set_mode(mode, mode_size, reason, reason_size,
+                    AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_DEFAULT_CHAT);
+}
+
 int atk_decide_mode(const char *goal, const char *declared_mode, char *mode,
-                           size_t mode_size, char *reason, size_t reason_size)
+                    size_t mode_size, char *reason, size_t reason_size)
 {
     if (!mode || !reason || mode_size == 0 || reason_size == 0)
         return -1;
 
-    /* 1. 显式声明优先：客户端明确要求 chat/task 时不再跑规则。
-     *    续跑请求（resume_token）没有 goal，同样以声明模式为准；规则裁决
-     *    依赖 goal 文本，缺 goal 且未声明才视为非法入参。 */
-    if (declared_mode && strcmp(declared_mode, AGENT_TASK_MODE_CHAT) == 0) {
-        AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_CHAT, mode_size);
-        AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_EXPLICIT_CHAT, reason_size);
-        return 0;
-    }
-    if (declared_mode && strcmp(declared_mode, AGENT_TASK_MODE_TASK) == 0) {
-        AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_TASK, mode_size);
-        AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_EXPLICIT_TASK, reason_size);
-        return 0;
-    }
+    /* 显式声明优先：客户端明确要求 chat/task 时不再跑规则。
+     * 续跑请求（resume_token）没有 goal，同样以声明模式为准。 */
+    if (declared_mode && strcmp(declared_mode, AGENT_TASK_MODE_CHAT) == 0)
+        return set_mode(mode, mode_size, reason, reason_size,
+                        AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_EXPLICIT_CHAT);
+    if (declared_mode && strcmp(declared_mode, AGENT_TASK_MODE_TASK) == 0)
+        return set_mode(mode, mode_size, reason, reason_size,
+                        AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_EXPLICIT_TASK);
     if (!goal)
         return -1;
-
-    /* 2. 疑问句：普通提问一律保持对话。动词子串（更新/配置/生成…）
-     *    在"怎么更新配置"这类问题里不代表执行意图，放在动词规则之前。 */
-    if (looks_like_question(goal)) {
-        AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_CHAT, mode_size);
-        AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_QUESTION_CHAT, reason_size);
-        return 0;
-    }
-
-    /* 3. 长目标：有足够上下文即视为任务（先于动词规则，避免长文本误判 chat）。 */
-    if (goal_char_count(goal) >= AGENT_TASK_LONG_GOAL_CHARS) {
-        AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_TASK, mode_size);
-        AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_LONG_GOAL, reason_size);
-        return 0;
-    }
-
-    /* 3. 资源操作 / 工程动词：命中即任务。 */
-    if (has_any_keyword(goal, k_resource_verbs)) {
-        AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_TASK, mode_size);
-        AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_RESOURCE_VERB, reason_size);
-        return 0;
-    }
-    if (has_any_keyword(goal, k_engineering_verbs)) {
-        AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_TASK, mode_size);
-        AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_ENGINEERING_VERB, reason_size);
-        return 0;
-    }
-
-    /* 4. 短对话：问候/致谢或极短且无动作词的输入。 */
-    if (has_any_keyword(goal, k_chat_markers) ||
-        goal_char_count(goal) <= AGENT_TASK_SHORT_CHAT_CHARS) {
-        AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_CHAT, mode_size);
-        AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_SHORT_CHAT, reason_size);
-        return 0;
-    }
-
-    /* 5. 缺省 chat：没有任务证据时保持对话，避免误触发工具。 */
-    AIRY_STRNCPY_TERM(mode, AGENT_TASK_MODE_CHAT, mode_size);
-    AIRY_STRNCPY_TERM(reason, AGENT_TASK_REASON_DEFAULT_CHAT, reason_size);
-    return 0;
+    return rule_decide(goal, mode, mode_size, reason, reason_size);
 }
 
 void agent_task_gen_id(const char *prefix, char *out, size_t size)
