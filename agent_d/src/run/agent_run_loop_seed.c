@@ -24,11 +24,16 @@
 static int run_has_turns(const cJSON *msgs)
 {
     const cJSON *m = NULL;
+    int users = 0;
 
     cJSON_ArrayForEach(m, msgs)
     {
         const char *role = cJSON_GetStringValue(cJSON_GetObjectItem((cJSON *)m, "role"));
-        if (role && strcmp(role, "system") != 0)
+        if (!role || strcmp(role, "system") == 0)
+            continue;
+        if (strcmp(role, "user") != 0)
+            return 1;
+        if (++users > 1)
             return 1;
     }
     return 0;
