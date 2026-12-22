@@ -153,12 +153,22 @@ bool slots_degraded(void)
 
 /* 会话持久化：成功后把本轮问答写入 mem_d（best effort），记录树由本函数释放；
  * 写失败只降级为日志，不回滚已完成的一轮。 */
-void agent_persist(const char *session_id, const char *user_prompt,
-                          const char *assistant_text)
+void agent_persist(const char *session_id, const char *source, const char *user_prompt,
+                   const char *assistant_text)
 {
     cJSON *turn = agent_turn_rec(session_id, user_prompt, assistant_text);
     int n = turn ? cJSON_GetArraySize(turn) : 0;
 
+    /* 客户端来源（cli/tui）写入 metadata.source：CLI 恢复会话按 source
+     * 过滤本端记录，缺失来源会导致统一入口后的对话无法 --continue。 */
+    if (turn && source && source[0]) {
+        cJSON *it = NULL;
+        cJSON_ArrayForEach(it, turn) {
+            cJSON *md = cJSON_GetObjectItem(it, "metadata");
+            if (cJSON_IsObject(md))
+                cJSON_AddStringToObject(md, "source", source);
+        }
+    }
     for (int i = 0; i < n; i++) {
         char *resp = run_rpc("mem.sock", "write", cJSON_GetArrayItem(turn, i),
                              AGENT_RUN_TOOL_TIMEOUT_MS);

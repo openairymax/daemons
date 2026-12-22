@@ -128,8 +128,10 @@ static cJSON *run_fill(run_ctx_t *c)
     }
     run_fill_meta(c, result);
     run_fill_trace(c, result);
-    if (c->rc == 0 && !c->gccp_round)
-        agent_persist(c->sess, c->prompt, c->text ? c->text : "");
+    if (c->rc == 0 && !c->gccp_round) {
+        const char *src = (c->task && c->task->client) ? c->task->client : "";
+        agent_persist(c->sess, src, c->prompt, c->text ? c->text : "");
+    }
     return result;
 }
 
