@@ -611,6 +611,22 @@ static void test_resume_roundtrip(void)
     CHECK(resume_parse("not*base64!") == NULL, "roundtrip: corrupted token rejected");
     CHECK(resume_parse("") == NULL, "roundtrip: empty token rejected");
 
+    /* 令牌完整性：未签名 payload 与篡改 MAC 都必须整体作废。 */
+    static const char k_unsigned_json[] = "{\"v\":1,\"prompt\":\"x\"}";
+    char *unsigned_tok =
+        run_b64url((const unsigned char *)k_unsigned_json, strlen(k_unsigned_json));
+    CHECK(unsigned_tok && resume_parse(unsigned_tok) == NULL,
+          "roundtrip: unsigned token rejected");
+    char *tampered = AIRY_STRDUP(tok ? tok : "");
+    CHECK(tampered != NULL, "roundtrip: tamper buffer alloc");
+    if (tampered && strlen(tampered) > 2) {
+        size_t last = strlen(tampered) - 1;
+        tampered[last] = (tampered[last] == 'A') ? 'B' : 'A';
+        CHECK(resume_parse(tampered) == NULL, "roundtrip: tampered MAC rejected");
+    }
+
+    AIRY_FREE(tampered);
+    AIRY_FREE(unsigned_tok);
     AIRY_FREE(ctx);
     cJSON_Delete(p);
     AIRY_FREE(tok);
