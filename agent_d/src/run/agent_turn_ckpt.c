@@ -316,6 +316,30 @@ int agent_ckpt_count(void)
     return n;
 }
 
+int agent_ckpt_token_paused(const char *token)
+{
+    cJSON *root;
+    int found = 0;
+    if (!token || !token[0] || strlen(token) > AGENT_CKPT_TOKEN_MAX)
+        return 0;
+    ck_lock();
+    root = ck_load();
+    if (root) {
+        cJSON *turns = cJSON_GetObjectItem(root, "turns");
+        for (cJSON *it = turns->child; it; it = it->next) {
+            const cJSON *tok = cJSON_GetObjectItem(it, "resume_token");
+            if (strcmp(ck_str(it, "state"), "paused") == 0 && cJSON_IsString(tok) &&
+                strcmp(tok->valuestring, token) == 0) {
+                found = 1;
+                break;
+            }
+        }
+        cJSON_Delete(root);
+    }
+    ck_unlock();
+    return found;
+}
+
 cJSON *agent_ckpt_dump(void)
 {
     cJSON *root;

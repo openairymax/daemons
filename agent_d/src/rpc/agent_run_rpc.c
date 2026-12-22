@@ -14,6 +14,7 @@
  */
 
 #include "run/agent_run_engine.h"
+#include "run/agent_turn_ckpt.h"
 #include "agent_run_args.h"
 #include "agent_d_internal.h"
 #include "svc_agent_d.h"
@@ -29,6 +30,14 @@
 #include <cjson/cJSON.h>
 
 #include <string.h>
+
+/* 续跑令牌必须对应检查点里仍处于 paused 的回合；任意非空字符串一律
+ * 视为无效，避免伪造令牌绕过门禁或覆盖原始诉求。 */
+static int run_resume_bad(const run_args_t *a)
+{
+    return a->resume_token && a->resume_token[0] &&
+           agent_ckpt_token_paused(a->resume_token) != 1;
+}
 
 /* ---- run_stream 流式事件推送（M1-1d 协议先行） ---- */
 
@@ -69,6 +78,11 @@ static void handle_run_stream(cJSON *params, int id, airy_sock_t client_fd)
     run_args_t a;
     if (parse_run_args(params, id, client_fd, &a) != 0)
         return;
+    if (run_resume_bad(&a)) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INVALID_PARAMS,
+                           "Invalid params: resume_token is not resumable", id);
+        return;
+    }
 
     rs_sink_ctx_t sink_ctx = {client_fd, 0};
     agent_run_event_sink_t sink = {rs_sink_emit, &sink_ctx};
@@ -138,6 +152,11 @@ static void handle_run(cJSON *params, int id, airy_sock_t client_fd)
     run_args_t a;
     if (parse_run_args(params, id, client_fd, &a) != 0)
         return;
+    if (run_resume_bad(&a)) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INVALID_PARAMS,
+                           "Invalid params: resume_token is not resumable", id);
+        return;
+    }
 
     cJSON *result = NULL;
     int rc = agent_run_start(a.prompt, a.model, a.history, a.gccp_answers, a.agent_spec,
@@ -218,10 +237,12 @@ static void gate_answers(cJSON *params, agent_run_task_meta_t *meta,
     cJSON_Delete(answers_parsed);
 }
 
-/* 续跑请求：原始任务已在暂停前通过裁决与门禁，令牌即凭证。 */
+/* 续跑请求：原始任务已在暂停前通过裁决与门禁，但令牌必须能在服务端
+ * 检查点里找到对应的 paused 回合，否则不予放行。 */
 static bool task_is_resume(const task_args_t *a)
 {
-    return a->resume_token && a->resume_token[0];
+    return a->resume_token && a->resume_token[0] &&
+           agent_ckpt_token_paused(a->resume_token) == 1;
 }
 
 /* C-17 判据门禁：显式声明的 task 必须带可执行判据。 */
@@ -267,6 +288,17 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
     task_args_t a;
     if (parse_task_args(params, id, fd, &a) != 0)
         return;
+
+    if (a.resume_token && a.resume_token[0] && !task_is_resume(&a)) {
+        AIRY_FREE(a.gccp_owned);
+        AIRY_FREE(a.criteria_owned);
+        if (sink)
+            task_emit_fail(sink, "Invalid params: resume_token is not resumable");
+        else
+            JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS,
+                               "Invalid params: resume_token is not resumable", id);
+        return;
+    }
 
     agent_run_task_meta_t meta;
     AIRY_MEMSET(&meta, 0, sizeof(meta));
