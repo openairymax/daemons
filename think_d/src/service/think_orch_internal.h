@@ -53,6 +53,9 @@ typedef struct {
     char session_id[THINK_GCCP_SESSION_ID_LEN];
     char *questions;
     char *answers;
+    /* 跨追问轮累计的答案（逐问 step 追问后客户端只回传本轮新答案，
+     * 服务端合并保留历史维度，最终整份交给 confirm）。 */
+    char *answers_acc;
     uint64_t updated_ms;
 } think_gccp_session_t;
 

@@ -30,6 +30,8 @@ void think_fb_cb(int level, const char *module, const char *event, const char *d
                  size_t data_len, void *user_data);
 char *think_probe_cb(const airy_gccp_probe_t *probe, void *user_data);
 void think_ans_drop(think_gccp_session_t *s);
+void think_ans_clear(think_gccp_session_t *s);
+void think_ans_store(think_gccp_session_t *s, const char *incoming);
 void think_gc_expire(think_service_t *svc);
 think_gccp_session_t *think_sess_get(think_service_t *svc, const char *session_id);
 void think_gc_purge(think_service_t *svc);

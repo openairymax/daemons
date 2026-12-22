@@ -334,11 +334,8 @@ int think_service_process(think_service_t *svc, const char *session_id, const ch
     /* GCCP 两段式交互第二段：客户端携带答案重发——暂存到当前会话，引擎
      * Phase 0 的交互回调（think_probe_cb）会取走它完成目标确认。
      * 单次有效，无论引擎是否消费，process 结束统一清理，避免泄漏到下一轮。 */
-    if (gccp_answers && *gccp_answers && sess) {
-        AIRY_FREE(sess->answers);
-        sess->answers = AIRY_STRDUP(gccp_answers);
-        sess->updated_ms = think_now_ms();
-    }
+    if (gccp_answers && *gccp_answers && sess)
+        think_ans_store(sess, gccp_answers);
 
     airy_task_plan_t *plan = NULL;
     airy_err_t err = airy_cognition_process(svc->engine, prompt, plen, &plan);
@@ -375,8 +372,8 @@ int think_service_process(think_service_t *svc, const char *session_id, const ch
             return AIRY_SUCCESS;
         }
 
-        /* 清理本轮暂存的交互答案（真实失败路径，防泄漏到下一轮） */
-        think_ans_drop(sess);
+        /* 清理本次交互暂存/累计的答案（真实失败路径，防泄漏到下一轮） */
+        think_ans_clear(sess);
         /* C-10（0.1.21）：归因快照必须在解锁前取——事件环属本轮请求。 */
         think_fail_attr_t attr;
         think_fail_attr(svc, &attr);
@@ -411,8 +408,8 @@ int think_service_process(think_service_t *svc, const char *session_id, const ch
     cJSON *root = cJSON_CreateObject();
     if (!root) {
         airy_task_plan_free(plan);
-        /* 清理本轮暂存的交互答案（未消费场景：need_interaction=0） */
-        think_ans_drop(sess);
+        /* 清理本次交互暂存/累计的答案（未消费场景：need_interaction=0） */
+        think_ans_clear(sess);
         airy_mtx_unlock(&svc->lock);
         return AIRY_ERR_OUT_OF_MEMORY;
     }
@@ -434,8 +431,8 @@ int think_service_process(think_service_t *svc, const char *session_id, const ch
     out_result->json = cJSON_PrintUnformatted(root);
     cJSON_Delete(root);
     airy_task_plan_free(plan);
-    /* 清理本轮暂存的交互答案（第二段回调已消费则指针已置 NULL） */
-    think_ans_drop(sess);
+    /* 清理本次交互暂存/累计的答案（第二段回调已消费则暂存指针已置 NULL） */
+    think_ans_clear(sess);
     airy_mtx_unlock(&svc->lock);
 
     if (!out_result->json)

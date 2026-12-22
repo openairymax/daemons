@@ -27,17 +27,86 @@ static void think_sess_free(think_gccp_session_t *s)
     s->questions = NULL;
     AIRY_FREE(s->answers);
     s->answers = NULL;
+    AIRY_FREE(s->answers_acc);
+    s->answers_acc = NULL;
     s->session_id[0] = '\0';
     s->updated_ms = 0;
 }
 
-/* 释放本轮暂存交互答案（幂等；防泄漏到下一轮）。 */
+/* 释放本轮暂存交互答案（幂等；防泄漏到下一轮）。累计答案保留给追问轮，
+ * 终态由 think_ans_clear 一并清理。 */
 void think_ans_drop(think_gccp_session_t *s)
 {
     if (!s)
         return;
     AIRY_FREE(s->answers);
     s->answers = NULL;
+}
+
+/* 清理本次交互全部答案（成功/真实失败终态；新交互从零累计）。 */
+void think_ans_clear(think_gccp_session_t *s)
+{
+    if (!s)
+        return;
+    AIRY_FREE(s->answers);
+    s->answers = NULL;
+    AIRY_FREE(s->answers_acc);
+    s->answers_acc = NULL;
+}
+
+/* 合并本轮答案到累计对象：追问轮客户端只回传新问题答案，历史维度必须
+ * 保留；空对象 "{}" 视为用户放弃本轮，清空累计并原样存 "{}"。 */
+void think_ans_store(think_gccp_session_t *s, const char *incoming)
+{
+    if (!s || !incoming)
+        return;
+    cJSON *add = cJSON_Parse(incoming);
+    if (!add || !cJSON_IsObject(add)) {
+        cJSON_Delete(add);
+        AIRY_FREE(s->answers);
+        s->answers = AIRY_STRDUP(incoming);
+        s->updated_ms = think_now_ms();
+        return;
+    }
+    if (cJSON_GetArraySize(add) == 0) {
+        cJSON_Delete(add);
+        AIRY_FREE(s->answers_acc);
+        s->answers_acc = NULL;
+        AIRY_FREE(s->answers);
+        s->answers = AIRY_STRDUP("{}");
+        s->updated_ms = think_now_ms();
+        return;
+    }
+    cJSON *acc = s->answers_acc ? cJSON_Parse(s->answers_acc) : NULL;
+    if (!acc || !cJSON_IsObject(acc)) {
+        cJSON_Delete(acc);
+        acc = cJSON_CreateObject();
+    }
+    if (!acc) {
+        cJSON_Delete(add);
+        return;
+    }
+    cJSON *it = NULL;
+    cJSON_ArrayForEach(it, add)
+    {
+        if (!it->string)
+            continue;
+        cJSON *dup = cJSON_Duplicate(it, 1);
+        if (!dup)
+            continue;
+        cJSON_DeleteItemFromObject(acc, it->string);
+        cJSON_AddItemToObject(acc, it->string, dup);
+    }
+    cJSON_Delete(add);
+    char *merged = cJSON_PrintUnformatted(acc);
+    cJSON_Delete(acc);
+    if (!merged)
+        return;
+    AIRY_FREE(s->answers_acc);
+    s->answers_acc = AIRY_STRDUP(merged);
+    AIRY_FREE(s->answers);
+    s->answers = merged;
+    s->updated_ms = think_now_ms();
 }
 
 /* 过期会话清理（TTL 节流：每 60s 至多全表扫描一次）。 */
@@ -49,7 +118,7 @@ void think_gc_expire(think_service_t *svc)
     svc->gccp_last_expire_ms = now;
     for (uint32_t i = 0; i < THINK_GCCP_MAX_SESSIONS; i++) {
         think_gccp_session_t *s = &svc->gccp_sessions[i];
-        if (s->session_id[0] && (s->questions || s->answers) &&
+        if (s->session_id[0] && (s->questions || s->answers || s->answers_acc) &&
             now - s->updated_ms > THINK_GCCP_TTL_MS)
             think_sess_free(s);
     }
