@@ -88,9 +88,9 @@ static const airy_gccp_ops_t g_gccp_ops = {
 
 /* GRAD 计划级批判环 ops provider 注表（M5-4）：只读转发 products/cognition
  * 策略载荷，与 airy_grad_ops_t 契约签名 1:1。注入后机制核
- * engine_process_grad 经 are_ops_get_grad() 分发计划级批判循环；未注入
- * （NULL）时静默旁路（种子计划直通），不阻断认知主链（LLM 补全闭包由
- * engine 侧 trampoline 注入回 ops 表，daemon 侧不持 LLM 句柄）。 */
+ * engine_process_grad 经 are_ops_get_grad() 分发计划级批判循环；GRAD 启用
+ * 但未注入（NULL）时 fail-closed 转人工评审，不静默放行种子计划（LLM 补全
+ * 闭包由 engine 侧 trampoline 注入回 ops 表，daemon 侧不持 LLM 句柄）。 */
 static const airy_grad_ops_t g_grad_ops = {
     .run = grad_run,
 };
