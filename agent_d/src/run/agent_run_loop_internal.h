@@ -144,7 +144,6 @@ cJSON *resume_parse(const char *tok);
 char *run_seed_render(const cJSON *p);
 int run_seed(loop_ctx_t *r);
 void run_fit(char *buf, size_t cap, const char *src);
-char *run_b64url(const unsigned char *src, size_t n);
 char *run_resume_emit(const loop_ctx_t *r);
 /* catalog */
 int run_cat_has(const cJSON *tools, const char *name);

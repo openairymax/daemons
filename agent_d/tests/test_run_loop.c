@@ -9,6 +9,7 @@
 
 #include "../src/run/agent_run_loop.c"
 
+#include "airy_b64url.h"
 #include "daemon_platform_ext.h"
 
 #include <pthread.h>
@@ -502,10 +503,10 @@ static void test_switch_gate(void)
 /* base64url 编码：无填充、URL 安全字母表。 */
 static void resume_check_b64(void)
 {
-    char *a = run_b64url((const unsigned char *)"f", 1);
-    char *b = run_b64url((const unsigned char *)"fo", 2);
-    char *c = run_b64url((const unsigned char *)"foo", 3);
-    char *d = run_b64url((const unsigned char *)"foob", 4);
+    char *a = airy_b64url_enc((const unsigned char *)"f", 1);
+    char *b = airy_b64url_enc((const unsigned char *)"fo", 2);
+    char *c = airy_b64url_enc((const unsigned char *)"foo", 3);
+    char *d = airy_b64url_enc((const unsigned char *)"foob", 4);
     CHECK(a && strcmp(a, "Zg") == 0, "b64: one byte, no padding");
     CHECK(b && strcmp(b, "Zm8") == 0, "b64: two bytes, no padding");
     CHECK(c && strcmp(c, "Zm9v") == 0, "b64: three bytes exact");
@@ -614,7 +615,7 @@ static void test_resume_roundtrip(void)
     /* 令牌完整性：未签名 payload 与篡改 MAC 都必须整体作废。 */
     static const char k_unsigned_json[] = "{\"v\":1,\"prompt\":\"x\"}";
     char *unsigned_tok =
-        run_b64url((const unsigned char *)k_unsigned_json, strlen(k_unsigned_json));
+        airy_b64url_enc((const unsigned char *)k_unsigned_json, strlen(k_unsigned_json));
     CHECK(unsigned_tok && resume_parse(unsigned_tok) == NULL,
           "roundtrip: unsigned token rejected");
     char *tampered = AIRY_STRDUP(tok ? tok : "");
