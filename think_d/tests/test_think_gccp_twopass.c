@@ -237,7 +237,9 @@ static void test_gccp_twopass(void)
     think_service_t *svc;
 
     memset(&cfg, 0, sizeof(cfg));
-    cfg.enabled = 1;
+    /* 本用例验证 GCCP 两段式交互，无外部 LLM。0.1.21 起 GRAD 在启用且无
+     * LLM 时 fail-closed（C-19），故显式关闭 GRAD，走确定性规划链路。 */
+    cfg.enabled = 0;
     cfg.process_timeout_ms = 30000;
     cfg.max_feedback_events = 64;
 

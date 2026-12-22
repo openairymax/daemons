@@ -21,8 +21,9 @@
  *      序号均不变——目录变化只能来自 checkpoint_enabled 路径（反向
  *      证伪，防止"文件恰好存在"的假阳性）。
  *
- * 无外部 LLM：LLM RPC 失败走启发式降级（与 gccp_twopass harness 一致），
- * 阶段检查点打点（engine_process.c C-L07）与 LLM 无关，路径确定性。
+ * 无外部 LLM：GRAD 在启用且无 LLM 时 fail-closed（C-19），故用例显式关闭
+ * GRAD 走启发式规划；阶段检查点打点（engine_process.c C-L07）与 GRAD 无关，
+ * 路径确定性（与 gccp_twopass harness 一致）。
  *
  * @note 与 gccp_twopass 同构：harness 扮演 daemon 挂载 TC/MC/plan 策略
  * 注表面（engine create 按契约 fail-fast 要求 TC/MC 在场，plan 缺席则
@@ -121,7 +122,9 @@ static int service_process_once(const char *sess, const char *prompt)
     int rc;
 
     memset(&cfg, 0, sizeof(cfg));
-    cfg.enabled = 1;
+    /* 无外部 LLM；GRAD 在启用且无 LLM 时 fail-closed（C-19），显式关闭以
+     * 单独验证检查点落盘/恢复路径。 */
+    cfg.enabled = 0;
     cfg.process_timeout_ms = 30000;
     cfg.max_feedback_events = 64;
     cfg.checkpoint_enabled = 1;
@@ -154,7 +157,7 @@ static int control_process_once(const char *sess, const char *prompt)
     int rc;
 
     memset(&cfg, 0, sizeof(cfg));
-    cfg.enabled = 1;
+    cfg.enabled = 0;
     cfg.process_timeout_ms = 30000;
     cfg.max_feedback_events = 64;
     cfg.checkpoint_enabled = 0;
