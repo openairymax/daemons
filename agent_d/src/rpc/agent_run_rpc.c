@@ -15,7 +15,6 @@
 
 #include "run/agent_run_engine.h"
 #include "run/agent_task_ledger.h"
-#include "run/agent_turn_ckpt.h"
 #include "agent_run_args.h"
 #include "agent_d_internal.h"
 #include "svc_agent_d.h"
@@ -179,7 +178,7 @@ static int task_decide_mode(task_args_t *a, agent_run_task_meta_t *meta, int id,
     const char *declared = a->declared_mode;
     if ((!declared || !declared[0]) && (!a->goal || !a->goal[0]) &&
         a->resume_token && a->resume_token[0] &&
-        agent_ckpt_token_paused(a->resume_token) == 1)
+        ckpt_tok_paused(a->resume_token) == 1)
         declared = AGENT_TASK_MODE_TASK;
     if (atk_decide_mode(a->goal, declared, meta->mode, sizeof(meta->mode),
                         meta->mode_reason, sizeof(meta->mode_reason)) != 0) {
@@ -218,7 +217,7 @@ static void gate_answers(cJSON *params, agent_run_task_meta_t *meta,
 static bool task_is_resume(const task_args_t *a)
 {
     return a->resume_token && a->resume_token[0] &&
-           agent_ckpt_token_paused(a->resume_token) == 1;
+           ckpt_tok_paused(a->resume_token) == 1;
 }
 
 /* C-17 判据门禁：显式声明的 task 必须带可执行判据。 */
@@ -256,19 +255,15 @@ static void task_finish_sync(airy_sock_t fd, int id, int rc, cJSON *result)
     JSONRPC_SEND_SUCCESS(fd, result, id);
 }
 
-/* 门禁拒绝也必须落任务账本：否则同一 task_id 在看板/审计里无记录，
- * 客户端无法区分「被门禁拦住」与「请求丢失」。best effort 写盘。 */
-static void task_record_gate_reject(const agent_run_task_meta_t *meta, const task_args_t *a,
-                                    const char *status)
+/* 门禁拒绝也落账本，客户端/审计才能区分被拦与请求丢失（best effort）。 */
+static void task_reject(const agent_run_task_meta_t *m, const task_args_t *a, const char *st)
 {
-    ledger_plan(meta->task_id, meta->plan_id, a->goal ? a->goal : "",
-                meta->success_criteria);
-    ledger_progress(meta->task_id, meta->plan_id, "submitted", status);
-    ledger_issue(meta->task_id, 0, status);
+    ledger_plan(m->task_id, m->plan_id, a->goal ? a->goal : "", m->success_criteria);
+    ledger_progress(m->task_id, m->plan_id, "submitted", st);
+    ledger_issue(m->task_id, 0, st);
 }
 
-/* 同步/流式共用主流程：裁决模式 -> GCCP 门禁 -> 引擎执行。
- * 未确认的 task 在门禁处直接返回 needs_intent，绝不触达引擎与工具。 */
+/* 同步/流式共用：裁决模式 -> 门禁 -> 引擎；未确认 task 不触达引擎与工具。 */
 static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
                                const agent_run_event_sink_t *sink)
 {
@@ -311,7 +306,7 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
      * 续跑不再重复门禁：暂停前已确认，令牌本身即门禁通过凭证。 */
     if (!task_is_resume(&a) && !gate_allows(meta.mode, meta.gccp_confirmed)) {
         cJSON *ni = need_intent(&meta, missing, missing_count);
-        task_record_gate_reject(&meta, &a, "needs_intent");
+        task_reject(&meta, &a, "needs_intent");
         AIRY_FREE(a.gccp_owned);
         AIRY_FREE(a.criteria_owned);
         task_send_notice(id, fd, sink, meta.task_id, ni);
@@ -324,7 +319,7 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
     if (task_needs_criteria(&a, &meta)) {
         cJSON *nc = need_criteria_of(
             &meta, "task mode requires at least one valid success criterion");
-        task_record_gate_reject(&meta, &a, "needs_criteria");
+        task_reject(&meta, &a, "needs_criteria");
         AIRY_FREE(a.gccp_owned);
         AIRY_FREE(a.criteria_owned);
         task_send_notice(id, fd, sink, meta.task_id, nc);

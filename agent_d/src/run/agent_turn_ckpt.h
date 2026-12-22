@@ -70,13 +70,7 @@ int agent_ckpt_drain(void);
 /** @brief 可续跑（paused）回合数。 */
 int agent_ckpt_count(void);
 
-/**
- * @brief 令牌是否为服务端仍在 paused 的续跑凭证（1 是，0 否）。
- *
- * 令牌无签名且客户端可任意构造，门禁与引擎只能信任检查点里登记过的
- * paused 令牌；伪造、过期或已终结的令牌必须 fail-closed。
- */
-int agent_ckpt_token_paused(const char *token);
+int ckpt_tok_paused(const char *token); /* 仅检查点 paused 令牌可信（无签名须 fail-closed） */
 
 /** @brief 渲染 agent.turns 的 result 对象（调用方 cJSON_Delete）；失败返回 NULL。 */
 cJSON *agent_ckpt_dump(void);

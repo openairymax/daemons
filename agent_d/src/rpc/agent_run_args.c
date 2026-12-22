@@ -25,44 +25,6 @@ const char *json_str(cJSON *o, const char *key)
     return (cJSON_IsString(v) && v->valuestring && v->valuestring[0]) ? v->valuestring : NULL;
 }
 
-/* 解析公共入参；缺参时下发 JSON-RPC 错误并返回 -1。 */
-int parse_run_args(cJSON *params, int id, airy_sock_t fd, run_args_t *out)
-{
-    if (!params) {
-        JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS, "Missing params", id);
-        return -1;
-    }
-
-    cJSON *p = cJSON_GetObjectItem(params, "prompt");
-    const char *prompt = cJSON_IsString(p) ? p->valuestring : NULL;
-    const char *resume = json_str(params, "resume_token");
-    cJSON *messages = cJSON_GetObjectItem(params, "messages");
-    cJSON *m0 = (cJSON_IsArray(messages) && cJSON_GetArraySize(messages) > 0) ?
-                    cJSON_GetArrayItem(messages, 0) :
-                    NULL;
-    if (!prompt && m0)
-        prompt = json_str(m0, "content");
-    /* 续跑请求可以只带令牌：原始诉求与已完成步骤都在令牌里，客户端无需
-     * 重发 messages（C-14 的「不得整轮重放」）。 */
-    if ((!prompt || !*prompt) && !resume) {
-        JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS,
-                           "Invalid params: missing prompt or resume_token", id);
-        return -1;
-    }
-
-    cJSON *rounds = cJSON_GetObjectItem(params, "rounds");
-    out->prompt = prompt;
-    out->model = json_str(params, "model");
-    out->history = (cJSON_IsArray(messages) && cJSON_GetArraySize(messages) > 0) ? messages : NULL;
-    out->gccp_answers = json_str(params, "gccp_answers");
-    out->agent_spec = cJSON_GetObjectItem(params, "agent");
-    out->agent_file = json_str(params, "agent_file");
-    out->session_id = json_str(params, "session_id");
-    out->rounds = cJSON_IsNumber(rounds) ? rounds->valueint : 0;
-    out->resume_token = resume;
-    return 0;
-}
-
 /* goal 三形态（goal / messages[0].content / prompt）+ resume_token 兜底校验。 */
 static int parse_goal(cJSON *params, task_args_t *out, int id, airy_sock_t fd)
 {

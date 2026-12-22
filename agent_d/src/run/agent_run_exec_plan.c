@@ -12,7 +12,6 @@
 #include "agent_run_exec_internal.h"
 
 #include "agent_task_ledger.h"
-#include "agent_turn_ckpt.h"
 
 #include "airy_memory.h"
 #include "airy_run_stream.h"
@@ -264,7 +263,7 @@ void run_think(run_ctx_t *c)
      * 再走 think/GCCP/GRAD 会重放整轮规划并覆盖令牌种子，使续跑 token
      * 与首次全量持平。 */
     if (c->resume_token && c->resume_token[0] &&
-        agent_ckpt_token_paused(c->resume_token) == 1) {
+        ckpt_tok_paused(c->resume_token) == 1) {
         run_plan_none(c, "resume_token");
         run_loop(c, c->history);
         return;

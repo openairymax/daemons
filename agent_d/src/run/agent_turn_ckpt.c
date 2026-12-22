@@ -316,7 +316,7 @@ int agent_ckpt_count(void)
     return n;
 }
 
-int agent_ckpt_token_paused(const char *token)
+int ckpt_tok_paused(const char *token)
 {
     cJSON *root;
     int found = 0;

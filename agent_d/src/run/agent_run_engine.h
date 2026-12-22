@@ -145,6 +145,9 @@ int agent_run_start(const char *prompt, const char *model, const cJSON *history,
                       const char *resume_token, const agent_run_task_meta_t *task,
                       const agent_run_event_sink_t *sink, cJSON **out_result);
 
+/* 续跑令牌仅在检查点登记为 paused 时可信（无签名令牌须 fail-closed）。 */
+int ckpt_tok_paused(const char *token);
+
 #ifdef __cplusplus
 }
 #endif

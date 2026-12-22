@@ -86,13 +86,13 @@ static void test_lifecycle(void)
     CHECK(agent_ckpt_save("t1", "s1", 2, 8, 2, "fs_read", "tok-1") == 0, "save: ok");
     CHECK(agent_ckpt_count() == 0, "save: running is not resumable");
     CHECK(turn_state("t1", "running"), "save: entry is running");
-    CHECK(agent_ckpt_token_paused("tok-1") == 0, "token: running token rejected");
+    CHECK(ckpt_tok_paused("tok-1") == 0, "token: running token rejected");
 
     CHECK(agent_ckpt_pend("t1") == 0 && agent_ckpt_count() == 1, "pend: resumable");
     CHECK(turn_state("t1", "paused"), "pend: running -> paused");
-    CHECK(agent_ckpt_token_paused("tok-1") == 1, "token: paused token accepted");
-    CHECK(agent_ckpt_token_paused("tok-forged") == 0, "token: forged rejected");
-    CHECK(agent_ckpt_token_paused("") == 0 && agent_ckpt_token_paused(NULL) == 0,
+    CHECK(ckpt_tok_paused("tok-1") == 1, "token: paused token accepted");
+    CHECK(ckpt_tok_paused("tok-forged") == 0, "token: forged rejected");
+    CHECK(ckpt_tok_paused("") == 0 && ckpt_tok_paused(NULL) == 0,
           "token: empty rejected");
 
     /* 重启恢复：上次遗留一律视为可续跑。 */
@@ -100,7 +100,7 @@ static void test_lifecycle(void)
 
     CHECK(agent_ckpt_done("t1") == 0, "done: terminal removes entry");
     CHECK(agent_ckpt_count() == 0 && turns_len() == 0, "done: store empty");
-    CHECK(agent_ckpt_token_paused("tok-1") == 0, "token: finished token rejected");
+    CHECK(ckpt_tok_paused("tok-1") == 0, "token: finished token rejected");
 
     CHECK(agent_ckpt_save("t2", "s2", 1, 4, 1, "shell_run", "") < 0,
           "save: empty token rejected");
