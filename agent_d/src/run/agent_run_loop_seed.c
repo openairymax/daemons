@@ -175,7 +175,7 @@ static void rsha_update(rsha_ctx_t *c, const unsigned char *data, size_t n)
         size_t take = 64 - c->fill;
         if (take > n)
             take = n;
-        memcpy(c->buf + c->fill, data, take);
+        __builtin_memcpy(c->buf + c->fill, data, take);
         c->fill += take;
         data += take;
         n -= take;
@@ -218,11 +218,11 @@ static void resume_hmac(const unsigned char *key, size_t klen, const unsigned ch
                         size_t len, unsigned char out[32])
 {
     unsigned char k[64];
-    memset(k, 0, sizeof(k));
+    __builtin_memset(k, 0, sizeof(k));
     if (klen > sizeof(k))
         rsha_hash(key, klen, k);
     else
-        memcpy(k, key, klen);
+        __builtin_memcpy(k, key, klen);
     unsigned char ipad[64], opad[64], ih[32];
     for (int i = 0; i < 64; i++) {
         ipad[i] = (unsigned char)(k[i] ^ 0x36);
@@ -365,8 +365,8 @@ static char *resume_sign(const char *payload_b64)
     size_t tlen = strlen(tag);
     char *out = (char *)AIRY_MALLOC(plen + tlen + 1);
     if (out) {
-        memcpy(out, payload_b64, plen);
-        memcpy(out + plen, tag, tlen + 1);
+        __builtin_memcpy(out, payload_b64, plen);
+        __builtin_memcpy(out + plen, tag, tlen + 1);
     }
     AIRY_FREE(tag);
     return out;
@@ -422,7 +422,7 @@ cJSON *resume_parse(const char *tok)
     char *payload = (char *)AIRY_MALLOC(plen + 1);
     if (!payload)
         return NULL;
-    memcpy(payload, tok, plen);
+    __builtin_memcpy(payload, tok, plen);
     payload[plen] = '\0';
     size_t cap = plen / 4 * 3 + 4;
     char *raw = (char *)AIRY_MALLOC(cap);
