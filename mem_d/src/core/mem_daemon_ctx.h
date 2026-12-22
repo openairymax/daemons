@@ -47,6 +47,17 @@ typedef struct {
     /* B5：台账计数分词族（声明注入）。取自 config 的 "token.family" 段 /
      * AIRY_MEM_TOKEN_FAMILY；空 → 默认族，不得硬编码厂商模型名。 */
     char token_family[MEM_TOKEN_FAMILY_MAX];
+    /* 语义缓存策略（13-semantic-cache-context-ledger.md §5）：取自 config
+     * "cache" 段；enabled=0 时不创建缓存实例，缓存 RPC 按未初始化拒绝。 */
+    int cache_enabled;
+    double cache_threshold;
+    size_t cache_max_entries;
+    size_t cache_max_bytes;
+    uint64_t cache_ttl_ms;
+    /* 上下文台账策略（同上 §5）：取自 config "ledger" 段。 */
+    int ledger_enabled;
+    size_t ledger_budget;
+    double ledger_warn_ratio;
 } mem_daemon_config_t;
 
 /* ── Global service instances (defined in svc.c) ──────────────────────── */

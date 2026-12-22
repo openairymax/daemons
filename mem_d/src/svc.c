@@ -78,6 +78,48 @@ DAEMON_RPC_SHELL(compress, handle_compress)
 /* 策略键派发（daemon_ep_load 回调）：端点三元组由机制件收整；
  * max_records 与 B5 门禁/模型从根对象自持提取，缺省字段保持
  * fail-closed 初值。 */
+
+/* "cache" 段（13-semantic-cache-context-ledger.md §5）：越界值保持默认，
+ * 避免非法声明把缓存容量/阈值打坏。 */
+static void cfg_cache(const cJSON *root)
+{
+    cJSON *c = cJSON_GetObjectItem(root, "cache");
+    if (!cJSON_IsObject(c))
+        return;
+    cJSON *v = cJSON_GetObjectItem(c, "enabled");
+    if (cJSON_IsBool(v))
+        g_config.cache_enabled = cJSON_IsTrue(v) ? 1 : 0;
+    v = cJSON_GetObjectItem(c, "semantic_threshold");
+    if (cJSON_IsNumber(v) && v->valuedouble > 0.0 && v->valuedouble <= 1.0)
+        g_config.cache_threshold = v->valuedouble;
+    v = cJSON_GetObjectItem(c, "max_entries");
+    if (cJSON_IsNumber(v) && v->valuedouble >= 1.0)
+        g_config.cache_max_entries = (size_t)v->valuedouble;
+    v = cJSON_GetObjectItem(c, "max_bytes");
+    if (cJSON_IsNumber(v) && v->valuedouble >= 1024.0)
+        g_config.cache_max_bytes = (size_t)v->valuedouble;
+    v = cJSON_GetObjectItem(c, "default_ttl_ms");
+    if (cJSON_IsNumber(v) && v->valuedouble >= 0.0)
+        g_config.cache_ttl_ms = (uint64_t)v->valuedouble;
+}
+
+/* "ledger" 段（同上 §5）：预算与告警比例越界保持默认。 */
+static void cfg_ledger(const cJSON *root)
+{
+    cJSON *l = cJSON_GetObjectItem(root, "ledger");
+    if (!cJSON_IsObject(l))
+        return;
+    cJSON *v = cJSON_GetObjectItem(l, "enabled");
+    if (cJSON_IsBool(v))
+        g_config.ledger_enabled = cJSON_IsTrue(v) ? 1 : 0;
+    v = cJSON_GetObjectItem(l, "default_budget");
+    if (cJSON_IsNumber(v) && v->valuedouble >= 1.0)
+        g_config.ledger_budget = (size_t)v->valuedouble;
+    v = cJSON_GetObjectItem(l, "warn_ratio");
+    if (cJSON_IsNumber(v) && v->valuedouble > 0.0 && v->valuedouble <= 1.0)
+        g_config.ledger_warn_ratio = v->valuedouble;
+}
+
 static void cfg_keys(const cJSON *root, void *ud)
 {
     (void)ud;
@@ -118,6 +160,8 @@ static void cfg_keys(const cJSON *root, void *ud)
             AIRY_STRNCPY_TERM(g_config.token_family, family->valuestring,
                               sizeof(g_config.token_family));
     }
+    cfg_cache(root);
+    cfg_ledger(root);
 }
 
 static void load_daemon_config(const char *config_path)
@@ -130,6 +174,15 @@ static void load_daemon_config(const char *config_path)
     g_config.compress_gate_grayscale = 0;
     g_config.compress_gate_acr = -1.0;
     g_config.compress_gate_ttft_ms = -1.0;
+    /* B5：语义缓存 / 上下文台账默认开启，容量与阈值取文档 §5 缺省值 */
+    g_config.cache_enabled = 1;
+    g_config.cache_threshold = 0.85;
+    g_config.cache_max_entries = 4096;
+    g_config.cache_max_bytes = 64UL * 1024 * 1024;
+    g_config.cache_ttl_ms = 3600000ULL;
+    g_config.ledger_enabled = 1;
+    g_config.ledger_budget = 32768;
+    g_config.ledger_warn_ratio = 0.8;
     /* B5：台账计数分词族默认空（由 token_standard 默认族兜底） */
     g_config.token_family[0] = '\0';
 
@@ -192,21 +245,37 @@ int svc_prepare(const char *config_path)
         return -1;
     }
 
-    /* 0.1.5：语义缓存 + 上下文台账（渐进式降级：创建失败仅告警，不阻断服务） */
-    g_cache = mem_cache_create(4096, 64UL * 1024 * 1024, 3600000ULL, 0.85);
-    if (!g_cache)
-        SVC_LOG_WARN("Semantic cache init failed, caching disabled (degraded mode)");
-    g_ledger = mem_ledger_create(0, 0);
-    if (!g_ledger) {
-        SVC_LOG_WARN("Context ledger init failed, ledger disabled (degraded mode)");
+    /* 0.1.5：语义缓存 + 上下文台账（策略取自 config "cache"/"ledger" 段；
+     * 禁用时明确不创建，创建失败仅告警以渐进降级，不阻断服务） */
+    if (g_config.cache_enabled) {
+        g_cache = mem_cache_create(g_config.cache_max_entries, g_config.cache_max_bytes,
+                                   g_config.cache_ttl_ms, g_config.cache_threshold);
+        if (!g_cache)
+            SVC_LOG_WARN("Semantic cache init failed, caching disabled (degraded mode)");
+        else
+            SVC_LOG_INFO("cache enabled: entries=%zu bytes=%zu ttl_ms=%llu threshold=%.2f",
+                         g_config.cache_max_entries, g_config.cache_max_bytes,
+                         (unsigned long long)g_config.cache_ttl_ms, g_config.cache_threshold);
     } else {
-        /* B5：按声明注入计数模型（空 → 默认模型），失败保留默认模型 */
-        int family_ret = mem_ledger_set_tfam(g_ledger, g_config.token_family);
-        if (family_ret != AIRY_SUCCESS)
-            SVC_LOG_WARN("Token family '%s' rejected (%d), fallback kept: %s",
-                         g_config.token_family[0] ? g_config.token_family : "(default)", family_ret,
+        SVC_LOG_INFO("semantic cache disabled by config");
+    }
+    if (g_config.ledger_enabled) {
+        g_ledger = mem_ledger_create(g_config.ledger_budget, g_config.ledger_warn_ratio);
+        if (!g_ledger) {
+            SVC_LOG_WARN("Context ledger init failed, ledger disabled (degraded mode)");
+        } else {
+            /* B5：按声明注入计数模型（空 → 默认模型），失败保留默认模型 */
+            int family_ret = mem_ledger_set_tfam(g_ledger, g_config.token_family);
+            if (family_ret != AIRY_SUCCESS)
+                SVC_LOG_WARN("Token family '%s' rejected (%d), fallback kept: %s",
+                             g_config.token_family[0] ? g_config.token_family : "(default)",
+                             family_ret, mem_ledger_tfam(g_ledger));
+            SVC_LOG_INFO("ledger enabled: budget=%zu warn_ratio=%.2f token family=%s",
+                         g_config.ledger_budget, g_config.ledger_warn_ratio,
                          mem_ledger_tfam(g_ledger));
-        SVC_LOG_INFO("ledger token family: %s", mem_ledger_tfam(g_ledger));
+        }
+    } else {
+        SVC_LOG_INFO("context ledger disabled by config");
     }
     return 0;
 }
