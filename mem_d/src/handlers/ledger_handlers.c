@@ -339,7 +339,8 @@ done:
 /* 提示词压缩（14-prompt-compression.md §3：L1 默认开；L2 默认关，
  * 须过 A/B 门禁再灰度）。策略值来自声明面（config "compress" 段 / 环境变量），
  * 默认 fail-closed。
- * 入参：{session_id, entries:[{entry_id, entry_type, text}]}
+ * 入参：{session_id, entries:[{entry_id, entry_type, text}], max_tool_tokens?,
+ *        max_turns?, dedup?}
  * 返回：{context, saved_tokens, actions:[{entry_id, entry_type, action}], marked,
  *        gate:{grayscale, acr, ttft_ms, allowed}}
  * 联动：对压缩条目 ledger.mark(COMPRESSED)，追加 compressed 块条目（可回放）。 */
@@ -375,13 +376,28 @@ void handle_compress(cJSON *params, int id, airy_sock_t client_fd)
     size_t saved = 0;
     compress_plan_item_t *actions = NULL;
     size_t action_count = 0;
+    /* 14-prompt-compression.md §5：max_tool_tokens / max_turns / dedup
+     * 经 mem.compress 参数面声明；缺省或越界取默认 1024 / 20 / 开。 */
+    size_t max_tool = COMPRESS_DEFAULT_MAX_TOOL_TOKENS;
+    size_t max_turns = COMPRESS_DEFAULT_MAX_TURNS;
+    int dedup = 1;
+    cJSON *pmt = cJSON_GetObjectItem(params, "max_tool_tokens");
+    if (cJSON_IsNumber(pmt) && pmt->valuedouble >= 1.0 && pmt->valuedouble <= 1000000.0)
+        max_tool = (size_t)pmt->valuedouble;
+    cJSON *pmu = cJSON_GetObjectItem(params, "max_turns");
+    if (cJSON_IsNumber(pmu) && pmu->valuedouble >= 1.0 && pmu->valuedouble <= 1000.0)
+        max_turns = (size_t)pmu->valuedouble;
+    cJSON *pdd = cJSON_GetObjectItem(params, "dedup");
+    if (cJSON_IsBool(pdd))
+        dedup = cJSON_IsTrue(pdd) ? 1 : 0;
+
     /* B5：压缩策略从声明面注入（默认 fail-closed）；L3 另须摘要器就位 */
     compress_config_t cfg = {
-        .max_tool_tokens = COMPRESS_DEFAULT_MAX_TOOL_TOKENS,
-        .max_turns = COMPRESS_DEFAULT_MAX_TURNS,
+        .max_tool_tokens = max_tool,
+        .max_turns = max_turns,
         .l1_enabled = g_config.compress_l1_enabled,
         .l2_enabled = g_config.compress_l2_enabled,
-        .dedup = 1,
+        .dedup = dedup,
         .gate = {
             .grayscale_enabled = g_config.compress_gate_grayscale,
             .acr = g_config.compress_gate_acr,
