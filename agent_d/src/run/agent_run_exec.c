@@ -28,6 +28,7 @@
 #include "err_class.h"
 #include "error.h"
 #include "platform.h"
+#include "safe_utf8.h"
 #include "svc_logger.h"
 #include "svc_model_defaults.h"
 
@@ -168,6 +169,8 @@ static void run_announce(run_ctx_t *c)
 {
     char pbuf[520];
     AIRY_STRNCPY_TERM(pbuf, c->prompt, sizeof(pbuf));
+    /* 字节级截断可能切在多字节序列中间；回退到字符边界，避免整条 run_start 被 UTF-8 校验丢弃。 */
+    pbuf[utf8_prefix_len(pbuf, strlen(pbuf))] = '\0';
 
     cJSON *evt = cJSON_CreateObject();
     if (evt) {
