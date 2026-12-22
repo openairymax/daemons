@@ -14,6 +14,7 @@
  */
 
 #include "run/agent_run_engine.h"
+#include "run/agent_task_ledger.h"
 #include "run/agent_turn_ckpt.h"
 #include "agent_run_args.h"
 #include "agent_d_internal.h"
@@ -30,14 +31,6 @@
 #include <cjson/cJSON.h>
 
 #include <string.h>
-
-/* 续跑令牌必须对应检查点里仍处于 paused 的回合；任意非空字符串一律
- * 视为无效，避免伪造令牌绕过门禁或覆盖原始诉求。 */
-static int run_resume_bad(const run_args_t *a)
-{
-    return a->resume_token && a->resume_token[0] &&
-           agent_ckpt_token_paused(a->resume_token) != 1;
-}
 
 /* ---- run_stream 流式事件推送（M1-1d 协议先行） ---- */
 
@@ -72,28 +65,16 @@ static void rs_sink_emit(const char *type, cJSON *env, void *ud)
     AIRY_FREE(frame);
 }
 
-/* agent.run_stream 请求处理：解析 params -> 引擎（带事件 sink 流式推送）。 */
+static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
+                               const agent_run_event_sink_t *sink);
+
+/* agent.run_stream 请求处理：与 task.submit_stream 走同一门禁主流程。
+ * 旧入口不得绕过模式裁决/GCCP 门禁/判据门禁直入引擎。 */
 static void handle_run_stream(cJSON *params, int id, airy_sock_t client_fd)
 {
-    run_args_t a;
-    if (parse_run_args(params, id, client_fd, &a) != 0)
-        return;
-    if (run_resume_bad(&a)) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INVALID_PARAMS,
-                           "Invalid params: resume_token is not resumable", id);
-        return;
-    }
-
     rs_sink_ctx_t sink_ctx = {client_fd, 0};
     agent_run_event_sink_t sink = {rs_sink_emit, &sink_ctx};
-
-    cJSON *result = NULL;
-    int rc = agent_run_start(a.prompt, a.model, a.history, a.gccp_answers, a.agent_spec,
-                               a.agent_file, a.session_id, a.rounds, a.resume_token, NULL,
-                               &sink, &result);
-    if (result)
-        cJSON_Delete(result);
-    (void)rc;
+    task_submit_common(params, id, client_fd, &sink);
     /* 流式帧已逐条推送；连接关闭即 EOF，客户端 daemon_rpc_call_stream 据此收尾。 */
 }
 
@@ -146,23 +127,11 @@ static void run_send_cancel(airy_sock_t fd, int id, const cJSON *result)
 
 static void task_finish_sync(airy_sock_t fd, int id, int rc, cJSON *result);
 
-/* agent.run 请求处理：解析 params -> 引擎 -> 组装响应。 */
+/* agent.run 请求处理：旧直连接口保留兼容，但必须与 task.submit 走同一
+ * 门禁主流程（模式裁决 / GCCP / 判据），不得绕过直接起引擎。 */
 static void handle_run(cJSON *params, int id, airy_sock_t client_fd)
 {
-    run_args_t a;
-    if (parse_run_args(params, id, client_fd, &a) != 0)
-        return;
-    if (run_resume_bad(&a)) {
-        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INVALID_PARAMS,
-                           "Invalid params: resume_token is not resumable", id);
-        return;
-    }
-
-    cJSON *result = NULL;
-    int rc = agent_run_start(a.prompt, a.model, a.history, a.gccp_answers, a.agent_spec,
-                               a.agent_file, a.session_id, a.rounds, a.resume_token, NULL,
-                               NULL, &result);
-    task_finish_sync(client_fd, id, rc, result);
+    task_submit_common(params, id, client_fd, NULL);
 }
 
 /* ---- task.submit / task.submit_stream：统一任务编排入口（C-15） ---- */
@@ -205,7 +174,14 @@ static void task_emit_fail(const agent_run_event_sink_t *sink, const char *msg)
 static int task_decide_mode(task_args_t *a, agent_run_task_meta_t *meta, int id, airy_sock_t fd,
                             const agent_run_event_sink_t *sink)
 {
-    if (atk_decide_mode(a->goal, a->declared_mode, meta->mode, sizeof(meta->mode),
+    /* 续跑请求可以只带令牌（原始诉求在检查点里），此时没有 goal 可跑规则；
+     * 暂停的回合属于任务执行链，按 task 模式恢复。 */
+    const char *declared = a->declared_mode;
+    if ((!declared || !declared[0]) && (!a->goal || !a->goal[0]) &&
+        a->resume_token && a->resume_token[0] &&
+        agent_ckpt_token_paused(a->resume_token) == 1)
+        declared = AGENT_TASK_MODE_TASK;
+    if (atk_decide_mode(a->goal, declared, meta->mode, sizeof(meta->mode),
                         meta->mode_reason, sizeof(meta->mode_reason)) != 0) {
         AIRY_FREE(a->gccp_owned);
         AIRY_FREE(a->criteria_owned);
@@ -280,6 +256,17 @@ static void task_finish_sync(airy_sock_t fd, int id, int rc, cJSON *result)
     JSONRPC_SEND_SUCCESS(fd, result, id);
 }
 
+/* 门禁拒绝也必须落任务账本：否则同一 task_id 在看板/审计里无记录，
+ * 客户端无法区分「被门禁拦住」与「请求丢失」。best effort 写盘。 */
+static void task_record_gate_reject(const agent_run_task_meta_t *meta, const task_args_t *a,
+                                    const char *status)
+{
+    ledger_plan(meta->task_id, meta->plan_id, a->goal ? a->goal : "",
+                meta->success_criteria);
+    ledger_progress(meta->task_id, meta->plan_id, "submitted", status);
+    ledger_issue(meta->task_id, 0, status);
+}
+
 /* 同步/流式共用主流程：裁决模式 -> GCCP 门禁 -> 引擎执行。
  * 未确认的 task 在门禁处直接返回 needs_intent，绝不触达引擎与工具。 */
 static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
@@ -324,6 +311,7 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
      * 续跑不再重复门禁：暂停前已确认，令牌本身即门禁通过凭证。 */
     if (!task_is_resume(&a) && !gate_allows(meta.mode, meta.gccp_confirmed)) {
         cJSON *ni = need_intent(&meta, missing, missing_count);
+        task_record_gate_reject(&meta, &a, "needs_intent");
         AIRY_FREE(a.gccp_owned);
         AIRY_FREE(a.criteria_owned);
         task_send_notice(id, fd, sink, meta.task_id, ni);
@@ -336,6 +324,7 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
     if (task_needs_criteria(&a, &meta)) {
         cJSON *nc = need_criteria_of(
             &meta, "task mode requires at least one valid success criterion");
+        task_record_gate_reject(&meta, &a, "needs_criteria");
         AIRY_FREE(a.gccp_owned);
         AIRY_FREE(a.criteria_owned);
         task_send_notice(id, fd, sink, meta.task_id, nc);
