@@ -37,7 +37,7 @@ static int cache_ns_arg(cJSON *params, const char **out)
 }
 
 /* 方法模式匹配：支持 '*' 任意串与 '?' 单字符。 */
-static int cache_pattern_match(const char *pat, const char *str)
+static int cache_pat_match(const char *pat, const char *str)
 {
     while (*pat) {
         if (*pat == '*') {
@@ -46,7 +46,7 @@ static int cache_pattern_match(const char *pat, const char *str)
             if (!*pat)
                 return 1;
             do {
-                if (cache_pattern_match(pat, str))
+                if (cache_pat_match(pat, str))
                     return 1;
             } while (*str++);
             return 0;
@@ -65,17 +65,17 @@ static int cache_pattern_match(const char *pat, const char *str)
 
 /* cacheable_mask / cacheable_exclude 方法级准入门禁（fail-closed）：
  * 必须先命中白名单任一模式，且不得命中黑名单任一模式。 */
-static const char *cache_method_arg(cJSON *params)
+static const char *cache_meth_arg(cJSON *params)
 {
     cJSON *m = cJSON_GetObjectItem(params, "method");
     return (cJSON_IsString(m) && m->valuestring) ? m->valuestring : "";
 }
 
-static int cache_method_allowed(const char *method)
+static int cache_meth_ok(const char *method)
 {
     int masked = 0;
     for (int i = 0; i < g_config.cacheable_mask_count; i++) {
-        if (cache_pattern_match(g_config.cacheable_mask[i], method)) {
+        if (cache_pat_match(g_config.cacheable_mask[i], method)) {
             masked = 1;
             break;
         }
@@ -83,7 +83,7 @@ static int cache_method_allowed(const char *method)
     if (!masked)
         return 0;
     for (int i = 0; i < g_config.cacheable_exclude_count; i++) {
-        if (cache_pattern_match(g_config.cacheable_exclude[i], method))
+        if (cache_pat_match(g_config.cacheable_exclude[i], method))
             return 0;
     }
     return 1;
@@ -123,7 +123,7 @@ void handle_cache_put(cJSON *params, int id, airy_sock_t client_fd)
         return;
     }
 
-    if (!cache_method_allowed(cache_method_arg(params))) {
+    if (!cache_meth_ok(cache_meth_arg(params))) {
         cJSON *result = cJSON_CreateObject();
         cJSON_AddBoolToObject(result, "ok", 0);
         cJSON_AddBoolToObject(result, "cached", 0);
@@ -165,7 +165,7 @@ static void send_cache_miss(airy_sock_t client_fd, int id)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-static void send_cache_get_result(const char *cache_id, const char *response, int hit, double score,
+static void cache_get_reply(const char *cache_id, const char *response, int hit, double score,
                                   airy_sock_t client_fd, int id)
 {
     cJSON *result = cJSON_CreateObject();
@@ -195,7 +195,7 @@ void handle_cache_get(cJSON *params, int id, airy_sock_t client_fd)
         return;
     }
 
-    if (!cache_method_allowed(cache_method_arg(params))) {
+    if (!cache_meth_ok(cache_meth_arg(params))) {
         send_cache_miss(client_fd, id);
         return;
     }
@@ -213,7 +213,7 @@ void handle_cache_get(cJSON *params, int id, airy_sock_t client_fd)
         return;
     }
 
-    send_cache_get_result(cache_id, response, hit, score, client_fd, id);
+    cache_get_reply(cache_id, response, hit, score, client_fd, id);
     AIRY_FREE(cache_id);
     AIRY_FREE(response);
 }

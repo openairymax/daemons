@@ -80,7 +80,7 @@ DAEMON_RPC_SHELL(compress, handle_compress)
  * fail-closed 初值。 */
 
 /* 方法模式表：缺省保持默认；显式数组整表替换（空数组=拒绝全部）。 */
-static void cfg_pattern_table(cJSON *arr, char (*dst)[MEM_CACHE_PATTERN_LEN], int *count)
+static void cfg_pat_table(cJSON *arr, char (*dst)[MEM_CACHE_PATTERN_LEN], int *count)
 {
     if (!cJSON_IsArray(arr))
         return;
@@ -124,9 +124,9 @@ static void cfg_cache(const cJSON *root)
     if (!cJSON_IsObject(c))
         return;
     cfg_cache_tune(c);
-    cfg_pattern_table(cJSON_GetObjectItem(c, "cacheable_mask"), g_config.cacheable_mask,
+    cfg_pat_table(cJSON_GetObjectItem(c, "cacheable_mask"), g_config.cacheable_mask,
                       &g_config.cacheable_mask_count);
-    cfg_pattern_table(cJSON_GetObjectItem(c, "cacheable_exclude"), g_config.cacheable_exclude,
+    cfg_pat_table(cJSON_GetObjectItem(c, "cacheable_exclude"), g_config.cacheable_exclude,
                       &g_config.cacheable_exclude_count);
 }
 
