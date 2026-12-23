@@ -755,7 +755,7 @@ static void models_add_unique(save_req_t *r, const char *m)
     r->models[r->mn++] = m;
 }
 
-static void collect_models(const cJSON *config, save_req_t *r)
+static void collect_config_models(const cJSON *config, save_req_t *r)
 {
     const char *m0 = jstr(config, "model");
     if (m0 && m0[0])
@@ -797,7 +797,7 @@ static int parse_save_req(const cJSON *config, save_req_t *r, char *err, size_t 
     rc = parse_connection(config, r, err, cap);
     if (rc != 0)
         return rc;
-    collect_models(config, r);
+    collect_config_models(config, r);
     return validate_models(r, err, cap);
 }
 
