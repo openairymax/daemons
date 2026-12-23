@@ -119,7 +119,7 @@ static int base_url_norm(const char *in, char *out, size_t cap)
         --n;
     if (n == 0 || n >= cap)
         return -1;
-    memcpy(out, in, n);
+    AIRY_MEMCPY(out, in, n);
     out[n] = '\0';
     return 0;
 }
@@ -267,10 +267,10 @@ static int env_line_matches(const char *p, size_t llen, const char *key, size_t 
 static void env_write_kv(char *out, size_t *olen, const char *key, size_t klen, const char *val,
                          size_t vlen)
 {
-    memcpy(out + *olen, key, klen);
+    AIRY_MEMCPY(out + *olen, key, klen);
     *olen += klen;
     out[(*olen)++] = '=';
-    memcpy(out + *olen, val, vlen);
+    AIRY_MEMCPY(out + *olen, val, vlen);
     *olen += vlen;
     out[(*olen)++] = '\n';
 }
@@ -288,7 +288,7 @@ static int secrets_rewrite(const char *old, size_t old_len, const char *key, con
         const char *nl = (const char *)memchr(p, '\n', (size_t)(end - p));
         size_t llen = nl ? (size_t)(nl - p) + 1 : (size_t)(end - p);
         if (!env_line_matches(p, llen, key, klen)) {
-            memcpy(out + olen, p, llen);
+            AIRY_MEMCPY(out + olen, p, llen);
             olen += llen;
         } else if (val && !replaced) {
             env_write_kv(out, &olen, key, klen, val, vlen);
@@ -354,7 +354,7 @@ static int store_write(const char *path, cJSON *doc)
         AIRY_FREE(dump);
         return AIRY_ERR_OUT_OF_MEMORY;
     }
-    memcpy(with_nl, dump, len);
+    AIRY_MEMCPY(with_nl, dump, len);
     with_nl[len] = '\n';
     with_nl[len + 1] = '\0';
     AIRY_FREE(dump);
@@ -418,8 +418,8 @@ static void entry_attach_env(provider_config_t *out, const char *env)
     char *k = (char *)AIRY_MALLOC(el + 5);
     if (!k)
         return;
-    memcpy(k, "env:", 4);
-    memcpy(k + 4, env, el + 1);
+    AIRY_MEMCPY(k, "env:", 4);
+    AIRY_MEMCPY(k + 4, env, el + 1);
     out->api_key = k;
 }
 
@@ -448,7 +448,7 @@ static int entry_to_prov(const cJSON *it, provider_config_t *out)
 {
     if (!it || !out)
         return -1;
-    memset(out, 0, sizeof(*out));
+    AIRY_MEMSET(out, 0, sizeof(*out));
     const char *name = jstr(it, "id");
     if (!name || !name[0])
         name = jstr(it, "name");
@@ -480,7 +480,7 @@ static void filter_tombstones(provider_config_t *provs, size_t *n, cJSON *del)
         }
         if (keep != i) {
             provs[keep] = provs[i];
-            memset(&provs[i], 0, sizeof(provs[i]));
+            AIRY_MEMSET(&provs[i], 0, sizeof(provs[i]));
         }
         ++keep;
     }
@@ -610,7 +610,7 @@ static int reg_collect_cb(const provider_t *prov, void *ud)
 
 static int collect_models(const char *target, cJSON *ent, reg_collect_t *out)
 {
-    memset(out, 0, sizeof(*out));
+    AIRY_MEMSET(out, 0, sizeof(*out));
     out->target = target;
     if (ent && cJSON_IsObject(ent)) {
         cJSON *ms = cJSON_GetObjectItem(ent, "models");
@@ -790,7 +790,7 @@ static int validate_models(save_req_t *r, char *err, size_t cap)
 
 static int parse_save_req(const cJSON *config, save_req_t *r, char *err, size_t cap)
 {
-    memset(r, 0, sizeof(*r));
+    AIRY_MEMSET(r, 0, sizeof(*r));
     int rc = parse_identity(config, r, err, cap);
     if (rc != 0)
         return rc;
@@ -887,7 +887,7 @@ static int save_open_store(save_ctx_t *c, char *err, size_t cap)
 
 static int save_prepare(const cJSON *config, save_ctx_t *c, char *err, size_t cap)
 {
-    memset(c, 0, sizeof(*c));
+    AIRY_MEMSET(c, 0, sizeof(*c));
     c->idx = -1;
     int rc = parse_save_req(config, &c->req, err, cap);
     if (rc != 0)
@@ -1068,7 +1068,7 @@ static void resolve_target_registry(const llm_service_t *svc, const char *provid
     if (!svc->registry)
         return;
     reg_collect_t tmp;
-    memset(&tmp, 0, sizeof(tmp));
+    AIRY_MEMSET(&tmp, 0, sizeof(tmp));
     tmp.target = provider_id;
     provider_reg_walk(svc->registry, reg_collect_cb, &tmp);
     if (tmp.found) {
@@ -1100,7 +1100,7 @@ static void collect_delete_refs(const llm_service_t *svc, cJSON *providers, cons
     if (!svc->registry)
         return;
     reg_collect_t rr;
-    memset(&rr, 0, sizeof(rr));
+    AIRY_MEMSET(&rr, 0, sizeof(rr));
     rr.target = target;
     provider_reg_walk(svc->registry, reg_collect_cb, &rr);
     for (size_t i = 0; i < rr.n && refs->n < PROV_MAX_MODELS; ++i) {
