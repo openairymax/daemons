@@ -79,13 +79,26 @@ DAEMON_RPC_SHELL(compress, handle_compress)
  * max_records 与 B5 门禁/模型从根对象自持提取，缺省字段保持
  * fail-closed 初值。 */
 
-/* "cache" 段（13-semantic-cache-context-ledger.md §5）：越界值保持默认，
- * 避免非法声明把缓存容量/阈值打坏。 */
-static void cfg_cache(const cJSON *root)
+/* 方法模式表：缺省保持默认；显式数组整表替换（空数组=拒绝全部）。 */
+static void cfg_pattern_table(cJSON *arr, char (*dst)[MEM_CACHE_PATTERN_LEN], int *count)
 {
-    cJSON *c = cJSON_GetObjectItem(root, "cache");
-    if (!cJSON_IsObject(c))
+    if (!cJSON_IsArray(arr))
         return;
+    *count = 0;
+    cJSON *it = NULL;
+    cJSON_ArrayForEach(it, arr) {
+        if (*count >= MEM_CACHE_PATTERN_MAX)
+            break;
+        if (!cJSON_IsString(it) || !it->valuestring || !it->valuestring[0] ||
+            strlen(it->valuestring) >= MEM_CACHE_PATTERN_LEN)
+            continue;
+        AIRY_STRNCPY_TERM(dst[*count], it->valuestring, MEM_CACHE_PATTERN_LEN);
+        (*count)++;
+    }
+}
+
+static void cfg_cache_tune(const cJSON *c)
+{
     cJSON *v = cJSON_GetObjectItem(c, "enabled");
     if (cJSON_IsBool(v))
         g_config.cache_enabled = cJSON_IsTrue(v) ? 1 : 0;
@@ -101,39 +114,20 @@ static void cfg_cache(const cJSON *root)
     v = cJSON_GetObjectItem(c, "default_ttl_ms");
     if (cJSON_IsNumber(v) && v->valuedouble >= 0.0)
         g_config.cache_ttl_ms = (uint64_t)v->valuedouble;
-    /* 方法模式表：缺省保持默认；显式数组整表替换（空数组=拒绝全部）。 */
-    cJSON *mask = cJSON_GetObjectItem(c, "cacheable_mask");
-    if (cJSON_IsArray(mask)) {
-        g_config.cacheable_mask_count = 0;
-        cJSON *it = NULL;
-        cJSON_ArrayForEach(it, mask) {
-            if (g_config.cacheable_mask_count >= MEM_CACHE_PATTERN_MAX)
-                break;
-            if (!cJSON_IsString(it) || !it->valuestring || !it->valuestring[0] ||
-                strlen(it->valuestring) >= MEM_CACHE_PATTERN_LEN)
-                continue;
-            AIRY_STRNCPY_TERM(
-                g_config.cacheable_mask[g_config.cacheable_mask_count],
-                it->valuestring, MEM_CACHE_PATTERN_LEN);
-            g_config.cacheable_mask_count++;
-        }
-    }
-    cJSON *excl = cJSON_GetObjectItem(c, "cacheable_exclude");
-    if (cJSON_IsArray(excl)) {
-        g_config.cacheable_exclude_count = 0;
-        cJSON *it = NULL;
-        cJSON_ArrayForEach(it, excl) {
-            if (g_config.cacheable_exclude_count >= MEM_CACHE_PATTERN_MAX)
-                break;
-            if (!cJSON_IsString(it) || !it->valuestring || !it->valuestring[0] ||
-                strlen(it->valuestring) >= MEM_CACHE_PATTERN_LEN)
-                continue;
-            AIRY_STRNCPY_TERM(
-                g_config.cacheable_exclude[g_config.cacheable_exclude_count],
-                it->valuestring, MEM_CACHE_PATTERN_LEN);
-            g_config.cacheable_exclude_count++;
-        }
-    }
+}
+
+/* "cache" 段（13-semantic-cache-context-ledger.md §5）：越界值保持默认，
+ * 避免非法声明把缓存容量/阈值打坏。 */
+static void cfg_cache(const cJSON *root)
+{
+    cJSON *c = cJSON_GetObjectItem(root, "cache");
+    if (!cJSON_IsObject(c))
+        return;
+    cfg_cache_tune(c);
+    cfg_pattern_table(cJSON_GetObjectItem(c, "cacheable_mask"), g_config.cacheable_mask,
+                      &g_config.cacheable_mask_count);
+    cfg_pattern_table(cJSON_GetObjectItem(c, "cacheable_exclude"), g_config.cacheable_exclude,
+                      &g_config.cacheable_exclude_count);
 }
 
 /* "ledger" 段（同上 §5）：预算与告警比例越界保持默认。 */

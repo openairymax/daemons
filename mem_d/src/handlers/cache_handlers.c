@@ -156,6 +156,29 @@ void handle_cache_put(cJSON *params, int id, airy_sock_t client_fd)
 
 /* ── mem.cache_get ───────────────────────────────────────────────────── */
 
+static void send_cache_miss(airy_sock_t client_fd, int id)
+{
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "hit", 0);
+    cJSON_AddBoolToObject(result, "cache_hit", 0);
+    cJSON_AddNumberToObject(result, "score", 0);
+    JSONRPC_SEND_SUCCESS(client_fd, result, id);
+}
+
+static void send_cache_get_result(const char *cache_id, const char *response, int hit, double score,
+                                  airy_sock_t client_fd, int id)
+{
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddBoolToObject(result, "hit", hit ? 1 : 0);
+    cJSON_AddBoolToObject(result, "cache_hit", hit ? 1 : 0);
+    cJSON_AddNumberToObject(result, "score", score);
+    if (hit && response)
+        cJSON_AddStringToObject(result, "response", response);
+    if (hit && cache_id)
+        cJSON_AddStringToObject(result, "cache_id", cache_id);
+    JSONRPC_SEND_SUCCESS(client_fd, result, id);
+}
+
 void handle_cache_get(cJSON *params, int id, airy_sock_t client_fd)
 {
     cJSON *text = cJSON_GetObjectItem(params, "text");
@@ -173,11 +196,7 @@ void handle_cache_get(cJSON *params, int id, airy_sock_t client_fd)
     }
 
     if (!cache_method_allowed(cache_method_arg(params))) {
-        cJSON *result = cJSON_CreateObject();
-        cJSON_AddBoolToObject(result, "hit", 0);
-        cJSON_AddBoolToObject(result, "cache_hit", 0);
-        cJSON_AddNumberToObject(result, "score", 0);
-        JSONRPC_SEND_SUCCESS(client_fd, result, id);
+        send_cache_miss(client_fd, id);
         return;
     }
 
@@ -194,15 +213,7 @@ void handle_cache_get(cJSON *params, int id, airy_sock_t client_fd)
         return;
     }
 
-    cJSON *result = cJSON_CreateObject();
-    cJSON_AddBoolToObject(result, "hit", hit ? 1 : 0);
-    cJSON_AddBoolToObject(result, "cache_hit", hit ? 1 : 0);
-    cJSON_AddNumberToObject(result, "score", score);
-    if (hit && response)
-        cJSON_AddStringToObject(result, "response", response);
-    if (hit && cache_id)
-        cJSON_AddStringToObject(result, "cache_id", cache_id);
-    JSONRPC_SEND_SUCCESS(client_fd, result, id);
+    send_cache_get_result(cache_id, response, hit, score, client_fd, id);
     AIRY_FREE(cache_id);
     AIRY_FREE(response);
 }

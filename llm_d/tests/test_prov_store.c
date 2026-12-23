@@ -113,15 +113,12 @@ static const char kCfg[] = "global:\n"
                            "    provider: psolo\n"
                            "    base_url: http://127.0.0.1:9/v1\n";
 
-int main(void)
+static int setup_env(char *cfg_dir, size_t cfg_cap)
 {
-    printf("running desktop provider store (g7) regression\n");
-
     snprintf(g_root, sizeof(g_root), "/tmp/airy_llm_provstore_%ld", (long)getpid());
     if (mkdir(g_root, 0700) != 0)
         return 1;
-    char cfg_dir[256];
-    snprintf(cfg_dir, sizeof(cfg_dir), "%s/config", g_root);
+    snprintf(cfg_dir, cfg_cap, "%s/config", g_root);
     if (mkdir(cfg_dir, 0700) != 0)
         return 1;
     setenv("AIRY_HOME", g_root, 1);
@@ -129,9 +126,169 @@ int main(void)
     snprintf(g_cfg, sizeof(g_cfg), "%s/model.yaml", cfg_dir);
     snprintf(g_store, sizeof(g_store), "%s/llm_providers.json", cfg_dir);
     snprintf(g_secrets, sizeof(g_secrets), "%s/secrets.env", cfg_dir);
-    if (put_file(g_cfg, kCfg) != 0)
-        return 1;
+    return put_file(g_cfg, kCfg);
+}
 
+static void check_saved_store(void)
+{
+    const char *txt = slurp(g_store);
+    cJSON *doc = cJSON_Parse(txt);
+    cJSON *parr = doc ? cJSON_GetObjectItem(doc, "providers") : NULL;
+    cJSON *e0 = parr && cJSON_IsArray(parr) ? cJSON_GetArrayItem(parr, 0) : NULL;
+    cJSON *eid_it = e0 ? cJSON_GetObjectItem(e0, "id") : NULL;
+    const char *eid = cJSON_IsString(eid_it) ? eid_it->valuestring : NULL;
+    check_str("store.has_pb", eid, "pb");
+    cJSON_Delete(doc);
+    check_has("store.has_env_ref", txt, "AIRY_DESKTOP_PB_");
+    check_int("store.no_plaintext_key", txt && strstr(txt, "sk-test-1234") ? 1 : 0, 0);
+    const char *sec = slurp(g_secrets);
+    check_has("secrets.has_key", sec, "AIRY_DESKTOP_PB_");
+    check_has("secrets.has_value", sec, "sk-test-1234");
+    struct stat st;
+    check_int("secrets.stat", stat(g_secrets, &st), 0);
+    check_int("secrets.mode0600", (int)(st.st_mode & 0777), 0600);
+}
+
+static void test_save_initial(llm_service_t *svc, char *err, size_t ecap, char **out)
+{
+    cJSON *c = provider_req("pb", "openai", "https://example.invalid/v1/", "beta", "sk-test-1234");
+    int rc = llm_prov_store_save(svc, c, out, err, ecap);
+    cJSON_Delete(c);
+    check_int("save.rc", rc, 0);
+    if (rc != 0)
+        printf("    save.err=%s\n", err);
+    check_has("save.result", *out, "\"saved\":true");
+    check_has("save.result_id", *out, "\"id\":\"pb\"");
+    check_has("save.normalized_url", *out, "https://example.invalid/v1\"");
+    free(*out);
+    *out = NULL;
+    check_int("save.registry_beta",
+              provider_registry_find(svc->registry, "beta") != NULL ? 1 : 0, 1);
+    const provider_t *p = provider_registry_find(svc->registry, "beta");
+    check_int("save.owner_pb", (p && p->name && strcmp(p->name, "pb") == 0) ? 1 : 0, 1);
+    char *lj = llm_service_list_models(svc);
+    check_has("save.list_beta", lj ? lj : "", "\"beta\"");
+    free(lj);
+    check_saved_store();
+}
+
+static void test_update(llm_service_t *svc, char *err, size_t ecap, char **out)
+{
+    cJSON *c = provider_req("pb", "openai", "https://example.invalid/v1", "beta", NULL);
+    cJSON_AddItemToArray(cJSON_AddArrayToObject(c, "models"), cJSON_CreateString("beta2"));
+    int rc = llm_prov_store_save(svc, c, out, err, ecap);
+    cJSON_Delete(c);
+    check_int("update.rc", rc, 0);
+    if (rc != 0)
+        printf("    update.err=%s\n", err);
+    free(*out);
+    *out = NULL;
+    check_int("update.registry_beta2",
+              provider_registry_find(svc->registry, "beta2") != NULL ? 1 : 0, 1);
+    const char *sec = slurp(g_secrets);
+    check_has("update.secret_kept", sec, "sk-test-1234");
+}
+
+static void test_invalid_args(llm_service_t *svc, char *err, size_t ecap, char **out)
+{
+    cJSON *c = provider_req("bad/id", "openai", "https://example.invalid/v1", "m-bad", "sk-1");
+    int rc = llm_prov_store_save(svc, c, out, err, ecap);
+    cJSON_Delete(c);
+    check_int("invalid.id_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
+    check_has("invalid.id_reason", err, "provider id");
+
+    c = provider_req("pc", "openai", "ftp://example.invalid/v1", "m-url", "sk-2");
+    rc = llm_prov_store_save(svc, c, out, err, ecap);
+    cJSON_Delete(c);
+    check_int("invalid.url_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
+
+    c = provider_req("pc", "openai", "https://example.invalid/v1", "m-nokey", NULL);
+    rc = llm_prov_store_save(svc, c, out, err, ecap);
+    cJSON_Delete(c);
+    check_int("invalid.nokey_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
+    check_has("invalid.nokey_reason", err, "apiKey is required");
+
+    c = provider_req("pc", "openai", "https://example.invalid/v1", "alpha", "sk-3");
+    rc = llm_prov_store_save(svc, c, out, err, ecap);
+    cJSON_Delete(c);
+    check_int("invalid.dup_model_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
+    check_has("invalid.dup_model_reason", err, "already served");
+}
+
+static void test_delete_flow(llm_service_t *svc, char *err, size_t ecap, char **out)
+{
+    int rc = llm_slots_set(svc, "t1f", "beta", err, ecap);
+    check_int("slot.set", rc, 0);
+    if (rc != 0)
+        printf("    slot.err=%s\n", err);
+    rc = llm_prov_store_delete(svc, "pb", out, err, ecap);
+    check_int("delete.in_use_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
+    check_has("delete.in_use_reason", err, "in use by slot t1f");
+    check_int("delete.in_use_still",
+              provider_registry_find(svc->registry, "beta") != NULL ? 1 : 0, 1);
+    rc = llm_slots_set(svc, "t1f", "alpha", err, ecap);
+    check_int("slot.clear", rc, 0);
+
+    rc = llm_prov_store_delete(svc, "pb", out, err, ecap);
+    check_int("delete.rc", rc, 0);
+    if (rc != 0)
+        printf("    delete.err=%s\n", err);
+    check_has("delete.result", *out, "\"deleted\":true");
+    check_has("delete.result_id", *out, "\"provider_id\":\"pb\"");
+    free(*out);
+    *out = NULL;
+    check_int("delete.registry_gone",
+              provider_registry_find(svc->registry, "beta") == NULL ? 1 : 0, 1);
+    const char *sec = slurp(g_secrets);
+    check_int("delete.secret_removed", sec && strstr(sec, "sk-test-1234") ? 1 : 0, 0);
+    const char *txt = slurp(g_store);
+    check_has("delete.tombstone", txt, "\"deleted\"");
+    check_has("delete.tombstone_pb", txt, "\"pb\"");
+
+    rc = llm_prov_store_delete(svc, "pa", out, err, ecap);
+    check_int("delete.default_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
+    check_has("delete.default_reason", err, "default_model");
+
+    rc = llm_prov_store_delete(svc, "model-solo", out, err, ecap);
+    check_int("delete.listid_rc", rc, 0);
+    if (rc != 0)
+        printf("    delete.listid.err=%s\n", err);
+    check_has("delete.listid_target", *out, "\"provider_id\":\"psolo\"");
+    free(*out);
+    *out = NULL;
+    check_int("delete.solo_gone",
+              provider_registry_find(svc->registry, "solo") == NULL ? 1 : 0, 1);
+}
+
+static void test_restart(void)
+{
+    llm_service_t *svc2 = llm_service_create(g_cfg);
+    if (!svc2) {
+        printf("    FAIL: service recreate returned NULL\n");
+        check_int("restart.create", 1, 0);
+        return;
+    }
+    check_int("restart.alpha_kept",
+              provider_registry_find(svc2->registry, "alpha") != NULL ? 1 : 0, 1);
+    check_int("restart.psolo_tombstoned",
+              provider_registry_find(svc2->registry, "solo") == NULL ? 1 : 0, 1);
+    check_int("restart.pb_gone",
+              provider_registry_find(svc2->registry, "beta") == NULL ? 1 : 0, 1);
+    char *lj = llm_service_list_models(svc2);
+    check_has("restart.list_alpha", lj ? lj : "", "\"alpha\"");
+    check_int("restart.list_no_solo", lj && strstr(lj, "\"solo\"") ? 1 : 0, 0);
+    check_int("restart.list_no_beta", lj && strstr(lj, "\"beta\"") ? 1 : 0, 0);
+    free(lj);
+    llm_service_destroy(svc2);
+}
+
+int main(void)
+{
+    printf("running desktop provider store (g7) regression\n");
+
+    char cfg_dir[256];
+    if (setup_env(cfg_dir, sizeof(cfg_dir)) != 0)
+        return 1;
     llm_service_t *svc = llm_service_create(g_cfg);
     if (!svc) {
         printf("    FAIL: service create returned NULL\n");
@@ -140,159 +297,12 @@ int main(void)
 
     char err[256];
     char *out = NULL;
-
-    /* 1) 保存 pb：落盘 + secrets 0600 + 热重载注册 beta/beta2。 */
-    cJSON *c = provider_req("pb", "openai", "https://example.invalid/v1/", "beta", "sk-test-1234");
-    int rc = llm_prov_store_save(svc, c, &out, err, sizeof(err));
-    cJSON_Delete(c);
-    check_int("save.rc", rc, 0);
-    if (rc != 0)
-        printf("    save.err=%s\n", err);
-    check_has("save.result", out, "\"saved\":true");
-    check_has("save.result_id", out, "\"id\":\"pb\"");
-    check_has("save.normalized_url", out, "https://example.invalid/v1\"");
-    free(out);
-    out = NULL;
-    check_int("save.registry_beta",
-              provider_registry_find(svc->registry, "beta") != NULL ? 1 : 0, 1);
-    {
-        const provider_t *p = provider_registry_find(svc->registry, "beta");
-        check_int("save.owner_pb", (p && p->name && strcmp(p->name, "pb") == 0) ? 1 : 0, 1);
-    }
-    {
-        char *lj = llm_service_list_models(svc);
-        check_has("save.list_beta", lj ? lj : "", "\"beta\"");
-        free(lj);
-    }
-    {
-        const char *txt = slurp(g_store);
-        cJSON *doc = cJSON_Parse(txt);
-        cJSON *parr = doc ? cJSON_GetObjectItem(doc, "providers") : NULL;
-        cJSON *e0 = parr && cJSON_IsArray(parr) ? cJSON_GetArrayItem(parr, 0) : NULL;
-        cJSON *eid_it = e0 ? cJSON_GetObjectItem(e0, "id") : NULL;
-        const char *eid = cJSON_IsString(eid_it) ? eid_it->valuestring : NULL;
-        check_str("store.has_pb", eid, "pb");
-        cJSON_Delete(doc);
-        check_has("store.has_env_ref", txt, "AIRY_DESKTOP_PB_");
-        check_int("store.no_plaintext_key", txt && strstr(txt, "sk-test-1234") ? 1 : 0, 0);
-        const char *sec = slurp(g_secrets);
-        check_has("secrets.has_key", sec, "AIRY_DESKTOP_PB_");
-        check_has("secrets.has_value", sec, "sk-test-1234");
-        struct stat st;
-        check_int("secrets.stat", stat(g_secrets, &st), 0);
-        check_int("secrets.mode0600", (int)(st.st_mode & 0777), 0600);
-    }
-
-    /* 2) 更新 pb：不带 apiKey 沿用旧 env，新增 models 数组条目。 */
-    c = provider_req("pb", "openai", "https://example.invalid/v1", "beta", NULL);
-    cJSON_AddItemToArray(cJSON_AddArrayToObject(c, "models"), cJSON_CreateString("beta2"));
-    rc = llm_prov_store_save(svc, c, &out, err, sizeof(err));
-    cJSON_Delete(c);
-    check_int("update.rc", rc, 0);
-    if (rc != 0)
-        printf("    update.err=%s\n", err);
-    free(out);
-    out = NULL;
-    check_int("update.registry_beta2",
-              provider_registry_find(svc->registry, "beta2") != NULL ? 1 : 0, 1);
-    {
-        const char *sec = slurp(g_secrets);
-        check_has("update.secret_kept", sec, "sk-test-1234");
-    }
-
-    /* 3) 非法参数拒绝且不破坏已保存状态。 */
-    c = provider_req("bad/id", "openai", "https://example.invalid/v1", "m-bad", "sk-1");
-    rc = llm_prov_store_save(svc, c, &out, err, sizeof(err));
-    cJSON_Delete(c);
-    check_int("invalid.id_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
-    check_has("invalid.id_reason", err, "provider id");
-
-    c = provider_req("pc", "openai", "ftp://example.invalid/v1", "m-url", "sk-2");
-    rc = llm_prov_store_save(svc, c, &out, err, sizeof(err));
-    cJSON_Delete(c);
-    check_int("invalid.url_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
-
-    c = provider_req("pc", "openai", "https://example.invalid/v1", "m-nokey", NULL);
-    rc = llm_prov_store_save(svc, c, &out, err, sizeof(err));
-    cJSON_Delete(c);
-    check_int("invalid.nokey_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
-    check_has("invalid.nokey_reason", err, "apiKey is required");
-
-    c = provider_req("pc", "openai", "https://example.invalid/v1", "alpha", "sk-3");
-    rc = llm_prov_store_save(svc, c, &out, err, sizeof(err));
-    cJSON_Delete(c);
-    check_int("invalid.dup_model_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
-    check_has("invalid.dup_model_reason", err, "already served");
-
-    /* 4) 槽位引用阻止删除；解除后可删。 */
-    rc = llm_slots_set(svc, "t1f", "beta", err, sizeof(err));
-    check_int("slot.set", rc, 0);
-    if (rc != 0)
-        printf("    slot.err=%s\n", err);
-    rc = llm_prov_store_delete(svc, "pb", &out, err, sizeof(err));
-    check_int("delete.in_use_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
-    check_has("delete.in_use_reason", err, "in use by slot t1f");
-    check_int("delete.in_use_still",
-              provider_registry_find(svc->registry, "beta") != NULL ? 1 : 0, 1);
-    rc = llm_slots_set(svc, "t1f", "alpha", err, sizeof(err));
-    check_int("slot.clear", rc, 0);
-
-    rc = llm_prov_store_delete(svc, "pb", &out, err, sizeof(err));
-    check_int("delete.rc", rc, 0);
-    if (rc != 0)
-        printf("    delete.err=%s\n", err);
-    check_has("delete.result", out, "\"deleted\":true");
-    check_has("delete.result_id", out, "\"provider_id\":\"pb\"");
-    free(out);
-    out = NULL;
-    check_int("delete.registry_gone",
-              provider_registry_find(svc->registry, "beta") == NULL ? 1 : 0, 1);
-    {
-        const char *sec = slurp(g_secrets);
-        check_int("delete.secret_removed",
-                  sec && strstr(sec, "sk-test-1234") ? 1 : 0, 0);
-        const char *txt = slurp(g_store);
-        check_has("delete.tombstone", txt, "\"deleted\"");
-        check_has("delete.tombstone_pb", txt, "\"pb\"");
-    }
-
-    /* 5) 默认模型引用阻止删除主配置 provider。 */
-    rc = llm_prov_store_delete(svc, "pa", &out, err, sizeof(err));
-    check_int("delete.default_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
-    check_has("delete.default_reason", err, "default_model");
-
-    /* 6) 桌面列表 id（model-<model>）映射到主配置 provider psolo，并写 tombstone。 */
-    rc = llm_prov_store_delete(svc, "model-solo", &out, err, sizeof(err));
-    check_int("delete.listid_rc", rc, 0);
-    if (rc != 0)
-        printf("    delete.listid.err=%s\n", err);
-    check_has("delete.listid_target", out, "\"provider_id\":\"psolo\"");
-    free(out);
-    out = NULL;
-    check_int("delete.solo_gone",
-              provider_registry_find(svc->registry, "solo") == NULL ? 1 : 0, 1);
-
-    /* 7) 重启服务：托管 tombstone 仍抑制主配置 psolo，pb 不复活。 */
+    test_save_initial(svc, err, sizeof(err), &out);
+    test_update(svc, err, sizeof(err), &out);
+    test_invalid_args(svc, err, sizeof(err), &out);
+    test_delete_flow(svc, err, sizeof(err), &out);
     llm_service_destroy(svc);
-    llm_service_t *svc2 = llm_service_create(g_cfg);
-    if (!svc2) {
-        printf("    FAIL: service recreate returned NULL\n");
-        return 1;
-    }
-    check_int("restart.alpha_kept",
-              provider_registry_find(svc2->registry, "alpha") != NULL ? 1 : 0, 1);
-    check_int("restart.psolo_tombstoned",
-              provider_registry_find(svc2->registry, "solo") == NULL ? 1 : 0, 1);
-    check_int("restart.pb_gone",
-              provider_registry_find(svc2->registry, "beta") == NULL ? 1 : 0, 1);
-    {
-        char *lj = llm_service_list_models(svc2);
-        check_has("restart.list_alpha", lj ? lj : "", "\"alpha\"");
-        check_int("restart.list_no_solo", lj && strstr(lj, "\"solo\"") ? 1 : 0, 0);
-        check_int("restart.list_no_beta", lj && strstr(lj, "\"beta\"") ? 1 : 0, 0);
-        free(lj);
-    }
-    llm_service_destroy(svc2);
+    test_restart();
 
     printf("  %d checks, %d failures\n", test_count, fail_count);
     if (fail_count == 0)
