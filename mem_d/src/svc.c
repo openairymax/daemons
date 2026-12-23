@@ -101,6 +101,39 @@ static void cfg_cache(const cJSON *root)
     v = cJSON_GetObjectItem(c, "default_ttl_ms");
     if (cJSON_IsNumber(v) && v->valuedouble >= 0.0)
         g_config.cache_ttl_ms = (uint64_t)v->valuedouble;
+    /* 方法模式表：缺省保持默认；显式数组整表替换（空数组=拒绝全部）。 */
+    cJSON *mask = cJSON_GetObjectItem(c, "cacheable_mask");
+    if (cJSON_IsArray(mask)) {
+        g_config.cacheable_mask_count = 0;
+        cJSON *it = NULL;
+        cJSON_ArrayForEach(it, mask) {
+            if (g_config.cacheable_mask_count >= MEM_CACHE_PATTERN_MAX)
+                break;
+            if (!cJSON_IsString(it) || !it->valuestring || !it->valuestring[0] ||
+                strlen(it->valuestring) >= MEM_CACHE_PATTERN_LEN)
+                continue;
+            AIRY_STRNCPY_TERM(
+                g_config.cacheable_mask[g_config.cacheable_mask_count],
+                it->valuestring, MEM_CACHE_PATTERN_LEN);
+            g_config.cacheable_mask_count++;
+        }
+    }
+    cJSON *excl = cJSON_GetObjectItem(c, "cacheable_exclude");
+    if (cJSON_IsArray(excl)) {
+        g_config.cacheable_exclude_count = 0;
+        cJSON *it = NULL;
+        cJSON_ArrayForEach(it, excl) {
+            if (g_config.cacheable_exclude_count >= MEM_CACHE_PATTERN_MAX)
+                break;
+            if (!cJSON_IsString(it) || !it->valuestring || !it->valuestring[0] ||
+                strlen(it->valuestring) >= MEM_CACHE_PATTERN_LEN)
+                continue;
+            AIRY_STRNCPY_TERM(
+                g_config.cacheable_exclude[g_config.cacheable_exclude_count],
+                it->valuestring, MEM_CACHE_PATTERN_LEN);
+            g_config.cacheable_exclude_count++;
+        }
+    }
 }
 
 /* "ledger" 段（同上 §5）：预算与告警比例越界保持默认。 */
@@ -180,6 +213,12 @@ static void load_daemon_config(const char *config_path)
     g_config.cache_max_entries = 4096;
     g_config.cache_max_bytes = 64UL * 1024 * 1024;
     g_config.cache_ttl_ms = 3600000ULL;
+    /* 方法模式默认值对齐文档 §5 示例：允许全部显式 cacheable 调用，
+     * 排除名含 secret 的方法。 */
+    g_config.cacheable_mask_count = 1;
+    AIRY_STRNCPY_TERM(g_config.cacheable_mask[0], "*", MEM_CACHE_PATTERN_LEN);
+    g_config.cacheable_exclude_count = 1;
+    AIRY_STRNCPY_TERM(g_config.cacheable_exclude[0], "*secret*", MEM_CACHE_PATTERN_LEN);
     g_config.ledger_enabled = 1;
     g_config.ledger_budget = 32768;
     g_config.ledger_warn_ratio = 0.8;

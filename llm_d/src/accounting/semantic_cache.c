@@ -79,6 +79,7 @@ int llm_semantic_cache_fetch(const char *text, const char *model, const char *ns
     cJSON_AddStringToObject(req, "text", text);
     cJSON_AddStringToObject(req, "model_id", model);
     cJSON_AddStringToObject(req, "cache_ns", cache_ns);
+    cJSON_AddStringToObject(req, "method", "llm.complete");
     char *params = cJSON_PrintUnformatted(req);
     cJSON_Delete(req);
     if (!params) {
@@ -131,6 +132,7 @@ void llm_semantic_cache_save(const char *text, const char *model, const char *ns
     cJSON_AddStringToObject(req, "response", resp_json);
     cJSON_AddStringToObject(req, "model_id", model);
     cJSON_AddStringToObject(req, "cache_ns", cache_ns);
+    cJSON_AddStringToObject(req, "method", "llm.complete");
     /* B5-3：仅在调用方按请求级声明（cacheable）通过准入门禁后才会到达此处，
      * 故显式声明可缓存。 */
     cJSON_AddBoolToObject(req, "cacheable", 1);

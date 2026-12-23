@@ -63,6 +63,9 @@ static void test_cache_put_admission(void)
     printf("  test_cache_put_admission...\n");
     g_cache = mem_cache_create(64, 0, 0, 0.85);
     assert(g_cache != NULL);
+    g_config.cacheable_mask_count = 1;
+    AIRY_STRNCPY_TERM(g_config.cacheable_mask[0], "*", MEM_CACHE_PATTERN_LEN);
+    g_config.cacheable_exclude_count = 0;
 
     int fds[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
@@ -353,6 +356,112 @@ static void test_compress_gate_snapshot(void)
     printf("    PASSED\n");
 }
 
+/* g8 / 13-semantic-cache-context-ledger.md §5：cacheable_mask 白名单与
+ * cacheable_exclude 黑名单按方法模式生效（写入拒入、读取按未命中）。 */
+static void test_cacheable_method_patterns(void)
+{
+    printf("  test_cacheable_method_patterns...\n");
+    g_cache = mem_cache_create(64, 0, 0, 0.85);
+    assert(g_cache != NULL);
+    g_config.cacheable_mask_count = 2;
+    AIRY_STRNCPY_TERM(g_config.cacheable_mask[0], "llm.*", MEM_CACHE_PATTERN_LEN);
+    AIRY_STRNCPY_TERM(g_config.cacheable_mask[1], "tool.search", MEM_CACHE_PATTERN_LEN);
+    g_config.cacheable_exclude_count = 1;
+    AIRY_STRNCPY_TERM(g_config.cacheable_exclude[0], "*secret*", MEM_CACHE_PATTERN_LEN);
+
+    int fds[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+
+    /* 白名单命中且未命中黑名单 → 正常写入 */
+    cJSON *params = cJSON_CreateObject();
+    cJSON_AddStringToObject(params, "cache_ns", "test");
+    cJSON_AddStringToObject(params, "text", "masked query alpha");
+    cJSON_AddStringToObject(params, "response", "masked resp");
+    cJSON_AddStringToObject(params, "model_id", "m1");
+    cJSON_AddBoolToObject(params, "cacheable", 1);
+    cJSON_AddStringToObject(params, "method", "llm.complete");
+    handle_cache_put(params, 1, fds[0]);
+    cJSON *resp = read_rpc_response(fds[1]);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(resp, "result"), "ok")));
+    cJSON_Delete(resp);
+    cJSON_Delete(params);
+
+    mem_cache_stats_t st;
+    mem_cache_stats(g_cache, &st);
+    assert(st.entries == 1);
+
+    /* 命中黑名单 → 拒入 */
+    params = cJSON_CreateObject();
+    cJSON_AddStringToObject(params, "cache_ns", "test");
+    cJSON_AddStringToObject(params, "text", "masked query beta");
+    cJSON_AddStringToObject(params, "response", "masked resp 2");
+    cJSON_AddStringToObject(params, "model_id", "m1");
+    cJSON_AddBoolToObject(params, "cacheable", 1);
+    cJSON_AddStringToObject(params, "method", "tool.secret_read");
+    handle_cache_put(params, 2, fds[0]);
+    resp = read_rpc_response(fds[1]);
+    cJSON *result = cJSON_GetObjectItem(resp, "result");
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(result, "ok")));
+    assert(strcmp(cJSON_GetObjectItem(result, "reason")->valuestring,
+                  "method_not_allowed") == 0);
+    cJSON_Delete(resp);
+    cJSON_Delete(params);
+
+    /* 未命中白名单 → 拒入 */
+    params = cJSON_CreateObject();
+    cJSON_AddStringToObject(params, "cache_ns", "test");
+    cJSON_AddStringToObject(params, "text", "masked query gamma");
+    cJSON_AddStringToObject(params, "response", "masked resp 3");
+    cJSON_AddStringToObject(params, "model_id", "m1");
+    cJSON_AddBoolToObject(params, "cacheable", 1);
+    cJSON_AddStringToObject(params, "method", "fs.read");
+    handle_cache_put(params, 3, fds[0]);
+    resp = read_rpc_response(fds[1]);
+    result = cJSON_GetObjectItem(resp, "result");
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(result, "ok")));
+    cJSON_Delete(resp);
+    cJSON_Delete(params);
+
+    mem_cache_stats(g_cache, &st);
+    assert(st.entries == 1);
+
+    /* 被排除的方法读取同一文本 → 按未命中处理 */
+    params = cJSON_CreateObject();
+    cJSON_AddStringToObject(params, "cache_ns", "test");
+    cJSON_AddStringToObject(params, "text", "masked query alpha");
+    cJSON_AddStringToObject(params, "model_id", "m1");
+    cJSON_AddStringToObject(params, "method", "tool.secret_read");
+    handle_cache_get(params, 4, fds[0]);
+    resp = read_rpc_response(fds[1]);
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(cJSON_GetObjectItem(resp, "result"), "hit")));
+    cJSON_Delete(resp);
+    cJSON_Delete(params);
+
+    /* 允许的方法读取命中 */
+    params = cJSON_CreateObject();
+    cJSON_AddStringToObject(params, "cache_ns", "test");
+    cJSON_AddStringToObject(params, "text", "masked query alpha");
+    cJSON_AddStringToObject(params, "model_id", "m1");
+    cJSON_AddStringToObject(params, "method", "llm.complete");
+    handle_cache_get(params, 5, fds[0]);
+    resp = read_rpc_response(fds[1]);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(cJSON_GetObjectItem(resp, "result"), "hit")));
+    cJSON_Delete(resp);
+    cJSON_Delete(params);
+
+    /* 恢复默认模式表，避免影响后续用例 */
+    g_config.cacheable_mask_count = 1;
+    AIRY_STRNCPY_TERM(g_config.cacheable_mask[0], "*", MEM_CACHE_PATTERN_LEN);
+    g_config.cacheable_exclude_count = 1;
+    AIRY_STRNCPY_TERM(g_config.cacheable_exclude[0], "*secret*", MEM_CACHE_PATTERN_LEN);
+
+    close(fds[0]);
+    close(fds[1]);
+    mem_cache_destroy(g_cache);
+    g_cache = NULL;
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=== mem.get_stats JSON Unit Tests ===\n");
@@ -362,6 +471,7 @@ int main(void)
     test_ledger_scope_consistent();
     test_base_fields();
     test_compress_gate_snapshot();
+    test_cacheable_method_patterns();
     printf("=== All stats JSON tests PASSED ===\n");
     return 0;
 }
