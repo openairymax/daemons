@@ -53,6 +53,8 @@ void svc_destroy(void);
     X("embeddings", m_embeddings) \
     X("slots_get", m_slots_get) \
     X("slots_set", m_slots_set) \
+    X("save_provider", m_save_provider) \
+    X("delete_provider", m_delete_provider) \
     X("probe", m_probe)
 
 #define SVC_LLM_D_METHODS(X) \

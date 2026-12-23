@@ -19,6 +19,7 @@
 #include "daemon_defaults.h"
 #include "daemon_platform_ext.h"
 #include "rpc/prov_internal.h"
+#include "rpc/prov_store.h"
 #include "rpc/service.h"
 #include "svc_logger.h"
 
@@ -74,6 +75,8 @@ static void boot_prov_load(const char *cfg, llm_boot_t *b)
         }
     }
     free_provider_configs(uprov, un);
+    /* 桌面托管层最后叠加：tombstone 删除主/用户配置条目，保存项同名覆盖。 */
+    (void)llm_prov_store_apply(&b->provs, &b->prov_n);
     SVC_LOG_INFO("C-L02: SVC: loaded %zu provider(s) from manager config", b->prov_n);
 }
 

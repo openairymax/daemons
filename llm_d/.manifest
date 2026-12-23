@@ -19,7 +19,7 @@
     "methods": [
       "complete", "complete_stream", "list_models", "count_tokens",
       "health_check", "get_stats", "embeddings", "slots_get", "slots_set",
-      "probe"
+      "save_provider", "delete_provider", "probe"
     ]
   },
   "deps": { "required": [], "optional": [] },

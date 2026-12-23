@@ -20,6 +20,7 @@
  */
 
 #include "methods_int.h"
+#include "rpc/prov_store.h"
 
 #define LLM_MAX_RETRIES 3
 #define LLM_BASE_DELAY_MS 100
@@ -72,6 +73,50 @@ static void h_slots_set(cJSON *params, int id, airy_sock_t fd)
     }
     send_svc_json(llm_slots_get(g_service), id, fd, "Out of memory",
                       "Invalid slots result");
+}
+
+/* g7：桌面端 provider 保存/删除。参数允许 {config:{...}} 或扁平对象；
+ * 校验、secrets.env 落盘与热重载在 service 域，失败码区分为参数错误与
+ * 运行期错误（写盘/重载被拒）。 */
+static void h_save_provider(cJSON *params, int id, airy_sock_t fd)
+{
+    JSONRPC_REQUIRE(params && g_service, fd, "Invalid params", id);
+    cJSON *cfg = cJSON_GetObjectItem(params, "config");
+    if (!cfg && cJSON_IsObject(params))
+        cfg = params;
+    if (!cfg || !cJSON_IsObject(cfg)) {
+        JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS, "config object is required", id);
+        return;
+    }
+    char err[256];
+    char *out = NULL;
+    int rc = llm_prov_store_save(g_service, cfg, &out, err, sizeof(err));
+    if (rc != 0) {
+        int code = (rc == AIRY_ERR_INVALID_PARAM) ? JSONRPC_INVALID_PARAMS
+                                                  : JSONRPC_INTERNAL_ERROR;
+        JSONRPC_SEND_ERROR(fd, code, err[0] ? err : "save_provider failed", id);
+        return;
+    }
+    send_svc_json(out, id, fd, "Out of memory", "Invalid provider result");
+}
+
+static void h_delete_provider(cJSON *params, int id, airy_sock_t fd)
+{
+    JSONRPC_REQUIRE(params && g_service, fd, "Invalid params", id);
+    cJSON *pj = cJSON_GetObjectItem(params, "provider_id");
+    if (!cJSON_IsString(pj))
+        pj = cJSON_GetObjectItem(params, "id");
+    const char *pid = (cJSON_IsString(pj) && pj->valuestring) ? pj->valuestring : NULL;
+    char err[256];
+    char *out = NULL;
+    int rc = llm_prov_store_delete(g_service, pid, &out, err, sizeof(err));
+    if (rc != 0) {
+        int code = (rc == AIRY_ERR_INVALID_PARAM) ? JSONRPC_INVALID_PARAMS
+                                                  : JSONRPC_INTERNAL_ERROR;
+        JSONRPC_SEND_ERROR(fd, code, err[0] ? err : "delete_provider failed", id);
+        return;
+    }
+    send_svc_json(out, id, fd, "Out of memory", "Invalid provider result");
 }
 
 /* 把 OpenAI 格式请求原样转发到归属 provider 的 $api_base/embeddings。 */
@@ -300,6 +345,8 @@ DAEMON_RPC_SHELL(complete, handle_complete)
 DAEMON_RPC_SHELL(list_models, h_models)
 DAEMON_RPC_SHELL(slots_get, h_slots_get)
 DAEMON_RPC_SHELL(slots_set, h_slots_set)
+DAEMON_RPC_SHELL(save_provider, h_save_provider)
+DAEMON_RPC_SHELL(delete_provider, h_delete_provider)
 DAEMON_RPC_SHELL(count_tokens, h_tokcount)
 DAEMON_RPC_SHELL(health_check, h_health)
 DAEMON_RPC_SHELL(get_stats, h_stats)
