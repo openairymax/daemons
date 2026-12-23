@@ -369,3 +369,8 @@ const char *llm_service_default_model(const llm_service_t *svc)
         return NULL;
     return svc->default_model[0] ? svc->default_model : NULL;
 }
+
+provider_registry_t *svc_registry(const llm_service_t *svc)
+{
+    return svc ? svc->registry : NULL;
+}

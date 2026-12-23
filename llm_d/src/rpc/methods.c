@@ -90,7 +90,7 @@ static void h_save_provider(cJSON *params, int id, airy_sock_t fd)
     }
     char err[256];
     char *out = NULL;
-    int rc = llm_prov_store_save(g_service, cfg, &out, err, sizeof(err));
+    int rc = prov_store_save(g_service, cfg, &out, err, sizeof(err));
     if (rc != 0) {
         int code = (rc == AIRY_ERR_INVALID_PARAM) ? JSONRPC_INVALID_PARAMS
                                                   : JSONRPC_INTERNAL_ERROR;
@@ -100,7 +100,7 @@ static void h_save_provider(cJSON *params, int id, airy_sock_t fd)
     send_svc_json(out, id, fd, "Out of memory", "Invalid provider result");
 }
 
-static void h_delete_provider(cJSON *params, int id, airy_sock_t fd)
+static void h_del_provider(cJSON *params, int id, airy_sock_t fd)
 {
     JSONRPC_REQUIRE(params && g_service, fd, "Invalid params", id);
     cJSON *pj = cJSON_GetObjectItem(params, "provider_id");
@@ -109,7 +109,7 @@ static void h_delete_provider(cJSON *params, int id, airy_sock_t fd)
     const char *pid = (cJSON_IsString(pj) && pj->valuestring) ? pj->valuestring : NULL;
     char err[256];
     char *out = NULL;
-    int rc = llm_prov_store_delete(g_service, pid, &out, err, sizeof(err));
+    int rc = prov_store_del(g_service, pid, &out, err, sizeof(err));
     if (rc != 0) {
         int code = (rc == AIRY_ERR_INVALID_PARAM) ? JSONRPC_INVALID_PARAMS
                                                   : JSONRPC_INTERNAL_ERROR;
@@ -346,7 +346,7 @@ DAEMON_RPC_SHELL(list_models, h_models)
 DAEMON_RPC_SHELL(slots_get, h_slots_get)
 DAEMON_RPC_SHELL(slots_set, h_slots_set)
 DAEMON_RPC_SHELL(save_provider, h_save_provider)
-DAEMON_RPC_SHELL(delete_provider, h_delete_provider)
+DAEMON_RPC_SHELL(delete_provider, h_del_provider)
 DAEMON_RPC_SHELL(count_tokens, h_tokcount)
 DAEMON_RPC_SHELL(health_check, h_health)
 DAEMON_RPC_SHELL(get_stats, h_stats)

@@ -38,4 +38,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* provider 托管层（service_prov_*.c）经此访问 service 私有状态，避免
+ * 反包含 service.h 造成高扇入。 */
+provider_registry_t *svc_registry(const llm_service_t *svc);
+int svc_model_ref(const llm_service_t *svc, const char *model, char *err, size_t cap);
+
 #endif /* AIRY_RT_LLM_RPC_SERVICE_INT_H */

@@ -20,7 +20,7 @@
 extern "C" {
 #endif
 
-void provider_config_clear(provider_config_t *provider);
+void prov_cfg_clear(provider_config_t *provider);
 void free_provider_configs(provider_config_t *providers, size_t count);
 void merge_provider_configs(const provider_config_t *main_provs, size_t main_cnt,
                             const provider_config_t *user_provs, size_t user_cnt,

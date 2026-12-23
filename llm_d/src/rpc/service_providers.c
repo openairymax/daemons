@@ -12,7 +12,7 @@
 
 #include "rpc/prov_internal.h"
 
-void provider_config_clear(provider_config_t *prov)
+void prov_cfg_clear(provider_config_t *prov)
 {
     if (!prov)
         return;
@@ -39,7 +39,7 @@ void free_provider_configs(provider_config_t *providers, size_t count)
     if (!providers)
         return;
     for (size_t i = 0; i < count; ++i)
-        provider_config_clear(&providers[i]);
+        prov_cfg_clear(&providers[i]);
     AIRY_FREE(providers);
 }
 
@@ -143,7 +143,7 @@ static int merged_put(provider_config_t *merged, size_t mc, const provider_confi
     }
     if (j == mc)
         return 0;
-    provider_config_clear(&merged[j]);
+    prov_cfg_clear(&merged[j]);
     merged[j] = provider_config_dup(src);
     return 1;
 }

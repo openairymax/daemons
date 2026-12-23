@@ -129,7 +129,7 @@ static int setup_env(char *cfg_dir, size_t cfg_cap)
     return put_file(g_cfg, kCfg);
 }
 
-static void check_saved_store(void)
+static void save_store_ok(void)
 {
     const char *txt = slurp(g_store);
     cJSON *doc = cJSON_Parse(txt);
@@ -152,7 +152,7 @@ static void check_saved_store(void)
 static void test_save_initial(llm_service_t *svc, char *err, size_t ecap, char **out)
 {
     cJSON *c = provider_req("pb", "openai", "https://example.invalid/v1/", "beta", "sk-test-1234");
-    int rc = llm_prov_store_save(svc, c, out, err, ecap);
+    int rc = prov_store_save(svc, c, out, err, ecap);
     cJSON_Delete(c);
     check_int("save.rc", rc, 0);
     if (rc != 0)
@@ -169,14 +169,14 @@ static void test_save_initial(llm_service_t *svc, char *err, size_t ecap, char *
     char *lj = llm_service_list_models(svc);
     check_has("save.list_beta", lj ? lj : "", "\"beta\"");
     free(lj);
-    check_saved_store();
+    save_store_ok();
 }
 
 static void test_update(llm_service_t *svc, char *err, size_t ecap, char **out)
 {
     cJSON *c = provider_req("pb", "openai", "https://example.invalid/v1", "beta", NULL);
     cJSON_AddItemToArray(cJSON_AddArrayToObject(c, "models"), cJSON_CreateString("beta2"));
-    int rc = llm_prov_store_save(svc, c, out, err, ecap);
+    int rc = prov_store_save(svc, c, out, err, ecap);
     cJSON_Delete(c);
     check_int("update.rc", rc, 0);
     if (rc != 0)
@@ -192,24 +192,24 @@ static void test_update(llm_service_t *svc, char *err, size_t ecap, char **out)
 static void test_invalid_args(llm_service_t *svc, char *err, size_t ecap, char **out)
 {
     cJSON *c = provider_req("bad/id", "openai", "https://example.invalid/v1", "m-bad", "sk-1");
-    int rc = llm_prov_store_save(svc, c, out, err, ecap);
+    int rc = prov_store_save(svc, c, out, err, ecap);
     cJSON_Delete(c);
     check_int("invalid.id_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
     check_has("invalid.id_reason", err, "provider id");
 
     c = provider_req("pc", "openai", "ftp://example.invalid/v1", "m-url", "sk-2");
-    rc = llm_prov_store_save(svc, c, out, err, ecap);
+    rc = prov_store_save(svc, c, out, err, ecap);
     cJSON_Delete(c);
     check_int("invalid.url_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
 
     c = provider_req("pc", "openai", "https://example.invalid/v1", "m-nokey", NULL);
-    rc = llm_prov_store_save(svc, c, out, err, ecap);
+    rc = prov_store_save(svc, c, out, err, ecap);
     cJSON_Delete(c);
     check_int("invalid.nokey_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
     check_has("invalid.nokey_reason", err, "apiKey is required");
 
     c = provider_req("pc", "openai", "https://example.invalid/v1", "alpha", "sk-3");
-    rc = llm_prov_store_save(svc, c, out, err, ecap);
+    rc = prov_store_save(svc, c, out, err, ecap);
     cJSON_Delete(c);
     check_int("invalid.dup_model_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
     check_has("invalid.dup_model_reason", err, "already served");
@@ -221,7 +221,7 @@ static void test_delete_flow(llm_service_t *svc, char *err, size_t ecap, char **
     check_int("slot.set", rc, 0);
     if (rc != 0)
         printf("    slot.err=%s\n", err);
-    rc = llm_prov_store_delete(svc, "pb", out, err, ecap);
+    rc = prov_store_del(svc, "pb", out, err, ecap);
     check_int("delete.in_use_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
     check_has("delete.in_use_reason", err, "in use by slot t1f");
     check_int("delete.in_use_still",
@@ -229,7 +229,7 @@ static void test_delete_flow(llm_service_t *svc, char *err, size_t ecap, char **
     rc = llm_slots_set(svc, "t1f", "alpha", err, ecap);
     check_int("slot.clear", rc, 0);
 
-    rc = llm_prov_store_delete(svc, "pb", out, err, ecap);
+    rc = prov_store_del(svc, "pb", out, err, ecap);
     check_int("delete.rc", rc, 0);
     if (rc != 0)
         printf("    delete.err=%s\n", err);
@@ -245,11 +245,11 @@ static void test_delete_flow(llm_service_t *svc, char *err, size_t ecap, char **
     check_has("delete.tombstone", txt, "\"deleted\"");
     check_has("delete.tombstone_pb", txt, "\"pb\"");
 
-    rc = llm_prov_store_delete(svc, "pa", out, err, ecap);
+    rc = prov_store_del(svc, "pa", out, err, ecap);
     check_int("delete.default_rc", rc == AIRY_ERR_INVALID_PARAM, 1);
     check_has("delete.default_reason", err, "default_model");
 
-    rc = llm_prov_store_delete(svc, "model-solo", out, err, ecap);
+    rc = prov_store_del(svc, "model-solo", out, err, ecap);
     check_int("delete.listid_rc", rc, 0);
     if (rc != 0)
         printf("    delete.listid.err=%s\n", err);

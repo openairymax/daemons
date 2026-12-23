@@ -262,3 +262,23 @@ int llm_slots_set(llm_service_t *svc, const char *role, const char *model, char 
     }
     return 0;
 }
+
+int svc_model_ref(const llm_service_t *svc, const char *model, char *err, size_t cap)
+{
+    if (!svc || !model || !model[0])
+        return 0;
+    if (svc->default_model[0] && strcmp(svc->default_model, model) == 0) {
+        if (err && cap)
+            snprintf(err, cap, "model '%s' is in use by default_model", model);
+        return AIRY_ERR_INVALID_PARAM;
+    }
+    for (unsigned r = 0; r < SVC_SLOT_N; ++r) {
+        const char *v = svc_slot_get(&svc->slots, r);
+        if (v && v[0] && strcmp(v, model) == 0) {
+            if (err && cap)
+                snprintf(err, cap, "model '%s' is in use by slot %s", model, svc_slot_name(r));
+            return AIRY_ERR_INVALID_PARAM;
+        }
+    }
+    return 0;
+}

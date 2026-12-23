@@ -49,7 +49,12 @@ set(LLM_SERVICE_SOURCES
     src/config/service_config_yaml_providers.c
     src/config/service_config_yaml_pricing.c
     src/rpc/service_providers.c
+    # G24 单文件行数收敛：原 1265 行 service_prov_store.c 按职责切分——
+    # 共享校验/存储路径 / 托管叠加 / 保存落盘 / 删除与引用校验。
     src/rpc/service_prov_store.c
+    src/rpc/service_prov_apply.c
+    src/rpc/service_prov_save.c
+    src/rpc/service_prov_del.c
     src/rpc/service_request.c
     # G24 单文件行数收敛（2026-12-13）：原 service_request.c 按关注点切分——
     # 生成参数解析 / 两级缓存 / provider 选路 / 单次调用适配与记账。
