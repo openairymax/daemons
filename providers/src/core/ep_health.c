@@ -113,7 +113,7 @@ static int ep_snap_cb(const provider_t *prov, void *ud)
     }
 
     ep_rec_t *rec = &h->recs[h->count];
-    memset(rec, 0, sizeof(*rec));
+    AIRY_MEMSET(rec, 0, sizeof(*rec));
     AIRY_STRNCPY_TERM(rec->provider, prov->name, sizeof(rec->provider));
     AIRY_STRNCPY_TERM(rec->deg, prov_deg_text(prov_deg_rank(prov)), sizeof(rec->deg));
 
