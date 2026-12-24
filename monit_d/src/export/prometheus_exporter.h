@@ -61,6 +61,12 @@ int prometheus_exporter_handle_http(const char *request, size_t request_len, cha
 /** @brief Set a gauge metric value. */
 void prometheus_gauge_set(const char *name, double value);
 
+/** @brief Return non-zero when @p name is one of the registered required metrics. */
+int prometheus_is_required(const char *name);
+
+/** @brief Update a required metric from the observe dynamic metric path. */
+void prometheus_required_sync(const char *name, double value);
+
 /**
  * @brief Get the full Prometheus-format metrics export.
  * @return Prometheus-format string (caller frees), NULL on failure

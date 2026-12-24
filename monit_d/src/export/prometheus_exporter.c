@@ -43,8 +43,8 @@ static const char *REQUIRED_METRICS[][5] = {
 
     {"airy_memory_rss_bytes", "gauge", "Resident memory size in bytes", ""},
     {"airy_memory_heap_bytes", "gauge", "Heap memory usage in bytes", ""},
-    {"airy_memory_pool_utilization", "gauge", "Memory pool utilization (0.0~1.0)", ""},
-    {"airy_oom_events_total", "counter", "Total OOM event count", "level"},
+    {"airy_memory_pool_utilization", "gauge", "Memory allocator pool utilization (0.0~1.0)", ""},
+    {"airy_oom_events_total", "counter", "Total system OOM kill events", "level=\"system\""},
 
     {"airy_monit_scrape_count", "gauge", "Total Prometheus scrape requests handled", ""},
     {"airy_monit_scrape_errors", "gauge", "Total Prometheus scrape errors", ""},
@@ -255,6 +255,24 @@ void prometheus_gauge_set(const char *name, double value)
     um_gauge_set(g_module_name, name, value);
 }
 
+int prometheus_is_required(const char *name)
+{
+    if (!name)
+        return 0;
+    for (size_t i = 0; i < REQUIRED_METRICS_COUNT; i++) {
+        if (strcmp(REQUIRED_METRICS[i][0], name) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+void prometheus_required_sync(const char *name, double value)
+{
+    if (!prometheus_is_required(name))
+        return;
+    prometheus_gauge_set(name, value);
+}
+
 char *prometheus_exporter_get_metrics(void)
 {
     if (!g_initialized) {
@@ -263,6 +281,14 @@ char *prometheus_exporter_get_metrics(void)
     }
 
     um_update_default_metrics();
+
+    um_proc_sample_t proc_sample;
+    if (um_sample_proc(&proc_sample) == 0) {
+        prometheus_gauge_set("airy_memory_rss_bytes", proc_sample.rss_bytes);
+        prometheus_gauge_set("airy_memory_heap_bytes", proc_sample.heap_bytes);
+        prometheus_gauge_set("airy_memory_pool_utilization", proc_sample.pool_utilization);
+        prometheus_gauge_set("airy_oom_events_total", proc_sample.oom_events);
+    }
 
     prometheus_gauge_set("airy_monit_scrape_count",
                          (double)(PMX_ATOMIC_LOAD(&g_scrape_count)));
