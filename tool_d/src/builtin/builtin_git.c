@@ -13,6 +13,8 @@
 #endif
 
 #include "builtin/builtin_exec_internal.h"
+#include "airy_memory.h"
+#include "sandbox/os_sandbox.h"
 
 #ifndef _WIN32
 /* ============================================================================
@@ -40,12 +42,21 @@ static const char *const g_git_readonly_cmds[] = {
 /* Child-side setup for the git runners: exec git directly with the argv array
  * (no shell interpretation, avoiding command injection). */
 typedef struct {
-    char *const *argv;
+    char *const     *argv;
+    os_sandbox_cfg_t sb;
+    char             workdir[1024];
+    int              use_sb;
 } git_ctx_t;
 
 static void git_spawn(void *ctx)
 {
     git_ctx_t *c = (git_ctx_t *)ctx;
+    if (c->use_sb) {
+        if (c->workdir[0] && chdir(c->workdir) != 0)
+            _exit(126);
+        if (os_sandbox_apply(&c->sb) != 0)
+            _exit(126);
+    }
     execvp(c->argv[0], c->argv);
     _exit(127);
 }
@@ -69,7 +80,14 @@ static void git_spawn(void *ctx)
 static int builtin_git_run(char *const argv[], const char *stdin_data, size_t stdin_len, char **out,
                            int *exit_code, int *out_truncated, uint32_t timeout_ms)
 {
-    git_ctx_t c = {argv};
+    git_ctx_t c;
+    AIRY_MEMSET(&c, 0, sizeof(c));
+    c.argv = argv;
+    os_sandbox_cfg_from_env(&c.sb);
+    if (c.sb.mode != OS_SANDBOX_MODE_OFF && c.sb.workspace[0] != '\0') {
+        c.use_sb = 1;
+        snprintf(c.workdir, sizeof(c.workdir), "%s", c.sb.workspace);
+    }
     return builtin_proc_capture(git_spawn, &c, stdin_data, stdin_len,
                                 timeout_ms ? timeout_ms : BUILTIN_SHELL_TIMEOUT_MS, out, exit_code,
                                 out_truncated, NULL);
@@ -105,12 +123,19 @@ int git_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *r
     if (n > BUILTIN_GIT_MAX_ARGS)
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Too many command_args (max 32)");
 
+    char cwd_buf[1024];
+    if (cwd_str) {
+        if (os_sandbox_fs_confine(cwd_str, 0, cwd_buf, sizeof(cwd_buf)) != 0)
+            return btool_fail(res, AIRY_ERR_PERMISSION_DENIED,
+                              "cwd escapes the workspace sandbox");
+    }
+
     char *argv[BUILTIN_GIT_MAX_ARGS + 4];
     int aidx = 0;
     argv[aidx++] = (char *)"git";
     if (cwd_str) {
         argv[aidx++] = (char *)"-C";
-        argv[aidx++] = (char *)cwd_str;
+        argv[aidx++] = cwd_buf;
     }
     for (int i = 0; i < n; i++) {
         cJSON *it = cJSON_GetArrayItem(args, i);
@@ -137,6 +162,13 @@ int git_diff_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *r
     cJSON *staged = cJSON_GetObjectItem(root, "staged");
     const char *path_str = builtin_str_opt(root, "path", NULL);
     int use_staged = cJSON_IsTrue(staged) ? 1 : 0;
+    char path_buf[1024];
+    if (path_str) {
+        if (os_sandbox_fs_confine(path_str, 0, path_buf, sizeof(path_buf)) != 0)
+            return btool_fail(res, AIRY_ERR_PERMISSION_DENIED,
+                              "path escapes the workspace sandbox");
+        path_str = path_buf;
+    }
 
     char *argv[8];
     int aidx = 0;

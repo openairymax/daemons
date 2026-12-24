@@ -24,6 +24,7 @@
 #include "core/executor_internal.h"
 #include "core/executor_run.h"
 #include "core/executor_gate.h"
+#include "sandbox/os_sandbox.h"
 #include "job/tool_audit.h"
 #include "builtin/builtin.h"
 #include "daemon_platform_ext.h"
@@ -249,7 +250,27 @@ static airy_err_t exec_sandbox_run(tool_executor_t *exec, const tool_metadata_t 
                                  .output_buffer = output_buffer,
                                  .cap_size = cap_size,
                                  .exec_result = 0,
-                                 .cancel_token = cancel_token};
+                                 .cancel_token = cancel_token,
+                                 .native_sandbox = NULL,
+                                 .working_dir = NULL};
+#if defined(__linux__)
+    os_sandbox_cfg_t         sb_cfg;
+    airy_native_sandbox_t    native_sb;
+    const char              *rw_paths[2] = {NULL, NULL};
+    os_sandbox_cfg_from_env(&sb_cfg);
+    airy_native_sandbox_init(&native_sb);
+    if (sb_cfg.mode != OS_SANDBOX_MODE_OFF && sb_cfg.workspace[0] != '\0') {
+        rw_paths[0] = sb_cfg.workspace;
+        native_sb.enabled = 1;
+        native_sb.deny_network = sb_cfg.net_access ? 0 : 1;
+        native_sb.global_read = 1;
+        native_sb.allow_no_landlock =
+            (sb_cfg.mode == OS_SANDBOX_MODE_STRICT || sb_cfg.require_landlock) ? 0 : 1;
+        native_sb.rw_paths = (const char *const *)rw_paths;
+        targs.native_sandbox = &native_sb;
+        targs.working_dir = sb_cfg.workspace;
+    }
+#endif
     void *invoke_args[1] = {&targs};
     void *sb_out_result = NULL;
     airy_err_t sb_ret =
