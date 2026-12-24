@@ -879,15 +879,15 @@ static void test_round_policy(void)
     CHECK(tokens_resolve(500) == 500, "policy: explicit token budget honored");
     CHECK(tokens_resolve(0) > 0, "policy: default token valve is finite");
 
-    CHECK(strcmp(run_stop_reason(0, 0, 0, 0), AIRY_RS_STOP_DONE) == 0,
+    CHECK(strcmp(run_stop_reason(0, 0, 0, 0, 0), AIRY_RS_STOP_DONE) == 0,
           "stop: success is done");
-    CHECK(strcmp(run_stop_reason(1, 1, 0, 0), AIRY_RS_STOP_CANCELLED) == 0,
+    CHECK(strcmp(run_stop_reason(1, 1, 0, 0, 0), AIRY_RS_STOP_CANCELLED) == 0,
           "stop: cancel is cancelled");
-    CHECK(strcmp(run_stop_reason(AIRY_EBUDGET, 0, 0, 0), AIRY_RS_STOP_ROUNDS) == 0,
+    CHECK(strcmp(run_stop_reason(AIRY_EBUDGET, 0, 0, 0, 0), AIRY_RS_STOP_ROUNDS) == 0,
           "stop: explicit round cap is rounds_limit");
-    CHECK(strcmp(run_stop_reason(AIRY_EBUDGET, 0, 1, 0), AIRY_RS_REASON_BUDGET) == 0,
+    CHECK(strcmp(run_stop_reason(AIRY_EBUDGET, 0, 1, 0, 0), AIRY_RS_REASON_BUDGET) == 0,
           "stop: token valve is budget");
-    CHECK(strcmp(run_stop_reason(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 1), AIRY_RS_REASON_DENIED) == 0,
+    CHECK(strcmp(run_stop_reason(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 0, 1), AIRY_RS_REASON_DENIED) == 0,
           "stop: denied fuse is denied");
 
     /* O-2：provider 不回 usage 时 token 阀永不触发，轮次必须有界；即便
