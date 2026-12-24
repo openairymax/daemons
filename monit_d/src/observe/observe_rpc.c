@@ -78,12 +78,30 @@ static int obs_http_serve(airy_sock_t client)
     airy_mtx_unlock(&g_obs_lock);
     obs_rpc_record("airy_observe_http_requests_total", (double)http_reqs, NULL, OBS_GAUGE);
 
+    const char *req_path = (strncmp(buffer, "GET ", 4) == 0) ? buffer + 4 : "";
+    size_t req_path_len = strcspn(req_path, " ?\r\n");
     char *response = NULL;
     size_t response_len = 0;
     if (obs_rpc_handle_http(buffer, (size_t)n, &response, &response_len) == 0) {
         airy_sock_send(client, response, response_len);
         AIRY_FREE(response);
-    } else if (strstr(buffer, "GET /health") != NULL || strstr(buffer, "GET /healthz") != NULL) {
+    } else if ((req_path_len == 6 && memcmp(req_path, "/ready", 6) == 0) ||
+               (req_path_len == 7 && memcmp(req_path, "/readyz", 7) == 0)) {
+        int ready = g_obs_ready;
+        char body[128];
+        int blen = snprintf(body, sizeof(body), "{\"status\":\"%s\"}", ready ? "ready" : "starting");
+        char header[256];
+        int hlen = snprintf(header, sizeof(header),
+                            "HTTP/1.1 %s\r\n"
+                            "Content-Type: application/json\r\n"
+                            "Content-Length: %d\r\n"
+                            "Connection: close\r\n"
+                            "\r\n",
+                            ready ? "200 OK" : "503 Service Unavailable", blen);
+        airy_sock_send(client, header, (size_t)hlen);
+        airy_sock_send(client, body, (size_t)blen);
+    } else if ((req_path_len == 7 && memcmp(req_path, "/health", 7) == 0) ||
+               (req_path_len == 8 && memcmp(req_path, "/healthz", 8) == 0)) {
         uint64_t uptime = (uint64_t)time(NULL) - g_obs_start_time;
         char body[256];
         int blen = snprintf(body, sizeof(body),
