@@ -158,9 +158,7 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
     int cache_status = svc_cache_get(svc->cache, cache_key, cache_text, manager->model, ns_hint,
                                      manager->cacheable, &cached_resp);
     if (cache_status > 0 && cached_resp) {
-        /* 缓存命中仍消耗上游 token 配额，按响应自带用量计费。 */
-        update_cost_tracking(svc->cost, llm_usage_state_path(), manager->model, cached_resp);
-        (void)llm_rtr_meas(NULL, NULL, cached_resp, 0);
+        /* 缓存命中未访问上游：不重复计费，也不把旧响应的 token 累加进路由统计。 */
         AIRY_FREE(cache_text);
         AIRY_FREE(cache_key);
         *out_response = cached_resp;
@@ -186,10 +184,24 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
     if (dropped > 0) {
         svc_route_req(svc, &eff, false, &req);
         AIRY_FREE(cache_text);
+        AIRY_FREE(cache_key);
         cache_text = svc_cache_text(&eff);
-        if (!cache_text)
-            SVC_LOG_WARN("C-L02: SVC: cache text rebuild failed after trim (model=%s)",
-                         eff.model ? eff.model : "?");
+        cache_key = cache_text ? svc_cache_key(eff.model, ns_hint, cache_text) : NULL;
+        if (!cache_text || !cache_key) {
+            AIRY_FREE(cache_text);
+            AIRY_FREE(cache_key);
+            return AIRY_ERR_OUT_OF_MEMORY;
+        }
+        /* 裁剪后的键与写入键同源；命中则同样不再访问上游、不再计费。 */
+        llm_response_t *trimmed_hit = NULL;
+        if (svc_cache_get(svc->cache, cache_key, cache_text, eff.model, ns_hint, eff.cacheable,
+                          &trimmed_hit) > 0 &&
+            trimmed_hit) {
+            AIRY_FREE(cache_text);
+            AIRY_FREE(cache_key);
+            *out_response = trimmed_hit;
+            return AIRY_OK;
+        }
     }
     const llm_request_config_t *reqm = &eff;
 
@@ -215,14 +227,14 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
     svc_attest(svc, reqm->model, hit.model);
     update_cost_tracking(svc->cost, llm_usage_state_path(), hit.model, resp);
 
-    /* 写入键改用实际模型：同一逻辑请求换端点后答案不可互相冒充（H8）。 */
-    char *store_key = svc_cache_key(hit.model, ns_hint, cache_text);
-    if (store_key) {
-        svc_cache_put(svc->cache, store_key, cache_text, hit.model, ns_hint, resp,
+    /* 读写键必须同源：统一按请求声明的逻辑模型与同一 text/ns 构造，实际
+     * 端点模型只作为响应元数据保留，避免别名路由导致写入键永远读不中。 */
+    if (cache_key) {
+        svc_cache_put(svc->cache, cache_key, cache_text, reqm->model, ns_hint, resp,
                       reqm->cacheable);
-        AIRY_FREE(store_key);
     } else {
-        SVC_LOG_WARN("C-L02: SVC: cache store skipped (key alloc failed, model=%s)", hit.model);
+        SVC_LOG_WARN("C-L02: SVC: cache store skipped (key alloc failed, model=%s)",
+                     reqm->model ? reqm->model : "?");
     }
 
     *out_response = resp;
