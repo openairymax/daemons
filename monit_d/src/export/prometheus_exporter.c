@@ -266,11 +266,34 @@ int prom_req(const char *name)
     return 0;
 }
 
+/* 直方图同步基线：obs 侧累计的是观测值总和，这里按增量喂给 um_observe，
+ * 使 _sum 等于累计总和且 _count 等于观测次数。 */
+static double g_req_sum[REQUIRED_METRICS_COUNT];
+
 void prom_req_sync(const char *name, double value)
 {
-    if (!prom_req(name))
+    const char *type = NULL;
+    size_t idx = 0;
+    if (!name || !g_initialized)
         return;
-    prometheus_gauge_set(name, value);
+    for (idx = 0; idx < REQUIRED_METRICS_COUNT; idx++) {
+        if (strcmp(REQUIRED_METRICS[idx][0], name) == 0) {
+            type = REQUIRED_METRICS[idx][1];
+            break;
+        }
+    }
+    if (!type)
+        return;
+    /* 直方图导出只读 sum/count，gauge_set 只写 value 会让 _sum/_count 恒 0。 */
+    if (strcmp(type, "histogram") == 0 || strcmp(type, "summary") == 0) {
+        double delta = value - g_req_sum[idx];
+        if (delta < 0)
+            delta = value;
+        g_req_sum[idx] = value;
+        um_observe(g_module_name, name, delta);
+    } else {
+        um_gauge_set(g_module_name, name, value);
+    }
 }
 
 char *prometheus_exporter_get_metrics(void)
