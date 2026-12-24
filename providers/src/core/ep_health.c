@@ -113,6 +113,7 @@ static int ep_snap_cb(const provider_t *prov, void *ud)
     }
 
     ep_rec_t *rec = &h->recs[h->count];
+    memset(rec, 0, sizeof(*rec));
     AIRY_STRNCPY_TERM(rec->provider, prov->name, sizeof(rec->provider));
     AIRY_STRNCPY_TERM(rec->deg, prov_deg_text(prov_deg_rank(prov)), sizeof(rec->deg));
 
@@ -169,6 +170,21 @@ void ep_health_destroy(ep_health_t *h)
         return;
     airy_mtx_destroy(&h->lock);
     AIRY_FREE(h);
+}
+
+int ep_health_rebind(ep_health_t *h, provider_registry_t *reg)
+{
+    if (!h || !reg)
+        return -1;
+
+    airy_mtx_lock(&h->lock);
+    h->count = 0;
+    provider_reg_walk(reg, ep_snap_cb, h);
+    size_t n = h->count;
+    airy_mtx_unlock(&h->lock);
+
+    SVC_LOG_INFO("C-L02: EP-HEALTH: view rebound after reload endpoints=%zu", n);
+    return 0;
 }
 
 void ep_health_sink(ep_health_t *h, ep_health_sink_t sink, void *ud)

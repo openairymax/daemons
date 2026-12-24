@@ -277,6 +277,15 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
     return 0;
 }
 
+void svc_health_rebind(void)
+{
+    if (!g_ep || !g_service)
+        return;
+    provider_registry_t *reg = llm_svc_reg(g_service);
+    if (reg)
+        (void)ep_health_rebind(g_ep, reg);
+}
+
 void svc_destroy(void)
 {
     /* 先复原 SIGHUP 默认处置：处理器只置位一个静态标志，销毁后若仍有信号

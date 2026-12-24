@@ -27,6 +27,7 @@
 #include "svc_logger.h"
 
 #include "config/pricing_api.h"
+#include "llm_d_internal.h"
 #include "router/core/llm_router.h"
 #include "rpc/prov_internal.h"
 
@@ -177,6 +178,8 @@ int llm_service_reload(llm_service_t *svc)
     /* 端点表按新注册表整表重建：追加式注册会把已下线模型永久留在表里。 */
     if (llm_rtr_reset_eps() == 0)
         register_router_endpoints(svc);
+    /* 探测视图同样按新注册表重建，否则 status 在重载后仍展示旧端点。 */
+    svc_health_rebind();
 
     if (svc_swap_commit(&svc->swap) != 0) {
         SVC_LOG_ERROR("C-L02: SVC: swap commit rejected — drain state lost");

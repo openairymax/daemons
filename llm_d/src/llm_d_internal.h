@@ -44,6 +44,10 @@ extern ep_health_t *g_ep;
  * 保持 struct llm_service 私有不被穿透。 */
 provider_registry_t *llm_svc_reg(const llm_service_t *svc);
 
+/* 热重载后把端点探测视图按在线注册表重建（保留探测参数与汇聚 sink），
+ * 避免 status 继续展示已下线端点或漏掉新增端点。 */
+void svc_health_rebind(void);
+
 /* 跨域桥（0.1.20 D2-7）：配置漂移检测与应用。tick 只检测并发
  * config_drift，hup 才真正重载；二者在 rpc 域实现，装配域只负责按周期
  * 驱动与把 SIGHUP 转成一次调用。 */
