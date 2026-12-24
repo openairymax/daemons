@@ -187,7 +187,20 @@ static int handle_chat_completions(gw_llm_api_t *api, const char *body_json, cha
         functions = gw_json_raw(root, "tools");
     double temperature = gw_json_num(root, "temperature", api->config.temperature_default);
     int max_tokens = gw_json_int(root, "max_tokens", (int)api->config.max_tokens_default);
+    cJSON *stream = cJSON_GetObjectItemCaseSensitive(root, "stream");
+    int wants_stream = cJSON_IsTrue(stream);
     cJSON_Delete(root);
+    if (wants_stream) {
+        AIRY_LOG_WARN("chat request asked for streaming; refusing explicit downgrade");
+        AIRY_FREE(req_model);
+        AIRY_FREE(messages);
+        AIRY_FREE(functions);
+        *response_json = AIRY_STRDUP("{\"error\":{\"message\":\"Streaming is not supported; "
+                                     "set stream=false\",\"type\":\"invalid_request_error\","
+                                     "\"code\":400}}");
+        sync_atomic_add(&api->error_count, 1);
+        return AIRY_ERR_INVALID_PARAM;
+    }
 
     const char *model = resolve_model(api, req_model);
     if (!model) {
