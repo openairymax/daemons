@@ -23,6 +23,10 @@ static void test_risk(void)
     assert(tool_audit_risk("tool_create", "{\"name\":\"x\"}", reason, sizeof(reason)) ==
            TOOL_AUDIT_RISK_HIGH);
 
+    /* 特权提权通道与 shell_run 同级，逐次审批不可省略。 */
+    assert(tool_audit_risk("priv_exec", "{}", reason, sizeof(reason)) ==
+           TOOL_AUDIT_RISK_HIGH);
+
     assert(tool_audit_risk("fs_read", "{\"path\":\"/tmp/a\"}", reason, sizeof(reason)) ==
            TOOL_AUDIT_RISK_LOW);
     assert(reason[0] == '\0');

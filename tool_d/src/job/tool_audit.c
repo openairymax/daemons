@@ -25,7 +25,7 @@ static const char *const AUDIT_SECRET_KEYS[] = {
 };
 
 /* 包管理/服务管理命令模式：即使不经 shell_run 也按高危处理。 */
-static const char *const AUDIT_RISK_TOOLS[] = {"shell_run", "tool_create"};
+static const char *const AUDIT_RISK_TOOLS[] = {"shell_run", "tool_create", "priv_exec"};
 static const char *const AUDIT_RISK_CMDS[] = {
     "apt-get",      "apt install",  "apt upgrade",  "yum install", "dnf install",
     "pacman -s",    "zypper ",      "apk add",      "brew install", "pip install",
