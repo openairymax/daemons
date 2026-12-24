@@ -357,7 +357,11 @@ static void sweep_one(ep_health_t *h, const ep_probe_t *p, int deep)
 
     ep_probe_one(p, h->probe_path, &r.ok, &r.code, &r.ms);
 
-    if (deep && p->model[0] && p->chat_path[0]) {
+    /* 深度探针只在轻探测通过后运行：启动期 llm_d 与本地 llama-server
+     * 并行拉起，首轮轻探测可能尚未就绪；若此时并发发 1-token 生成，
+     * 失败会把 sticky deep 钉成 0，即使随后路由恢复 status 也会一直报
+     * unreachable 直到下一次深度轮次（默认 5×30s）。 */
+    if (deep && r.ok && p->model[0] && p->chat_path[0]) {
         ep_probe_deep(p, &r.deep_ok, &r.deep_code, &r.deep_ms);
         r.deep_ran = 1;
     }
