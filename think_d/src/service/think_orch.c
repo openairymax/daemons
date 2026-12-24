@@ -58,15 +58,13 @@ int think_service_orchestrate(think_service_t *svc, const char *input, uint32_t 
     /* timeout_ms 是本次编排的端到端预算（0 = 仅按编排器阶段配置裁决）；
      * 预算耗尽时阶段以 TIMEOUT 终态返回，success=false 并在 phases 中体现。 */
     int ret = orch_exec_budget(svc->orch, input, timeout_ms, &results, &count);
-    if (ret != 0 || !results) {
-        if (results) {
-            for (size_t i = 0; i < count; i++)
-                orchestrator_result_free(&results[i]);
-            AIRY_FREE(results);
-        }
+    if (!results) {
         SVC_LOG_ERROR("think_service_orchestrate: orchestrator execute failed (ret=%d)", ret);
         return ret;
     }
+    if (ret != 0)
+        SVC_LOG_WARN("think_service_orchestrate: phase chain aborted (ret=%d, phases=%zu)", ret,
+                     count);
 
     cJSON *root = cJSON_CreateObject();
     if (!root) {
