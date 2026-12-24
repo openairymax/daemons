@@ -255,7 +255,7 @@ void prometheus_gauge_set(const char *name, double value)
     um_gauge_set(g_module_name, name, value);
 }
 
-int prometheus_is_required(const char *name)
+int prom_req(const char *name)
 {
     if (!name)
         return 0;
@@ -266,9 +266,9 @@ int prometheus_is_required(const char *name)
     return 0;
 }
 
-void prometheus_required_sync(const char *name, double value)
+void prom_req_sync(const char *name, double value)
 {
-    if (!prometheus_is_required(name))
+    if (!prom_req(name))
         return;
     prometheus_gauge_set(name, value);
 }

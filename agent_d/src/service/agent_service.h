@@ -189,7 +189,7 @@ int agent_service_get_perf(agent_service_t *svc, agent_perf_stats_t *out);
  * @param svc Agent service instance
  * @return 1 when initialized and consistent, 0 otherwise
  */
-int agent_service_ready(agent_service_t *svc);
+int agent_svc_ready(agent_service_t *svc);
 
 /**
  * @brief Reap idle agent child processes (P0-3: prevent child leaks).

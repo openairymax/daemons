@@ -428,7 +428,7 @@ size_t mem_service_count(mem_service_t *svc)
     return c;
 }
 
-int mem_service_ready(mem_service_t *svc)
+int mem_svc_ready(mem_service_t *svc)
 {
     if (!svc || !svc->initialized)
         return 0;

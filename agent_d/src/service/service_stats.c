@@ -9,7 +9,7 @@
 
 #include "agent_service_internal.h"
 
-int agent_service_ready(agent_service_t *svc)
+int agent_svc_ready(agent_service_t *svc)
 {
     if (!svc || !svc->initialized)
         return 0;

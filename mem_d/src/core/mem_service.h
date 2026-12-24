@@ -114,7 +114,7 @@ int mem_service_delete(mem_service_t *svc, const char *record_id);
 size_t mem_service_count(mem_service_t *svc);
 
 /** @brief Check service readiness invariants for health probes. */
-int mem_service_ready(mem_service_t *svc);
+int mem_svc_ready(mem_service_t *svc);
 void mem_search_hits_free(mem_search_hit_t *hits, size_t count);
 void mem_record_free(mem_record_t *rec);
 

@@ -208,7 +208,7 @@ int obs_rpc_record(const char *name, double value, const char *unit, obs_metric_
     }
     double synced_value = m->value;
     airy_mtx_unlock(&g_obs_lock);
-    prometheus_required_sync(name, synced_value);
+    prom_req_sync(name, synced_value);
     return 0;
 }
 
@@ -221,7 +221,7 @@ int obs_rpc_format(char *buffer, size_t buffer_size)
     airy_mtx_lock(&g_obs_lock);
     for (size_t i = 0; i < g_obs_metric_count && off < (int)(buffer_size - 256); i++) {
         obs_metric_t *m = &g_obs_metrics[i];
-        if (!m->name || prometheus_is_required(m->name))
+        if (!m->name || prom_req(m->name))
             continue;
         const char *type_str = m->type == OBS_COUNTER ? "counter" : "gauge";
         int added = snprintf(buffer + off, buffer_size - (size_t)off,
