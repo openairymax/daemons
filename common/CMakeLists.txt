@@ -71,6 +71,7 @@ set(SVC_COMMON_SOURCES
     src/daemon/daemon_boot.c        # 0.1.19 §79: daemon 启动机制（十二户 main.c 装配骨架收敛）
     src/daemon/daemon_crash.c       # 0.1.21: 致命信号现场逐帧落盘（崩溃归因证据）
     src/daemon/daemon_cfg_file.c    # 0.1.19 t44: config_load/ep_load 七副本消解的文件读取与端点段解析机制
+    src/daemon/daemon_metric.c      # 0.1.21: 域指标 best-effort 上报（monit observe_record_metric）
 )
 
 # 创建静态库
