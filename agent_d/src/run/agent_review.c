@@ -31,11 +31,9 @@
 /* 判定取值并搬运归因：think.review pipeline 档返回 {verdict, reason}。 */
 static int arv_take(const cJSON *res, agent_review_result_t *out)
 {
-    if (!cJSON_IsObject(res))
-        return 0;
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(res, "verdict");
-    if (!cJSON_IsNumber(v) || v->valuedouble < AIRY_REVIEW_PASS ||
-        v->valuedouble > AIRY_REVIEW_SKIP)
+    if (!cJSON_IsObject(res) || !cJSON_IsNumber(v) ||
+        v->valuedouble < AIRY_REVIEW_PASS || v->valuedouble > AIRY_REVIEW_SKIP)
         return 0;
     out->verdict = (int)v->valuedouble;
     const cJSON *r = cJSON_GetObjectItemCaseSensitive(res, "reason");
