@@ -38,7 +38,7 @@
 #define osb_getcwd getcwd
 #endif
 
-static int fs_confine_realpath(const char *path, char *out, size_t cap);
+int os_fs_realpath(const char *path, char *out, size_t cap);
 
 /* 平台无关的失败关闭判据：STRICT 模式或显式要求 Landlock 时，缺少
  * Landlock 必须拒绝执行，而不是降级为无沙箱。 */
@@ -89,7 +89,7 @@ void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg)
 
     const char *ws = getenv("AIRY_TOOL_SANDBOX_WORKSPACE");
     if (ws && ws[0]) {
-        if (fs_confine_realpath(ws, cfg->workspace, sizeof(cfg->workspace)) != 0) {
+        if (os_fs_realpath(ws, cfg->workspace, sizeof(cfg->workspace)) != 0) {
             snprintf(cfg->workspace, sizeof(cfg->workspace), "%s", ws);
         }
     } else if (osb_getcwd(cfg->workspace, sizeof(cfg->workspace)) == NULL) {
@@ -157,7 +157,7 @@ int os_sandbox_apply(const os_sandbox_cfg_t *cfg)
  * ancestor search); also bounds the number of remembered tail segments. */
 #define OS_FS_CONFINE_MAX_DEPTH 128
 
-static int fs_confine_realpath(const char *path, char *out, size_t cap)
+int os_fs_realpath(const char *path, char *out, size_t cap)
 {
 #if defined(_WIN32)
     return _fullpath(out, path, cap) != NULL ? 0 : -1;
@@ -190,7 +190,7 @@ static int fs_confine_workspace(char *ws, size_t cap)
 {
     const char *env = getenv("AIRY_TOOL_SANDBOX_WORKSPACE");
     if (env && env[0] != '\0') {
-        if (fs_confine_realpath(env, ws, cap) == 0) {
+        if (os_fs_realpath(env, ws, cap) == 0) {
             return 0;
         }
         /* Not canonicalizable (e.g. dangling path): use verbatim, the
@@ -286,7 +286,7 @@ int os_sandbox_fs_confine(const char *path, int for_write, char *resolved, size_
     /* Fast path: the full path already exists - realpath canonicalizes
      * it (resolving any symlink) and the prefix check confines it. */
     char base[OS_FS_PATH_MAX];
-    if (fs_confine_realpath(work, base, sizeof(base)) == 0) {
+    if (os_fs_realpath(work, base, sizeof(base)) == 0) {
         return fs_confine_check_prefix(base, ws, path, resolved, resolved_cap);
     }
 
@@ -300,7 +300,7 @@ int os_sandbox_fs_confine(const char *path, int for_write, char *resolved, size_
     size_t seg_count = 0;
 
     for (int depth = 0; depth < OS_FS_CONFINE_MAX_DEPTH; depth++) {
-        if (fs_confine_realpath(work, base, sizeof(base)) == 0) {
+        if (os_fs_realpath(work, base, sizeof(base)) == 0) {
             break;
         }
         if (errno != ENOENT && errno != ENOTDIR) {

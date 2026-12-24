@@ -25,6 +25,7 @@
 #include "plugin_discovery.h"
 #include "plugin_permission.h"
 #include "plugin_service.h"
+#include "sandbox/os_sandbox.h"
 #include "svc_logger.h"
 
 #include <cjson/cJSON.h>
@@ -119,29 +120,6 @@ void plugin_rpc_fini(void)
     plugin_permission_destroy();
 }
 
-/* Canonicalize a path across POSIX and Windows; fail rather than truncate so
- * the prefix confinement check only ever sees a fully resolved path. */
-static int prpc_real(const char *path, char *out, size_t cap)
-{
-    if (!path || !path[0])
-        return -1;
-#if defined(_WIN32)
-    return _fullpath(out, path, cap) ? 0 : -1;
-#else
-    char *real = realpath(path, NULL);
-    if (!real)
-        return -1;
-    size_t len = strlen(real);
-    if (len >= cap) {
-        AIRY_FREE(real);
-        return -1;
-    }
-    AIRY_MEMCPY(out, real, len + 1);
-    AIRY_FREE(real);
-    return 0;
-#endif
-}
-
 static int prpc_is_sep(char c)
 {
     return c == '/' || c == '\\';
@@ -154,10 +132,10 @@ static int prpc_lib_ok(const char *path)
     char root[PLUGIN_DISCOVERY_MAX_PATH];
     char base[PLUGIN_DISCOVERY_MAX_PATH];
     char real[PLUGIN_DISCOVERY_MAX_PATH];
-    if (prpc_real(path, real, sizeof(real)) != 0)
+    if (os_fs_realpath(path, real, sizeof(real)) != 0)
         return 0;
     snprintf(root, sizeof(root), "%s/ecosystem/plugins", airy_home_dir());
-    if (prpc_real(root, base, sizeof(base)) != 0)
+    if (os_fs_realpath(root, base, sizeof(base)) != 0)
         return 0;
     size_t n = strlen(base);
     if (strncmp(real, base, n) != 0 || !prpc_is_sep(real[n]))
@@ -166,7 +144,7 @@ static int prpc_lib_ok(const char *path)
         char dreal[PLUGIN_DISCOVERY_MAX_PATH];
         if (!g_discovered[i].valid)
             continue;
-        if (prpc_real(g_discovered[i].library_path, dreal, sizeof(dreal)) != 0 ||
+        if (os_fs_realpath(g_discovered[i].library_path, dreal, sizeof(dreal)) != 0 ||
             strcmp(dreal, real) != 0)
             continue;
         char denied[512] = {0};
