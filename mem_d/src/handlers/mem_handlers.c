@@ -80,13 +80,19 @@ void handle_search(cJSON *params, int id, airy_sock_t client_fd)
     scope.conv = cJSON_IsString(conv) && conv->valuestring[0] ? conv->valuestring : NULL;
     scope.tenant = cJSON_IsString(tenant) && tenant->valuestring[0] ? tenant->valuestring : NULL;
 
-    int ret = mem_search_scope(g_service, &scope, query->valuestring, lim, &hits, &count);
+    int degraded = 1;
+    int ret = mem_search_scope(g_service, &scope, query->valuestring, lim, &hits, &count,
+                               &degraded);
     if (ret != AIRY_SUCCESS) {
         JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Memory search failed", id);
         return;
     }
 
     cJSON *result = search_hits_json(hits, count);
+    if (cJSON_IsObject(result)) {
+        cJSON_AddStringToObject(result, "retrieval", degraded ? "lexical" : "hybrid");
+        cJSON_AddBoolToObject(result, "degraded", degraded ? 1 : 0);
+    }
 
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
     mem_search_hits_free(hits, count);

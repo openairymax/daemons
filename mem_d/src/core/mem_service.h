@@ -97,7 +97,8 @@ int mem_search_scoped(mem_service_t *svc, const char *kb_id, const char *conv,
 
 /** @brief 带完整范围谓词的检索（scoped 入口的扩展：含 tenant）。 */
 int mem_search_scope(mem_service_t *svc, const mem_scope_t *scope, const char *query,
-                     uint32_t limit, mem_search_hit_t **out_hits, size_t *out_count);
+                     uint32_t limit, mem_search_hit_t **out_hits, size_t *out_count,
+                     int *out_degraded);
 
 /**
  * @brief Read a memory record.

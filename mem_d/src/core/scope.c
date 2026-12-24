@@ -357,7 +357,7 @@ static size_t mem_hits_trim(mem_search_hit_t *hits, size_t n, uint32_t limit)
 int mem_service_search(mem_service_t *svc, const char *query, uint32_t limit,
                        mem_search_hit_t **out_hits, size_t *out_count)
 {
-    return mem_search_scope(svc, NULL, query, limit, out_hits, out_count);
+    return mem_search_scope(svc, NULL, query, limit, out_hits, out_count, NULL);
 }
 
 /* 兼容入口：仅按 kb_id 过滤（kb.c 使用）。 */
@@ -366,7 +366,7 @@ int mem_service_search_filtered(mem_service_t *svc, const char *kb_id, const cha
 {
     mem_scope_t scope = {0};
     scope.kb_id = kb_id;
-    return mem_search_scope(svc, &scope, query, limit, out_hits, out_count);
+    return mem_search_scope(svc, &scope, query, limit, out_hits, out_count, NULL);
 }
 
 int mem_search_scoped(mem_service_t *svc, const char *kb_id, const char *conv,
@@ -376,13 +376,14 @@ int mem_search_scoped(mem_service_t *svc, const char *kb_id, const char *conv,
     mem_scope_t scope = {0};
     scope.kb_id = kb_id;
     scope.conv = conv;
-    return mem_search_scope(svc, &scope, query, limit, out_hits, out_count);
+    return mem_search_scope(svc, &scope, query, limit, out_hits, out_count, NULL);
 }
 
 /* 共享检索核心：作用域非空时仅在匹配记录中打分（先过滤后排名，
  * 保证 limit 不被范围外记录占用）。 */
 int mem_search_scope(mem_service_t *svc, const mem_scope_t *scope, const char *query,
-                     uint32_t limit, mem_search_hit_t **out_hits, size_t *out_count)
+                     uint32_t limit, mem_search_hit_t **out_hits, size_t *out_count,
+                     int *out_degraded)
 {
     mem_rank_t r;
     mem_search_hit_t *hits;
@@ -390,6 +391,8 @@ int mem_search_scope(mem_service_t *svc, const mem_scope_t *scope, const char *q
     size_t vec_used = 0;
     int oom;
 
+    if (out_degraded)
+        *out_degraded = 1;
     if (!svc || !svc->initialized || !query || !out_hits || !out_count)
         return AIRY_ERR_INVALID_PARAM;
 
@@ -399,6 +402,8 @@ int mem_search_scope(mem_service_t *svc, const mem_scope_t *scope, const char *q
         limit = 10;
 
     mem_rank_open(svc, query, &r);
+    if (out_degraded)
+        *out_degraded = !r.use_emb;
 
     airy_mtx_lock(&svc->lock);
     hits = svc->record_count ? (mem_search_hit_t *)AIRY_CALLOC(svc->record_count, sizeof(*hits))

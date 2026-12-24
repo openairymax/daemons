@@ -67,7 +67,8 @@ int mem_recent_scoped(mem_service_t *svc, uint32_t limit, const char *conv,
 int mem_recent_scope(mem_service_t *svc, uint32_t limit, const mem_scope_t *scope,
                      mem_recent_item_t **out_items, size_t *out_count);
 int mem_search_scope(mem_service_t *svc, const mem_scope_t *scope, const char *query,
-                     uint32_t limit, mem_search_hit_t **out_hits, size_t *out_count);
+                     uint32_t limit, mem_search_hit_t **out_hits, size_t *out_count,
+                     int *out_degraded);
 /* metadata.conv 匹配（scope.c 实现，检索与最近列表共用） */
 int mem_rec_in_conv(const mem_record_entry_t *rec, const char *conv);
 /* metadata.tenant 匹配；缺键归属 default（单租户兜底） */

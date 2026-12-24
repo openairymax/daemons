@@ -1051,7 +1051,7 @@ static void test_recent_tenant_scope(void)
     mem_search_hit_t *hits = NULL;
     size_t hit_n = 0;
     scope.tenant = "globex";
-    assert(mem_search_scope(svc, &scope, "record", 10, &hits, &hit_n) == AIRY_SUCCESS);
+    assert(mem_search_scope(svc, &scope, "record", 10, &hits, &hit_n, NULL) == AIRY_SUCCESS);
     assert(hit_n == 1);
     assert(strcmp(hits[0].record_id, t2) == 0);
     mem_search_hits_free(hits, hit_n);
@@ -1059,7 +1059,7 @@ static void test_recent_tenant_scope(void)
     hits = NULL;
     hit_n = 0;
     scope.tenant = NULL;
-    assert(mem_search_scope(svc, &scope, "record", 10, &hits, &hit_n) == AIRY_SUCCESS);
+    assert(mem_search_scope(svc, &scope, "record", 10, &hits, &hit_n, NULL) == AIRY_SUCCESS);
     assert(hit_n == 3);
     mem_search_hits_free(hits, hit_n);
 
