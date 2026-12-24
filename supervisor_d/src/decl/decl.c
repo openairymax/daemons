@@ -360,7 +360,15 @@ int sup_decl_load(sup_ctx_t *ctx)
         snprintf(ctx->runtime_dir, sizeof(ctx->runtime_dir), "%s", rt);
     else
         path_join(ctx->runtime_dir, sizeof(ctx->runtime_dir), ctx->airy_home, "run");
-    path_join(ctx->log_dir, sizeof(ctx->log_dir), ctx->airy_home, "logs");
+    /* 日志根与启动器/agentrt-env.sh 的 AIRY_LOG_DIR 契约对齐；未导出时
+     * 回落 $AIRY_HOME/data/agentrt/logs（旧布局 $AIRY_HOME/logs 会让
+     * daemon .out 与 launcher 日志分居两处，doctor/清理/日志命令遗漏）。 */
+    const char *ld = getenv("AIRY_LOG_DIR");
+    if (ld && *ld)
+        snprintf(ctx->log_dir, sizeof(ctx->log_dir), "%s", ld);
+    else
+        path_join(ctx->log_dir, sizeof(ctx->log_dir), ctx->airy_home,
+                  "data/agentrt/logs");
 
     const char *ce = getenv("AIRY_SUPERVISOR_SOCK");
     if (ce && *ce)

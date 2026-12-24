@@ -6,7 +6,7 @@
  * @brief 派生域：POSIX fork/exec 与 Windows CreateProcess、输出路由与环境隔离。
  *
  * spawn：POSIX fork/exec + setsid + PR_SET_PDEATHSIG（防孤儿）+ 输出经
- *        pipe 交给 pump 线程惰性落盘到 $AIRY_HOME/logs/<name>.out（首个
+ *        pipe 交给 pump 线程惰性落盘到 $AIRY_LOG_DIR/<name>.out（首个
  *        字节才建文件，A-5；AIRY_PREOPEN_OUT=1 回退预开）；Windows
  *        (CREATE_SUSPENDED) + Job Object KILL_ON_JOB_CLOSE，输出同样经
  *        管道交 out_pump.c 的 pump（判据两端一致）。
