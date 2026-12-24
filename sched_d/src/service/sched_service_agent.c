@@ -69,6 +69,13 @@ static void sched_mac_sync_agent(sched_service_t *service, const agent_info_t *a
 
 /* Index of agent_id in agents[], or agent_count when absent. Caller holds
  * service->lock. */
+static float sched_weight(float w)
+{
+    if (!(w >= 0.0f))
+        return 0.0f;
+    return w > 1000.0f ? 1000.0f : w;
+}
+
 static size_t sched_agent_idx(const sched_service_t *service, const char *agent_id)
 {
     for (size_t i = 0; i < service->agent_count; i++) {
@@ -107,7 +114,7 @@ static bool sched_refresh(sched_service_t *service, const agent_info_t *agent_in
                 service->agents[i]->avg_response_time_ms = agent_info->avg_response_time_ms;
             }
             service->agents[i]->is_available = agent_info->is_available;
-            service->agents[i]->weight = agent_info->weight;
+            service->agents[i]->weight = sched_weight(agent_info->weight);
             sched_mac_sync_agent(service, service->agents[i]);
             return true;
         }
@@ -165,6 +172,10 @@ int sched_feedback(sched_service_t *service, const char *agent_id, bool ok, uint
     if (service->agent_inflight[idx] > 0)
         service->agent_inflight[idx]--;
 
+    /* Online weight adaptation: move the preference toward observed outcome
+     * reliability while keeping operator weight as the EMA prior. */
+    float target = 0.5f + agent->success_rate;
+    agent->weight = sched_weight(agent->weight * (1.0f - SCHED_EMA_ALPHA) + target * SCHED_EMA_ALPHA);
     sched_stat_sync(service, idx);
     SVC_LOG_DEBUG("sched: feedback agent=%s ok=%d latency=%u ms -> success=%.2f "
                   "avg_ms=%u load=%.2f",
@@ -227,7 +238,7 @@ int sched_service_register_agent(sched_service_t *service, const agent_info_t *a
     new_agent->success_rate = agent_info->success_rate;
     new_agent->avg_response_time_ms = agent_info->avg_response_time_ms;
     new_agent->is_available = agent_info->is_available;
-    new_agent->weight = agent_info->weight;
+    new_agent->weight = sched_weight(agent_info->weight);
 
     service->agents[service->agent_count] = new_agent;
     service->agent_inflight[service->agent_count] = 0;
@@ -321,9 +332,8 @@ int sched_service_schedule_task(sched_service_t *service, const sched_task_info_
         }
     }
 
-    service->total_tasks_scheduled++;
-
     if (best_agent) {
+        service->total_tasks_scheduled++;
         res->selected_agent_id = AIRY_STRDUP(best_agent->agent_id);
         res->confidence = best_score > 0 ? (best_score > 1.0f ? 1.0f : best_score) : 0.5f;
         res->estimated_time_ms = best_agent->avg_response_time_ms;

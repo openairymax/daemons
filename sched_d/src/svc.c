@@ -83,7 +83,9 @@ int svc_prepare(const char *config_path)
     if (!config_path || !*config_path)
         config_path = SCHED_CONFIG_DEFAULT;
 
-    sched_config_t config = {.strategy = SCHED_STRATEGY_ROUND_ROBIN,
+    /* WEIGHTED consumes the learned success-rate and load EMA written by
+     * sched_feedback(); ROUND_ROBIN would ignore all runtime feedback. */
+    sched_config_t config = {.strategy = SCHED_STRATEGY_WEIGHTED,
                              .health_check_interval_ms = 5000,
                              .stats_report_interval_ms = 10000,
                              .enable_ml_strategy = false,

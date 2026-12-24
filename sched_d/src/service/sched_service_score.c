@@ -11,6 +11,8 @@
 #include "sched_service_internal.h"
 #include "svc_logger.h"
 
+#include <string.h>
+
 /* Per-strategy scoring: pure functions of (service, task, agent, candidate
  * index); higher score wins. The strategy dimension is declarative — adding
  * a strategy means one table row plus one function below, and the dispatch
@@ -27,6 +29,13 @@ static float sched_clamp01(float v)
     return v > 1.0f ? 1.0f : v;
 }
 
+static float sched_weight(float w)
+{
+    if (!(w >= 0.0f))
+        return 0.0f;
+    return w > 1000.0f ? 1000.0f : w;
+}
+
 static float sched_score_weighted(const sched_service_t *service,
                                   const sched_task_info_t *task_info,
                                   const agent_info_t *agent, size_t candidate_index)
@@ -34,7 +43,7 @@ static float sched_score_weighted(const sched_service_t *service,
     (void)service;
     (void)task_info;
     (void)candidate_index;
-    return agent->weight * sched_clamp01(agent->success_rate) *
+    return sched_weight(agent->weight) * sched_clamp01(agent->success_rate) *
            (1.0f - sched_clamp01(agent->load_factor));
 }
 
@@ -45,11 +54,22 @@ static float sched_score_rr(const sched_service_t *service,
                             const agent_info_t *agent, size_t candidate_index)
 {
     (void)task_info;
-    (void)agent;
-    if (service->agent_count == 0)
+    (void)candidate_index;
+    if (!agent || !agent->is_available)
+        return -1.0f;
+    size_t avail = 0;
+    size_t ordinal = 0;
+    for (size_t i = 0; i < service->agent_count; i++) {
+        const agent_info_t *cur = service->agents[i];
+        if (!cur || !cur->is_available)
+            continue;
+        if (cur == agent || strcmp(cur->agent_id, agent->agent_id) == 0)
+            ordinal = avail;
+        avail++;
+    }
+    if (avail == 0)
         return 0.0f;
-    size_t slot = service->total_tasks_scheduled % service->agent_count;
-    return slot == candidate_index ? 100.0f : 0.0f;
+    return (service->total_tasks_scheduled % avail) == ordinal ? 100.0f : 0.0f;
 }
 
 static float sched_score_priority(const sched_service_t *service,
@@ -67,7 +87,7 @@ static float sched_score_priority(const sched_service_t *service,
         pw = 2.0f;
     else if (task_info->priority >= TASK_PRIORITY_NORMAL)
         pw = 1.5f;
-    return (agent->weight * sched_clamp01(agent->success_rate) *
+    return (sched_weight(agent->weight) * sched_clamp01(agent->success_rate) *
             (1.0f - sched_clamp01(agent->load_factor))) * pw;
 }
 
@@ -78,7 +98,7 @@ static float sched_score_default(const sched_service_t *service,
     (void)service;
     (void)task_info;
     (void)candidate_index;
-    return agent->weight;
+    return sched_weight(agent->weight);
 }
 
 static const struct {
