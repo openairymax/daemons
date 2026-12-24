@@ -29,6 +29,7 @@
  */
 
 #include "service.h"
+#include "daemon_metric.h"
 #include "airy_types.h"
 #include "hindex.h"
 #include "engine/mem_persist.h"
@@ -272,6 +273,7 @@ static void mem_evict_oldest(mem_service_t *svc)
 
 int mem_service_write(mem_service_t *svc, const mem_write_request_t *req, char **out_record_id)
 {
+    dm_metric_add("airy_memory_operation_total", 1.0, "count");
     if (!svc || !svc->initialized || !req || !req->data || req->len == 0 || !out_record_id)
         return AIRY_ERR_INVALID_PARAM;
 
@@ -343,6 +345,7 @@ int mem_service_write(mem_service_t *svc, const mem_write_request_t *req, char *
 
 int mem_service_get(mem_service_t *svc, const char *record_id, mem_record_t *out_record)
 {
+    dm_metric_add("airy_memory_operation_total", 1.0, "count");
     if (!svc || !svc->initialized || !record_id || !out_record)
         return AIRY_ERR_INVALID_PARAM;
 
@@ -398,6 +401,7 @@ void mem_remove_record_at(mem_service_t *svc, size_t idx)
 
 int mem_service_delete(mem_service_t *svc, const char *record_id)
 {
+    dm_metric_add("airy_memory_operation_total", 1.0, "count");
     if (!svc || !svc->initialized || !record_id)
         return AIRY_ERR_INVALID_PARAM;
 

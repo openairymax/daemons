@@ -16,6 +16,7 @@
 
 #include "service.h"
 #include "airy_memory.h"
+#include "daemon_metric.h"
 #include "airy_types.h"
 #include "engine/kb.h"
 
@@ -391,6 +392,7 @@ int mem_search_scope(mem_service_t *svc, const mem_scope_t *scope, const char *q
     size_t vec_used = 0;
     int oom;
 
+    dm_metric_add("airy_memory_operation_total", 1.0, "count");
     if (out_degraded)
         *out_degraded = 1;
     if (!svc || !svc->initialized || !query || !out_hits || !out_count)

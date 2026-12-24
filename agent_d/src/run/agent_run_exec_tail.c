@@ -16,6 +16,7 @@
 #include <cjson/cJSON.h>
 
 #include "airy_memory.h"
+#include "daemon_metric.h"
 #include "airy_run_stream.h"
 #include "err_class.h"
 #include "error.h"
@@ -173,6 +174,7 @@ static void run_tail_end(run_ctx_t *c, const cJSON *res, const cJSON *rt, bool r
     cJSON_AddStringToObject(end, AIRY_RS_K_STATUS, run_state_name(c->rc, c->cancelled));
     cJSON_AddNumberToObject(end, AIRY_RS_K_DURATION, (double)(airy_time_ms() - c->run_start_ms));
     cJSON_AddNumberToObject(end, AIRY_RS_K_THINK_MS, (double)c->think_ms);
+    dm_metric_add("airy_cognition_latency_ms", (double)c->think_ms, "ms");
     cJSON_AddNumberToObject(end, AIRY_RS_K_LLM_MS, (double)c->llm_ms);
     cJSON_AddNumberToObject(end, AIRY_RS_K_TOOL_MS, (double)c->tool_ms);
     cJSON_AddNumberToObject(end, AIRY_RS_K_USE_TICKS, (double)c->tokens);

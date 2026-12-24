@@ -13,6 +13,7 @@
 #include "error.h"
 #include "core/executor_budget.h"
 #include "core/executor_internal.h"
+#include "daemon_metric.h"
 #include "platform_process.h"
 #include "builtin/builtin.h"
 #include "svc_logger.h"
@@ -103,6 +104,7 @@ void tool_call_log(const tool_metadata_t *meta, const char *caller_agent,
                  caller_agent ? caller_agent : "?", meta->name ? meta->name : "?",
                  result ? result->duration_ms : 0u, st, result ? result->exit_code : -1,
                  params, err ? " err=" : "", err ? err : "");
+    dm_metric_add("airy_tool_call_total", 1.0, "count");
 }
 
 /* Every rejection path fills the same result fields. msg transfers to result. */

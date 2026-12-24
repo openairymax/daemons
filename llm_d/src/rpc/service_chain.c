@@ -19,6 +19,7 @@
 
 #include "airy_memory.h"
 #include "platform_misc.h"
+#include "daemon_metric.h"
 #include "airy_prov/provider_base.h"
 #include "airy_prov/provider_rec.h"
 #include "airy_prov/prov_breaker.h"
@@ -326,9 +327,11 @@ static int attempt_run(const provider_t *prov, const char *model, svc_attempt_fn
     if (gated > 0)
         svc_gate_release(prov);
     if (ret == 0) {
+        uint64_t dur_ms = airy_time_ms() - t0;
         prov_brk_ok(prov->name);
         (void)llm_rtr_ok(prov->name, model);
-        (void)llm_rtr_meas(prov->name, model, *resp, airy_time_ms() - t0);
+        (void)llm_rtr_meas(prov->name, model, *resp, dur_ms);
+        dm_metric_add("airy_llm_request_duration_ms", (double)dur_ms, "ms");
         return 0;
     }
 
@@ -408,6 +411,7 @@ static int chain_try(run_ctx_t *rc, svc_chain_t *chain, int auto_mode, const pro
     /* 切换原因必须落在日志里：无原因的端云漂移无法与真实故障区分。 */
     SVC_LOG_WARN("C-L02: SVC: CHAIN-SWITCH provider=%s model=%s reason=%s err=%d",
                  prov->name ? prov->name : "?", model, llm_fo_name(llm_fo_reason(ret)), ret);
+    dm_metric_add("airy_llm_retry_total", 1.0, "count");
     return CHAIN_NEXT;
 }
 

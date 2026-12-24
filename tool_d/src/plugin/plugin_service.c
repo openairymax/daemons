@@ -19,6 +19,7 @@
  */
 
 #include "plugin_service.h"
+#include "daemon_metric.h"
 #include "plugin_internal.h"
 /* P0.17 phase 2: service.c uses airy_dl_* daemon-specific functions, so
  * include daemon_platform_ext.h for their declarations (the commons
@@ -92,6 +93,7 @@ static int registry_init(void)
 
 int plugin_service_load(const char *library_path, const char *config_path, const char **out_name)
 {
+    dm_metric_add("airy_plugin_lifecycle_total", 1.0, "count");
     if (!library_path)
         return AIRY_ERR_INVALID_PARAM;
 
@@ -197,6 +199,7 @@ int plugin_service_load(const char *library_path, const char *config_path, const
 
 int plugin_service_unload(const char *name)
 {
+    dm_metric_add("airy_plugin_lifecycle_total", 1.0, "count");
     if (!name)
         return AIRY_ERR_INVALID_PARAM;
 
@@ -236,6 +239,7 @@ int plugin_service_unload(const char *name)
 
 int plugin_service_start(const char *name)
 {
+    dm_metric_add("airy_plugin_lifecycle_total", 1.0, "count");
     if (!name)
         return AIRY_ERR_INVALID_PARAM;
 
@@ -297,6 +301,7 @@ int plugin_service_start(const char *name)
 
 int plugin_service_stop(const char *name)
 {
+    dm_metric_add("airy_plugin_lifecycle_total", 1.0, "count");
     if (!name)
         return AIRY_ERR_INVALID_PARAM;
 
