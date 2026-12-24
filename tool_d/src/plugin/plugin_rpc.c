@@ -119,6 +119,36 @@ void plugin_rpc_fini(void)
     plugin_permission_destroy();
 }
 
+/* RPC 路径只放行 $AIRY_HOME/ecosystem/plugins 内、已发现且通过策略授权的
+ * 插件库，阻断任意路径 dlopen（本机客户端借此加载任意 .so 的 RCE 面）。 */
+static int prpc_lib_ok(const char *path)
+{
+    char root[PLUGIN_DISCOVERY_MAX_PATH];
+    char base[PLUGIN_DISCOVERY_MAX_PATH];
+    char real[PLUGIN_DISCOVERY_MAX_PATH];
+    if (!path || !path[0] || !realpath(path, real))
+        return 0;
+    snprintf(root, sizeof(root), "%s/ecosystem/plugins", airy_home_dir());
+    if (!realpath(root, base))
+        return 0;
+    size_t n = strlen(base);
+    if (strncmp(real, base, n) != 0 || real[n] != '/')
+        return 0;
+    for (size_t i = 0; i < g_discovered_count; i++) {
+        char dreal[PLUGIN_DISCOVERY_MAX_PATH];
+        if (!g_discovered[i].valid)
+            continue;
+        if (!realpath(g_discovered[i].library_path, dreal) || strcmp(dreal, real) != 0)
+            continue;
+        char denied[512] = {0};
+        return plugin_permission_check((const char(*)[64])g_discovered[i].permissions,
+                                       g_discovered[i].permission_count,
+                                       g_discovered[i].name, denied,
+                                       sizeof(denied)) == PLUGIN_PERM_ALLOWED;
+    }
+    return 0;
+}
+
 /* ── RPC 处理器（自 plugin_d main.c 移植，语义不变） ───────────────── */
 static void prpc_load(cJSON *params, int id, void *user_data)
 {
@@ -127,6 +157,12 @@ static void prpc_load(cJSON *params, int id, void *user_data)
     cJSON *config_path = cJSON_GetObjectItem(params, "config_path");
     JSONRPC_REQUIRE(library_path && cJSON_IsString(library_path), client_fd,
                     "Missing library_path string", id);
+    if (!prpc_lib_ok(library_path->valuestring)) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INVALID_PARAMS,
+                           "Plugin library not permitted", id);
+        SVC_LOG_WARN("plugin.load rejected: %s", library_path->valuestring);
+        return;
+    }
     const char *out_name = NULL;
     int ret = plugin_service_load(library_path->valuestring,
                                   config_path && cJSON_IsString(config_path)
