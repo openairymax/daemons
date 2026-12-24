@@ -213,6 +213,11 @@ static int run_loop_init(loop_ctx_t *r, const agent_run_loop_args_t *args,
     snprintf(r->llm_sock, sizeof(r->llm_sock), "%s", airy_runtime_dir_socket("llm.sock"));
     agent_ledger_init(&r->lg, r->sess);
 
+    if (args->resume_token && run_resume_usage(args->resume_token, &r->resume_used,
+                                               &r->resume_tokens)) {
+        out->tokens = r->resume_tokens;
+        out->rounds_used = r->resume_used;
+    }
     r->trace = cJSON_CreateArray();
     r->catalog = cJSON_CreateArray();
     r->cat_denied = cJSON_CreateArray();
@@ -227,14 +232,15 @@ static int run_loop_init(loop_ctx_t *r, const agent_run_loop_args_t *args,
 
 /* 停止原因（N-7）：done / cancelled 之外一律复用失败原因词表，保证
  * run_end / result / error 三处同源；显式轮次上限与 token 预算分开表述。 */
-static const char *run_stop_reason(int rc, int cancelled, int hit_tokens, int denied)
+static const char *run_stop_reason(int rc, int cancelled, int hit_tokens, int hit_seconds,
+                                   int denied)
 {
     if (cancelled || rc == 1)
         return AIRY_RS_STOP_CANCELLED;
     if (rc == 0)
         return AIRY_RS_STOP_DONE;
     if (rc == AIRY_EBUDGET)
-        return hit_tokens ? AIRY_RS_REASON_BUDGET : AIRY_RS_STOP_ROUNDS;
+        return (hit_tokens || hit_seconds) ? AIRY_RS_REASON_BUDGET : AIRY_RS_STOP_ROUNDS;
     return agent_fail_desc(rc, denied).reason;
 }
 
@@ -265,20 +271,37 @@ int rounds_usage_stalled(int *stall, uint64_t *last_usage, uint64_t used)
 }
 
 static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limit,
-                           uint64_t tokens)
+                           uint64_t tokens, long seconds)
 {
     int rc = -1;
+    const int base = r->resume_used > 0 ? r->resume_used : 0;
     /* 安全上限（O-2）：AUTO 一律套 512 轮绝对上限，token 预算是更早触发
      * 的阀；provider 不回 usage 时 token 阀无法止损，仅补一条告警留证，
      * 上限本身不变。到点按 budget 暂停 + 可续跑，不把长任务判失败。 */
     int guard = rounds_guard_initial(limit, tokens);
+    if (limit > 0) {
+        int left = limit - base;
+        guard = left > 0 ? left : 0;
+        if (guard == 0) {
+            SVC_LOG_INFO("agent.run: round budget already spent (limit=%d used=%d)", limit, base);
+            out->rounds_used = base;
+            return -1;
+        }
+    }
+    const uint64_t deadline = seconds > 0 ? airy_time_ms() + (uint64_t)seconds * 1000ull : 0;
     const int usage_cap_pending = (limit <= 0 && tokens > 0);
     uint64_t last_usage = 0;
     int usage_stall = 0;
 
     for (int i = 0; guard <= 0 || i < guard; i++) {
+        if (deadline && airy_time_ms() >= deadline) {
+            SVC_LOG_INFO("agent.run: wall budget reached (seconds=%ld round=%d)", seconds,
+                         base + i + 1);
+            r->hit_seconds = 1;
+            break;
+        }
         /* 边界检查点与令牌复用同一轮次口径：先更新产物再进轮。 */
-        out->rounds_used = i + 1;
+        out->rounds_used = base + i + 1;
         if (agent_run_is_cancelled(r->args->session)) {
             SVC_LOG_INFO("agent.run: cancelled by user (session=%s)", r->sess ? r->sess : "?");
             rc = 1;
@@ -316,7 +339,7 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
     }
     /* 「还有活」只由自然走完（rc 未被终止码改写）推出：失败与取消都
      * 必须先归零，否则前面某轮的成功会把终局篡改成预算暂停。 */
-    if (limit <= 0 && guard > 0 && rc == -1 && out->rounds_used >= (uint64_t)guard)
+    if (limit <= 0 && guard > 0 && rc == -1 && out->rounds_used >= (uint64_t)(base + guard))
         SVC_LOG_WARN("agent.run: safety round cap reached (%d rounds); pausing resumable",
                      guard);
     r->more = (rc == -1);
@@ -392,7 +415,8 @@ int agent_run_tool_loop(const agent_run_loop_args_t *args, agent_run_loop_result
 
     const int limit = rounds_resolve(args->rounds);
     out->rounds_limit = limit;
-    rc = run_loop_rounds(&r, out, limit, tokens_resolve(args->token_budget));
+    rc = run_loop_rounds(&r, out, limit, tokens_resolve(args->token_budget),
+                         args->seconds_budget);
     if (rc == AGENT_RUN_RC_TOOL_FUSE && r.fused)
         run_loop_fuse(&r, out);
     out->fail_denied = r.denied;
@@ -409,9 +433,13 @@ int agent_run_tool_loop(const agent_run_loop_args_t *args, agent_run_loop_result
         if (!r.text)
             r.text = AIRY_STRDUP(r.hit_tokens
                                      ? "Token budget exhausted; resume with the returned token"
-                                     : "Tool round budget exhausted; resume with the returned token");
+                                     : (r.hit_seconds
+                                            ? "Time budget exhausted; resume with the returned token"
+                                            : "Tool round budget exhausted; resume with the "
+                                              "returned token"));
     }
-    out->stop_reason = run_stop_reason(rc, r.cancelled, r.hit_tokens, r.denied);
+    out->stop_reason = run_stop_reason(rc, r.cancelled, r.hit_tokens, r.hit_seconds,
+                                       r.denied);
     run_loop_ckpt(&r, out, r.cancelled, rc);
     return run_loop_fin(&r, out, rc);
 }

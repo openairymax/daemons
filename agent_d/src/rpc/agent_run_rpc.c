@@ -178,7 +178,7 @@ static int task_decide_mode(task_args_t *a, agent_run_task_meta_t *meta, int id,
     const char *declared = a->declared_mode;
     if ((!declared || !declared[0]) && (!a->goal || !a->goal[0]) &&
         a->resume_token && a->resume_token[0] &&
-        ckpt_tok_paused(a->resume_token) == 1)
+        ckpt_tok_paused_s(a->resume_token, a->session_id) == 1)
         declared = AGENT_TASK_MODE_TASK;
     if (atk_decide_mode(a->goal, declared, meta->mode, sizeof(meta->mode),
                         meta->mode_reason, sizeof(meta->mode_reason)) != 0) {
@@ -217,7 +217,7 @@ static void gate_answers(cJSON *params, agent_run_task_meta_t *meta,
 static bool task_is_resume(const task_args_t *a)
 {
     return a->resume_token && a->resume_token[0] &&
-           ckpt_tok_paused(a->resume_token) == 1;
+           ckpt_tok_paused_s(a->resume_token, a->session_id) == 1;
 }
 
 /* C-17 判据门禁：显式声明的 task 必须带可执行判据。 */
@@ -323,6 +323,17 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
         AIRY_FREE(a.gccp_owned);
         AIRY_FREE(a.criteria_owned);
         task_send_notice(id, fd, sink, meta.task_id, nc);
+        return;
+    }
+
+    if (task_is_resume(&a) && !agent_ckpt_claim(a.resume_token, a.session_id)) {
+        AIRY_FREE(a.gccp_owned);
+        AIRY_FREE(a.criteria_owned);
+        if (sink)
+            task_emit_fail(sink, "Invalid params: resume_token already consumed");
+        else
+            JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS,
+                               "Invalid params: resume_token already consumed", id);
         return;
     }
 

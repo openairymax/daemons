@@ -71,6 +71,10 @@ int agent_ckpt_drain(void);
 int agent_ckpt_count(void);
 
 int ckpt_tok_paused(const char *token); /* 仅检查点 paused 令牌可信（无签名须 fail-closed） */
+int ckpt_tok_paused_s(const char *token, const char *sess); /* 额外校验会话绑定 */
+int ckpt_tok_active(const char *token, const char *sess);   /* paused 或已认领的续跑令牌 */
+int agent_ckpt_claim(const char *token, const char *sess);  /* 认领后条目不再可重复续跑 */
+int agent_ckpt_session(const char *token, char *out, size_t cap); /* 取令牌绑定会话 */
 
 /** @brief 渲染 agent.turns 的 result 对象（调用方 cJSON_Delete）；失败返回 NULL。 */
 cJSON *agent_ckpt_dump(void);

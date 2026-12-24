@@ -90,6 +90,9 @@ typedef struct loop_ctx_s {
     int more;        /* 到点暂停时模型仍在推进（可续跑） */
     int cancelled;   /* 本轮被用户/上层取消 */
     int hit_tokens;  /* 停止原因是 token 预算越限（N-7 第二安全阀） */
+    int hit_seconds; /* 停止原因是墙钟预算耗尽 */
+    int resume_used; /* 续跑令牌携带的已用轮次（预算累计基线） */
+    uint64_t resume_tokens; /* 续跑令牌携带的已用 token */
 } loop_ctx_t;
 
 /* 单次工具调用的中间态：让「解析 / 拒绝 / 执行 / 记账 / 落盘」各自成函数，
@@ -141,6 +144,7 @@ int run_all_sub(cJSON *calls, int n);
 int tool_parallel(loop_ctx_t *r, cJSON *calls, int n);
 /* seed */
 cJSON *resume_parse(const char *tok);
+int run_resume_usage(const char *tok, int *used, uint64_t *tokens);
 char *run_seed_render(const cJSON *p);
 int run_seed(loop_ctx_t *r);
 void run_fit(char *buf, size_t cap, const char *src);

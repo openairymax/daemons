@@ -121,7 +121,8 @@ static int run_open(run_ctx_t *c)
     if (c->session_id && c->session_id[0] && strlen(c->session_id) < sizeof(c->sess) &&
         strncmp(c->session_id, "sess_", 5) == 0)
         AIRY_STRNCPY_TERM(c->sess, c->session_id, sizeof(c->sess));
-    else
+    else if (!(c->resume_token && c->resume_token[0] &&
+               agent_ckpt_session(c->resume_token, c->sess, sizeof(c->sess))))
         agent_run_gen_session_id(c->sess, sizeof(c->sess));
     c->active = agent_run_register(c->sess);
     if (!c->active)

@@ -125,6 +125,23 @@ cJSON *resume_parse(const char *tok)
     return p;
 }
 
+int run_resume_usage(const char *tok, int *used, uint64_t *tokens)
+{
+    cJSON *p = resume_parse(tok);
+    const cJSON *u;
+    const cJSON *t;
+    if (!p)
+        return 0;
+    u = cJSON_GetObjectItem(p, "used");
+    t = cJSON_GetObjectItem(p, "tokens");
+    if (used)
+        *used = (cJSON_IsNumber(u) && u->valuedouble > 0) ? (int)u->valuedouble : 0;
+    if (tokens)
+        *tokens = (cJSON_IsNumber(t) && t->valuedouble > 0) ? (uint64_t)t->valuedouble : 0;
+    cJSON_Delete(p);
+    return 1;
+}
+
 /* 渲染单条已完成步骤；返回写入长度，<0 表示溢出/错误。 */
 static int seed_step_line(const cJSON *s, char *dst, size_t cap)
 {
@@ -319,6 +336,7 @@ static char *run_resume_pack(const loop_ctx_t *r, int keep)
         cJSON_AddItemToObject(p, "steps", steps);
     cJSON_AddNumberToObject(p, "used", r->out->rounds_used);
     cJSON_AddNumberToObject(p, "limit", r->out->rounds_limit);
+    cJSON_AddNumberToObject(p, "tokens", (double)r->out->tokens);
 
     char *json = cJSON_PrintUnformatted(p);
     cJSON_Delete(p);

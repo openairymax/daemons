@@ -54,6 +54,7 @@ typedef struct {
     const agent_run_event_sink_t *sink;     /* run_stream 事件推送 sink（可 NULL） */
     int rounds;                             /* 请求轮次上限（<=0 = 不设上限，N-7） */
     uint64_t token_budget;                  /* 请求 token 预算（0 = 取策略/机制缺省） */
+    long seconds_budget;                    /* 请求墙钟预算（0 = 不设上限） */
     const char *resume_token;               /* 续跑令牌（可 NULL；非空时不重放全量历史） */
     bool allow_dangerous;                   /* 高危工具放行声明（透传 tool_d 审批门） */
     /* 授权主体：代理档案自报 id，未署名时为归一化执行主体 coding_v1——tool_d 据此

@@ -316,7 +316,41 @@ int agent_ckpt_count(void)
     return n;
 }
 
+/* 令牌与条目的匹配：调用方决定接受哪些状态；会话非空时必须一致。 */
+static int ck_tok_match(const cJSON *it, const char *token, const char *sess, int active)
+{
+    const cJSON *tok = cJSON_GetObjectItem(it, "resume_token");
+    const char *state = ck_str(it, "state");
+    const char *stored = ck_str(it, "session_id");
+    if (!cJSON_IsString(tok) || strcmp(tok->valuestring, token) != 0)
+        return 0;
+    if (active) {
+        if (strcmp(state, "paused") != 0 && strcmp(state, "resumed") != 0)
+            return 0;
+    } else if (strcmp(state, "paused") != 0) {
+        return 0;
+    }
+    if (sess && sess[0] && stored[0] && strcmp(stored, sess) != 0)
+        return 0;
+    return 1;
+}
+
+static cJSON *ck_find_tok(cJSON *root, const char *token, const char *sess, int active)
+{
+    cJSON *turns = root ? cJSON_GetObjectItem(root, "turns") : NULL;
+    for (cJSON *it = turns ? turns->child : NULL; it; it = it->next) {
+        if (ck_tok_match(it, token, sess, active))
+            return it;
+    }
+    return NULL;
+}
+
 int ckpt_tok_paused(const char *token)
+{
+    return ckpt_tok_paused_s(token, NULL);
+}
+
+int ckpt_tok_paused_s(const char *token, const char *sess)
 {
     cJSON *root;
     int found = 0;
@@ -325,17 +359,64 @@ int ckpt_tok_paused(const char *token)
     ck_lock();
     root = ck_load();
     if (root) {
-        cJSON *turns = cJSON_GetObjectItem(root, "turns");
-        for (cJSON *it = turns->child; it; it = it->next) {
-            const cJSON *tok = cJSON_GetObjectItem(it, "resume_token");
-            if (strcmp(ck_str(it, "state"), "paused") == 0 && cJSON_IsString(tok) &&
-                strcmp(tok->valuestring, token) == 0) {
-                found = 1;
-                break;
-            }
-        }
+        found = ck_find_tok(root, token, sess, 0) != NULL;
         cJSON_Delete(root);
     }
+    ck_unlock();
+    return found;
+}
+
+int ckpt_tok_active(const char *token, const char *sess)
+{
+    cJSON *root;
+    int found = 0;
+    if (!token || !token[0] || strlen(token) > AGENT_CKPT_TOKEN_MAX)
+        return 0;
+    ck_lock();
+    root = ck_load();
+    if (root) {
+        found = ck_find_tok(root, token, sess, 1) != NULL;
+        cJSON_Delete(root);
+    }
+    ck_unlock();
+    return found;
+}
+
+int agent_ckpt_claim(const char *token, const char *sess)
+{
+    cJSON *root;
+    cJSON *it;
+    int rc = 0;
+    if (!token || !token[0] || strlen(token) > AGENT_CKPT_TOKEN_MAX)
+        return 0;
+    ck_lock();
+    root = ck_load();
+    it = root ? ck_find_tok(root, token, sess, 0) : NULL;
+    if (it) {
+        ck_put_s(it, "state", "resumed");
+        ck_put_n(it, "updated_at", (double)time(NULL));
+        rc = ck_write(root) == 0 ? 1 : 0;
+    }
+    cJSON_Delete(root);
+    ck_unlock();
+    return rc;
+}
+
+int agent_ckpt_session(const char *token, char *out, size_t cap)
+{
+    cJSON *root;
+    cJSON *it;
+    int found = 0;
+    if (!out || cap == 0 || !token || !token[0])
+        return 0;
+    ck_lock();
+    root = ck_load();
+    it = root ? ck_find_tok(root, token, NULL, 1) : NULL;
+    if (it) {
+        AIRY_STRNCPY_TERM(out, ck_str(it, "session_id"), cap);
+        found = out[0] != '\0';
+    }
+    cJSON_Delete(root);
     ck_unlock();
     return found;
 }

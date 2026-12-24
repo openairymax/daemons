@@ -72,6 +72,7 @@ static void run_loop(run_ctx_t *c, const cJSON *history)
                                   .sink = c->sink,
                                   .rounds = c->rounds,
                                   .token_budget = c->task ? (uint64_t)c->task->budget_tokens : 0,
+                                  .seconds_budget = c->task ? c->task->budget_seconds : 0,
                                   .resume_token = c->resume_token,
                                   .allow_dangerous = c->task && c->task->allow_dangerous,
                                   .agent_id = subject,
@@ -265,7 +266,7 @@ void run_think(run_ctx_t *c)
      * 再走 think/GCCP/GRAD 会重放整轮规划并覆盖令牌种子，使续跑 token
      * 与首次全量持平。 */
     if (c->resume_token && c->resume_token[0] &&
-        ckpt_tok_paused(c->resume_token) == 1) {
+        ckpt_tok_active(c->resume_token, c->sess) == 1) {
         run_plan_none(c, "resume_token");
         run_loop(c, c->history);
         return;
