@@ -27,7 +27,6 @@
 #include "svc_logger.h"
 
 #include "config/pricing_api.h"
-#include "llm_d_internal.h"
 #include "router/core/llm_router.h"
 #include "rpc/prov_internal.h"
 

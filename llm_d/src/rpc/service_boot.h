@@ -88,6 +88,9 @@ int llm_boot_attest(struct llm_service *svc);
  */
 int llm_boot_unknown(void);
 
+/* 重载换表后重建端点健康视图（registry 换代后旧快照失效）。 */
+void svc_health_rebind(void);
+
 #ifdef __cplusplus
 }
 #endif
