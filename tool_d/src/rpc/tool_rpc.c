@@ -271,7 +271,7 @@ static void handle_execute(cJSON *params, int id, airy_sock_t client_fd)
         (void)tooljob_record(g_jobs, tid,
                              (audit_id && audit_id[0]) ? audit_id
                                                        : (agent_id && agent_id[0] ? agent_id
-                                                                                 : "tool_d"),
+                                                                                 : "anonymous"),
                              params_json, res, started_ms, job_id, sizeof(job_id));
     AIRY_FREE((void *)params_json);
 

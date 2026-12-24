@@ -30,9 +30,9 @@ char *tool_cache_key(const char *tool_id, const char *params_json, const char *a
 
     /* Include agent_id in the cache key (SEC: prevents an unauthorized agent
      * from hitting another's approval-cleared cache, bypassing permission
-     * approval). Empty agent_id degrades to "tool_d|tool|params" for legacy
-     * compatibility. */
-    const char *subject = (agent_id && agent_id[0]) ? agent_id : "tool_d";
+     * approval). Empty agent_id degrades to the anonymous subject; the static
+     * ACL is checked before any cache hit. */
+    const char *subject = (agent_id && agent_id[0]) ? agent_id : "anonymous";
 
     size_t tool_id_len = strlen(tool_id);
     size_t params_len = strlen(params_json);

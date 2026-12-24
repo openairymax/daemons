@@ -333,12 +333,17 @@ int tool_service_execute(tool_service_t *svc, const tool_execute_request_t *req,
      * call — even if previously approved and cached, this call's permission
      * confirmation cannot be skipped. */
     tool_result_t *cached_result = NULL;
-    const char *subject = (req->agent_id && req->agent_id[0]) ? req->agent_id : "tool_d";
+    /* 未声明主体或冒用守护进程内部保留主体时一律按匿名处理，由静态 ACL
+     * fail-closed 拒绝；不再隐式继承 tool_d 的内置工具全量授权。 */
+    const char *subject =
+        (req->agent_id && req->agent_id[0] && strcmp(req->agent_id, "tool_d") != 0)
+            ? req->agent_id
+            : "anonymous";
     /* D-9：高危调用必须逐次审批，缓存命中会绕过审批门，故一律不查缓存。 */
     int high_risk =
         tool_audit_risk(req->tool_id, req->params_json, NULL, 0) == TOOL_AUDIT_RISK_HIGH;
     if (!high_risk && daemon_check_tool_permission(subject, req->tool_id, "execute") == 0) {
-        cached_result = get_cached_result(svc, meta, req->tool_id, req->params_json, req->agent_id);
+        cached_result = get_cached_result(svc, meta, req->tool_id, req->params_json, subject);
     }
     if (cached_result) {
         tool_metadata_free(meta);
@@ -350,7 +355,7 @@ int tool_service_execute(tool_service_t *svc, const tool_execute_request_t *req,
     tool_result_t *res = NULL;
     airy_timestamp_t ts0, ts1;
     airy_time_monotonic(&ts0);
-    int ret = do_execute_tool(svc, meta, req->params_json, req->agent_id, req->allow_dangerous,
+    int ret = do_execute_tool(svc, meta, req->params_json, subject, req->allow_dangerous,
                               req->approval_request_id, req->cancel_token,
                               &res);
     airy_time_monotonic(&ts1);
@@ -367,7 +372,7 @@ int tool_service_execute(tool_service_t *svc, const tool_execute_request_t *req,
         return ret;
     }
 
-    cache_tool_result(svc, meta, req->tool_id, req->params_json, req->agent_id, res);
+    cache_tool_result(svc, meta, req->tool_id, req->params_json, subject, res);
 
     *out_result = res;
     if (meta) {
