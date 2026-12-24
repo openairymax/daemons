@@ -132,9 +132,13 @@ static void test_empty_output(void)
     assert(tool_result_ok(res));
     assert(res->err_code == AIRY_OK);
     if (res->output == NULL || res->output[0] != '\0') {
-        fprintf(stderr, "empty_output contract: ptr=%p first=0x%02x len=%zu\n",
+        size_t olen = res->output ? strlen(res->output) : (size_t) 0;
+        fprintf(stderr, "empty_output contract: ptr=%p first=0x%02x len=%zu err=%s head=%.96s\n",
                 (void *) res->output, res->output ? (unsigned)(unsigned char) res->output[0] : 0u,
-                res->output ? strlen(res->output) : (size_t) 0);
+                olen, res->error ? res->error : "(null)", res->output ? res->output : "");
+        for (size_t i = 0; i < 32 && i < olen; i++)
+            fprintf(stderr, "%02x ", (unsigned)(unsigned char) res->output[i]);
+        fprintf(stderr, "\n");
     }
     assert(res->output != NULL && res->output[0] == '\0');
     tool_result_free(res);
