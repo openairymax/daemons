@@ -87,7 +87,7 @@ static void handle_submit(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *tid = get_string_field(params, "tool_id", NULL);
     cJSON *jparams = jsonrpc_get_object_param(params, "params");
-    const char *agent_id = get_string_field(params, "agent_id", NULL);
+    const char *agent_id = toolrpc_subject(get_string_field(params, "agent_id", NULL));
     const char *audit_id = get_string_field(params, "audit_id", NULL);
     int timeout = get_int_field(params, "timeout_sec", 0);
     int allow_dangerous = get_bool_field(params, "allow_dangerous", false);
@@ -256,7 +256,7 @@ static void rpc_appr_probe(cJSON *params, int id, airy_sock_t client_fd)
     TOOLRPC_REQUIRE_SERVICE(client_fd, id);
     const char *tid = get_string_field(params, "tool_id", NULL);
     cJSON *jparams = params ? cJSON_GetObjectItemCaseSensitive(params, "params") : NULL;
-    const char *agent_id = get_string_field(params, "agent_id", NULL);
+    const char *agent_id = toolrpc_subject(get_string_field(params, "agent_id", NULL));
     int allow_dangerous = get_bool_field(params, "allow_dangerous", false);
     JSONRPC_REQUIRE(tid && jparams && cJSON_IsObject(jparams), client_fd,
                     "Invalid probe params: tool_id and params required", id);

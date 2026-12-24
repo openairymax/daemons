@@ -36,6 +36,8 @@
 #include "daemon_ipc_ops_bootstrap.h"
 
 #ifdef AIRY_HAS_COGNITION_STRATEGY
+#include "gccp.h"
+#include "gccp_strategy.h"
 #include "payload_registry.h"
 #endif
 
@@ -214,6 +216,12 @@ static void test_checkpoint_roundtrip(void)
 /* 策略挂载（M5-4，与 think_d svc_prepare 同构）：engine create 按契约
  * fail-fast 要求 TC/MC 载荷在场，plan 缺席则 BAN-257 告警。 */
 #ifdef AIRY_HAS_COGNITION_STRATEGY
+static const airy_gccp_ops_t g_test_gccp_ops = {
+    .probe = gccp_probe,
+    .confirm = gccp_confirm,
+    .step = gccp_step,
+};
+
 int main(void)
 {
     char tmpl[] = "/tmp/airy_chk_XXXXXX";
@@ -234,12 +242,14 @@ int main(void)
     are_ops_set_tc(cog_payload_tc());
     are_ops_set_mc(cog_payload_mc());
     are_ops_set_plan(cog_payload_plan());
+    are_ops_set_gccp(&g_test_gccp_ops);
 
     test_checkpoint_roundtrip();
 
     are_ops_set_tc(NULL);
     are_ops_set_mc(NULL);
     are_ops_set_plan(NULL);
+    are_ops_set_gccp(NULL);
     daemon_ipc_ops_cleanup();
 
     snprintf(cmd, sizeof(cmd), "rm -rf %s", home);

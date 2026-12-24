@@ -15,6 +15,7 @@
 
 #include "job/tool_job.h"
 #include "tool_service.h"
+#include <string.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -51,6 +52,13 @@ extern int g_tool_max_workers;
             return;                                                            \
         }                                                                      \
     } while (0)
+
+/* 线上主体不得冒用守护进程保留主体 tool_d；缺省或冒用一律视作匿名，
+ * 交静态 ACL fail-closed 拒绝。进程内 API 调用方不受此映射限制。 */
+static inline const char *toolrpc_subject(const char *agent_id)
+{
+    return (agent_id && agent_id[0] && strcmp(agent_id, "tool_d") != 0) ? agent_id : "anonymous";
+}
 
 #ifdef __cplusplus
 }
