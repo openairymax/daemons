@@ -113,7 +113,7 @@ void update_cost_tracking(cost_tracker_t *cost, const char *state_path, const ch
                      resp->cached_tokens);
     resp->cost_usd = cost_tracker_estimate(cost, model, resp->prompt_tokens,
                                            resp->completion_tokens, resp->cached_tokens);
-    dm_metric_add("airy_llm_cost_usd", resp->cost_usd, "usd");
+    dm_metric_add("airy_llm_cost_usd_total", resp->cost_usd, "usd");
 
     if (state_path)
         (void)cost_tracker_flush(cost, state_path);
