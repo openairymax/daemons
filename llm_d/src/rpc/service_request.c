@@ -134,19 +134,18 @@ static size_t trim_input_window(llm_request_config_t *eff, const provider_t *pro
     return dropped;
 }
 
-static int cache_lookup(llm_service_t *svc, const llm_request_config_t *m, const char *ns,
+static int cache_lookup(llm_service_t *svc, const llm_request_config_t *manager, const char *ns,
                         char **text, char **key, llm_response_t **hit)
 {
     AIRY_FREE(*text);
     AIRY_FREE(*key);
     *hit = NULL;
-    *text = svc_cache_text(m);
-    *key = *text ? svc_cache_key(m->model, ns, *text) : NULL;
+    *text = svc_cache_text(manager);
+    *key = *text ? svc_cache_key(manager->model, ns, *text) : NULL;
     if (!*text || !*key)
         return -1;
-    if (svc_cache_get(svc->cache, *key, *text, m->model, ns, m->cacheable, hit) > 0 && *hit)
-        return 1;
-    return 0;
+    int r = svc_cache_get(svc->cache, *key, *text, manager->model, ns, manager->cacheable, hit);
+    return r > 0 && *hit ? 1 : 0;
 }
 
 static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager,
