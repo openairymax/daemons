@@ -33,6 +33,9 @@
 /* D2-9⑤ 端点健康探测周期：30 秒（架构改进方案 §5.2b.10）。探测本身在
  * daemon 线程池 worker 上执行，周期定时器只做一次 offload，不阻塞事件循环。 */
 #define EP_PROBE_INTERVAL_MS 30000
+/* 首轮探测延迟：supervisor 并行拉起 llm_d 与本地 llama_server，立即探测
+ * 会在端点监听前必然失败并让 status 等满一个周期（30s）才恢复。 */
+#define EP_PROBE_WARMUP_MS 2000
 
 /* D2-9⑤ 深度探针周期倍率：每 5 个轻探测周期追加一次 1-token 生成。
  * 轻探测只证明路由存在，深度探针才证明权重已加载、推理可用；倍率取值
@@ -122,6 +125,13 @@ static void ep_probe_tick(airy_event_loop_t *loop, uint64_t timer_id, void *user
         return;
     }
     ep_probe_task(arg);
+}
+
+static void ep_warmup_tick(airy_event_loop_t *loop, uint64_t timer_id, void *user_data)
+{
+    (void)user_data;
+    airy_event_loop_cancel_timer(loop, timer_id);
+    ep_probe_tick(loop, 0, NULL);
 }
 
 static void ep_load(const char *config_path)
@@ -257,10 +267,9 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
      * 探测，否则启动首轮结论只在视图内、不进状态机。 */
     ep_health_sink(g_ep, ep_note_router, NULL);
 
-    /* 首轮探测立即触发：status 在启动后即能反映真实可达性，而非等待
-     * 一个完整周期后才由 unknown 转为结论；首轮同时执行深度探针。 */
-    ep_probe_tick(NULL, 0, NULL);
-
+    /* 首轮探测延迟 EP_PROBE_WARMUP_MS：给并行拉起的本地模型留出监听窗口，
+     * 避免启动竞态把首轮结论钉成不可达；首轮仍执行深度探针。 */
+    daemon_event_driver_add_timer(driver, EP_PROBE_WARMUP_MS, ep_warmup_tick, NULL);
     daemon_event_driver_add_timer(driver, EP_PROBE_INTERVAL_MS, ep_probe_tick, NULL);
     SVC_LOG_INFO("C-L02: EP-HEALTH: probe timer registered (interval=%dms, deep_every=%d, "
                  "filter=%s)",
