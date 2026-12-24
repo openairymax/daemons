@@ -30,6 +30,13 @@
 #include "router/core/llm_router.h"
 #include "rpc/prov_internal.h"
 
+static llm_reload_hook_t s_health_hook;
+
+void llm_reload_set_health_hook(llm_reload_hook_t fn)
+{
+    s_health_hook = fn;
+}
+
 /* 退休表：排空超时后旧装载仍有请求持有其句柄，按宽限期延后回收。
  * 槽位满说明连续多次排空超时，此时强制回收最旧一档并留证，避免无界增长。 */
 static void retire_reap(llm_service_t *svc, uint64_t now)
@@ -178,7 +185,8 @@ int llm_service_reload(llm_service_t *svc)
     if (llm_rtr_reset_eps() == 0)
         register_router_endpoints(svc);
     /* 探测视图同样按新注册表重建，否则 status 在重载后仍展示旧端点。 */
-    svc_health_rebind();
+    if (s_health_hook)
+        s_health_hook();
 
     if (svc_swap_commit(&svc->swap) != 0) {
         SVC_LOG_ERROR("C-L02: SVC: swap commit rejected — drain state lost");
