@@ -422,6 +422,8 @@ static int executor_run_impl(tool_executor_t *exec, const tool_metadata_t *meta,
      */
     int exec_result = 0;
     const char *deny_msg = NULL;
+    SVC_LOG_INFO("DIAG exe=%s arg1=%s cap=%zu", meta->executable,
+                 argv[1] ? argv[1] : "(null)", cap_size);
     airy_err_t sb_ret = exec_sandbox_run(exec, meta, argv, output_buffer, cap_size, timeout_ms,
                                          cancel_token, &output_buffer, &exec_result, &deny_msg);
     if (sb_ret != AIRY_OK) {

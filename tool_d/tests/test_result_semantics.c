@@ -138,7 +138,7 @@ static void test_empty_output(void)
                 olen, res->error ? res->error : "(null)", res->output ? res->output : "");
         for (size_t i = 0; i < 32 && i < olen; i++)
             fprintf(stderr, "%02x ", (unsigned)(unsigned char) res->output[i]);
-        fprintf(stderr, "\n");
+        fprintf(stderr, "\nTAIL=%.200s\n", olen > 200 ? res->output + olen - 200 : res->output);
     }
     assert(res->output != NULL && res->output[0] == '\0');
     tool_result_free(res);
