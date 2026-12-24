@@ -56,7 +56,7 @@ typedef struct {
     uint64_t token_budget;                  /* 请求 token 预算（0 = 取策略/机制缺省） */
     const char *resume_token;               /* 续跑令牌（可 NULL；非空时不重放全量历史） */
     bool allow_dangerous;                   /* 高危工具放行声明（透传 tool_d 审批门） */
-    /* 授权主体：代理档案自报 id（如 coding_v1），未署名时留空——tool_d 据此
+    /* 授权主体：代理档案自报 id，未署名时为归一化执行主体 coding_v1——tool_d 据此
      * 回落 "tool_d" 并沿用既有 ACL 语义。不得填会话实例号：ACL 里没有实例
      * 条目，填了会让每一次工具调用都 fail-closed。 */
     const char *agent_id;

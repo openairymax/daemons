@@ -53,15 +53,17 @@ static cJSON *run_msgs_mem(run_ctx_t *c, const cJSON *history)
 static void run_loop(run_ctx_t *c, const cJSON *history)
 {
     cJSON *msgs = run_msgs_mem(c, history);
-    /* 身份两分账（V-05）：agent_id 是授权主体，只取代理档案自报 id（如
-     * coding_v1）；未署名就留空，由 tool_d 回落 "tool_d"——把会话实例号当
-     * 主体会让 ACL 每次都 fail-closed。audit_id 才是留痕主体：命名优先，
-     * 缺省回退会话 id，tool_d 台账五字段的 agent 位不再缺位。 */
+    /* 身份两分账（V-05）：agent_id 是授权主体，取代理档案自报 id；未署名时
+     * 使用归一化执行主体 coding_v1（permission_rules.yaml v1.1.0：reactive-agent
+     * 归一化到 coding_v1），不再留空依赖 tool_d 回落内部主体。audit_id 才是
+     * 留痕主体：命名优先，缺省回退会话 id，tool_d 台账五字段的 agent 位不再
+     * 缺位。 */
     cJSON *spec_id = cJSON_IsObject(c->agent_spec) ? cJSON_GetObjectItem(c->agent_spec, "id")
                                                    : NULL;
     const char *named = (cJSON_IsString(spec_id) && spec_id->valuestring[0])
                             ? spec_id->valuestring
                             : NULL;
+    const char *subject = named ? named : "coding_v1";
     const char *audit_id = named ? named : c->sess;
     agent_run_loop_args_t args = {.prompt = c->prompt,
                                   .history = msgs,
@@ -72,7 +74,7 @@ static void run_loop(run_ctx_t *c, const cJSON *history)
                                   .token_budget = c->task ? (uint64_t)c->task->budget_tokens : 0,
                                   .resume_token = c->resume_token,
                                   .allow_dangerous = c->task && c->task->allow_dangerous,
-                                  .agent_id = named,
+                                  .agent_id = subject,
                                   .audit_id = audit_id};
     agent_run_loop_result_t lr = {0};
 

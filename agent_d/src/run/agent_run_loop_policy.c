@@ -207,7 +207,7 @@ airy_cancel_token_t *run_tok(const agent_run_session_t *s)
 }
 
 /* 组装 execute_tool 参数；分配失败返回 NULL。身份两分账（V-05/N-9）：
- * agent_id 是授权主体，只有命名代理才下发，缺位时由 tool_d 回落 "tool_d"；
+ * agent_id 是授权主体，由调用方解析为命名代理或归一化执行主体 coding_v1；
  * audit_id 是审计主体（命名为准，缺省为会话实例号），只进台账不参与 ACL。
  * 凭据 approval_request_id 非空才下发：交互审批的 pending 键由 agent_d 预先
  * 亮出，tool_d 以同一凭据开 pending（N-9），裁决回帧据此对上本次执行。 */
