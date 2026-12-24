@@ -298,6 +298,36 @@ static int rv_pipeline(const char *goal, const char *body, const char *json,
  * output_json?, output_body?（C-4：产物正文，B 侧必读）, output_signatures?[],
  * gate_reason?(t1f), drift?(t1f), facts_json?(pipeline)}
  * result: {verdict: -1|0..3, reason} */
+static int review_route(cJSON *params, const char *goal, const char *oj, const char *ob,
+                        int *verdict, int *is_pipe, char *reason, size_t cap)
+{
+    cJSON *md = cJSON_GetObjectItem(params, "mode");
+    if (cJSON_IsString(md) && md->valuestring && strcmp(md->valuestring, "pipeline") == 0) {
+        *is_pipe = 1;
+        cJSON *fj = cJSON_GetObjectItem(params, "facts_json");
+        const char *facts = cJSON_IsString(fj) ? fj->valuestring : NULL;
+        *verdict = rv_pipeline(goal, ob, oj, facts, reason, cap);
+        return 0;
+    }
+    cJSON *stage = cJSON_GetObjectItem(params, "stage");
+    if (!cJSON_IsString(stage) || !stage->valuestring || !stage->valuestring[0])
+        return 1;
+    if (strcmp(stage->valuestring, "t2") == 0) {
+        cJSON *sigs = cJSON_GetObjectItem(params, "output_signatures");
+        *verdict = review_t2(goal, oj, ob, sigs, reason, cap);
+        return 0;
+    }
+    if (strcmp(stage->valuestring, "t1f") == 0) {
+        cJSON *gr = cJSON_GetObjectItem(params, "gate_reason");
+        cJSON *df = cJSON_GetObjectItem(params, "drift");
+        const char *gate_reason = cJSON_IsString(gr) ? gr->valuestring : NULL;
+        int drift = cJSON_IsNumber(df) ? (int)df->valuedouble : 0;
+        *verdict = review_t1f(gate_reason, drift, goal, oj, ob, reason, cap);
+        return 0;
+    }
+    return 2;
+}
+
 void review_svc_process(cJSON *params, int id, void *user_data)
 {
     airy_sock_t client_fd = *(airy_sock_t *)user_data;
@@ -311,32 +341,15 @@ void review_svc_process(cJSON *params, int id, void *user_data)
     int verdict = -1;
     int is_pipe = 0;
     char reason[REVIEW_REASON_MAX] = "";
-    cJSON *md = cJSON_GetObjectItem(params, "mode");
-    if (cJSON_IsString(md) && md->valuestring && strcmp(md->valuestring, "pipeline") == 0) {
-        is_pipe = 1;
-        cJSON *fj = cJSON_GetObjectItem(params, "facts_json");
-        const char *facts = cJSON_IsString(fj) ? fj->valuestring : NULL;
-        verdict = rv_pipeline(node_goal, output_body, output_json, facts, reason,
-                              sizeof(reason));
-    } else {
-        cJSON *stage = cJSON_GetObjectItem(params, "stage");
-        JSONRPC_REQUIRE(cJSON_IsString(stage) && stage->valuestring && stage->valuestring[0],
-                        client_fd, "Missing stage string", id);
-        if (strcmp(stage->valuestring, "t2") == 0) {
-            cJSON *sigs = cJSON_GetObjectItem(params, "output_signatures");
-            verdict = review_t2(node_goal, output_json, output_body, sigs, reason,
-                                sizeof(reason));
-        } else if (strcmp(stage->valuestring, "t1f") == 0) {
-            cJSON *gr = cJSON_GetObjectItem(params, "gate_reason");
-            cJSON *df = cJSON_GetObjectItem(params, "drift");
-            const char *gate_reason = cJSON_IsString(gr) ? gr->valuestring : NULL;
-            int drift = cJSON_IsNumber(df) ? (int)df->valuedouble : 0;
-            verdict = review_t1f(gate_reason, drift, node_goal, output_json, output_body,
-                                 reason, sizeof(reason));
-        } else {
-            JSONRPC_SEND_ERROR(client_fd, JSONRPC_INVALID_PARAMS, "Unknown stage", id);
-            return;
-        }
+    int route = review_route(params, node_goal, output_json, output_body,
+                             &verdict, &is_pipe, reason, sizeof(reason));
+    if (route == 1) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INVALID_PARAMS, "Missing stage string", id);
+        return;
+    }
+    if (route == 2) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INVALID_PARAMS, "Unknown stage", id);
+        return;
     }
 
     if (is_pipe && verdict < 0) {

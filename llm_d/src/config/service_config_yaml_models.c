@@ -316,6 +316,12 @@ static int svc_yaml_tristate(const char *v)
     return svc_yaml_truthy(v);
 }
 
+static uint32_t svc_yaml_tok(const char *s)
+{
+    int n = svc_tokens_parse(s);
+    return n > 0 ? (uint32_t)n : 0;
+}
+
 static void svc_yaml_hw_apply(model_entry_t *m, struct yaml_node *item)
 {
     const char *acc = svc_yaml_item_str(item, "accelerator");
@@ -334,15 +340,9 @@ static void svc_yaml_hw_apply(model_entry_t *m, struct yaml_node *item)
         m->hw_caps.accelerator = svc_yaml_accel(acc);
     if (vr)
         m->hw_caps.vram_bytes = svc_yaml_bytes(vr);
-    if (mc) {
-        int n = svc_tokens_parse(mc);
-        if (n > 0)
-            m->hw_caps.max_context = (uint32_t)n;
-    } else if (cw_fallback) {
-        int n = svc_tokens_parse(m->context_window);
-        if (n > 0)
-            m->hw_caps.max_context = (uint32_t)n;
-    }
+    const char *ctx = mc ? mc : (cw_fallback ? m->context_window : NULL);
+    if (ctx)
+        m->hw_caps.max_context = svc_yaml_tok(ctx);
     if (st)
         m->hw_caps.supports_stream = svc_yaml_tristate(st);
     if (tl)

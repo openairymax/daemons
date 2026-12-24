@@ -25,7 +25,7 @@
 #include "plugin_discovery.h"
 #include "plugin_permission.h"
 #include "plugin_service.h"
-#include "sandbox/os_sandbox.h"
+#include "sandbox/os_fs.h"
 #include "svc_logger.h"
 
 #include <cjson/cJSON.h>

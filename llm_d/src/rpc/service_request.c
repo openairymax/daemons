@@ -134,6 +134,21 @@ static size_t trim_input_window(llm_request_config_t *eff, const provider_t *pro
     return dropped;
 }
 
+static int cache_lookup(llm_service_t *svc, const llm_request_config_t *m, const char *ns,
+                        char **text, char **key, llm_response_t **hit)
+{
+    AIRY_FREE(*text);
+    AIRY_FREE(*key);
+    *hit = NULL;
+    *text = svc_cache_text(m);
+    *key = *text ? svc_cache_key(m->model, ns, *text) : NULL;
+    if (!*text || !*key)
+        return -1;
+    if (svc_cache_get(svc->cache, *key, *text, m->model, ns, m->cacheable, hit) > 0 && *hit)
+        return 1;
+    return 0;
+}
+
 static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager,
                          llm_response_t **out_response)
 {
@@ -141,23 +156,21 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
     if (grc != AIRY_OK)
         return grc;
 
-    char *cache_text = svc_cache_text(manager);
     char ns_hint[SVC_CACHE_HINT_MAX];
     svc_cache_hint(manager, ns_hint, sizeof(ns_hint));
+    char *cache_text = NULL;
+    char *cache_key = NULL;
+    llm_response_t *cached_resp = NULL;
     /* 进程内 L0 与跨进程 L1 必须同作用域，否则换采样参数后仍会命中
      * 旧请求的结果。 */
-    char *cache_key = cache_text ? svc_cache_key(manager->model, ns_hint, cache_text) : NULL;
-    if (!cache_text || !cache_key) {
+    int crc = cache_lookup(svc, manager, ns_hint, &cache_text, &cache_key, &cached_resp);
+    if (crc < 0) {
         SVC_LOG_ERROR("C-L02: SVC: COMPLETE-FAIL cache key alloc, STACK: llm_service_complete");
         AIRY_FREE(cache_text);
         AIRY_FREE(cache_key);
         return AIRY_ERR_OUT_OF_MEMORY;
     }
-
-    llm_response_t *cached_resp = NULL;
-    int cache_status = svc_cache_get(svc->cache, cache_key, cache_text, manager->model, ns_hint,
-                                     manager->cacheable, &cached_resp);
-    if (cache_status > 0 && cached_resp) {
+    if (crc > 0) {
         /* 缓存命中未访问上游：不重复计费，也不把旧响应的 token 累加进路由统计。 */
         AIRY_FREE(cache_text);
         AIRY_FREE(cache_key);
@@ -183,20 +196,15 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
     size_t dropped = trim_input_window(&eff, prov);
     if (dropped > 0) {
         svc_route_req(svc, &eff, false, &req);
-        AIRY_FREE(cache_text);
-        AIRY_FREE(cache_key);
-        cache_text = svc_cache_text(&eff);
-        cache_key = cache_text ? svc_cache_key(eff.model, ns_hint, cache_text) : NULL;
-        if (!cache_text || !cache_key) {
+        llm_response_t *trimmed_hit = NULL;
+        crc = cache_lookup(svc, &eff, ns_hint, &cache_text, &cache_key, &trimmed_hit);
+        if (crc < 0) {
             AIRY_FREE(cache_text);
             AIRY_FREE(cache_key);
             return AIRY_ERR_OUT_OF_MEMORY;
         }
         /* 裁剪后的键与写入键同源；命中则同样不再访问上游、不再计费。 */
-        llm_response_t *trimmed_hit = NULL;
-        if (svc_cache_get(svc->cache, cache_key, cache_text, eff.model, ns_hint, eff.cacheable,
-                          &trimmed_hit) > 0 &&
-            trimmed_hit) {
+        if (crc > 0) {
             AIRY_FREE(cache_text);
             AIRY_FREE(cache_key);
             *out_response = trimmed_hit;

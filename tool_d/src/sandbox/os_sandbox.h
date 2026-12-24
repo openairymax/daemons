@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "os_fs.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -114,9 +116,6 @@ int osb_precheck(int ll_ok, const os_sandbox_cfg_t *cfg);
  * path escapes the workspace or resolution fails (fail-closed). */
 int os_sandbox_fs_confine(const char *path, int for_write, char *resolved,
                           size_t resolved_cap);
-
-/* Canonicalize path into caller buffer; fails if result would not fit. */
-int os_fs_realpath(const char *path, char *out, size_t cap);
 
 /* Resolve the canonical workspace root used by fs confinement (the
  * AIRY_TOOL_SANDBOX_WORKSPACE entry canonicalized, or the current
