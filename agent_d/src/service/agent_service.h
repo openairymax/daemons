@@ -185,6 +185,13 @@ typedef struct {
 int agent_service_get_perf(agent_service_t *svc, agent_perf_stats_t *out);
 
 /**
+ * @brief Check service readiness invariants for health probes.
+ * @param svc Agent service instance
+ * @return 1 when initialized and consistent, 0 otherwise
+ */
+int agent_service_ready(agent_service_t *svc);
+
+/**
  * @brief Reap idle agent child processes (P0-3: prevent child leaks).
  *
  * Iterates agents in running state with live children; when

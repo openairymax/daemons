@@ -376,7 +376,7 @@ static void handle_count(int id, airy_sock_t client_fd)
 
 static void handle_health_check(int id, airy_sock_t client_fd)
 {
-    bool healthy = g_service != NULL;
+    bool healthy = agent_service_ready(g_service) != 0;
     size_t agents = healthy ? agent_service_count(g_service) : 0;
 
     cJSON *result = cJSON_CreateObject();

@@ -440,7 +440,7 @@ void handle_health_check(int id, airy_sock_t client_fd)
 {
     cJSON *result = cJSON_CreateObject();
     cJSON_AddStringToObject(result, "service", "mem_d");
-    cJSON_AddBoolToObject(result, "healthy", g_service != NULL);
+    cJSON_AddBoolToObject(result, "healthy", mem_service_ready(g_service) != 0);
     cJSON_AddNumberToObject(result, "record_count", (double)mem_service_count(g_service));
     cJSON_AddNumberToObject(result, "timestamp", (double)(uint64_t)time(NULL) * 1000);
 

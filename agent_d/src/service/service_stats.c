@@ -9,6 +9,17 @@
 
 #include "agent_service_internal.h"
 
+int agent_service_ready(agent_service_t *svc)
+{
+    if (!svc || !svc->initialized)
+        return 0;
+    if (svc->agent_count > svc->max_agents)
+        return 0;
+    if (svc->agent_count > 0 && !svc->agents)
+        return 0;
+    return 1;
+}
+
 int agent_service_list(agent_service_t *svc, char ***out_agent_ids, size_t *out_count)
 {
     if (!svc || !svc->initialized || !out_agent_ids || !out_count)

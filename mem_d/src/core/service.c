@@ -428,6 +428,17 @@ size_t mem_service_count(mem_service_t *svc)
     return c;
 }
 
+int mem_service_ready(mem_service_t *svc)
+{
+    if (!svc || !svc->initialized)
+        return 0;
+    if (svc->record_count > svc->max_records)
+        return 0;
+    if (svc->max_records > 0 && !svc->records)
+        return 0;
+    return 1;
+}
+
 /* ── Free helpers ────────────────────────────────────────────────────── */
 
 void mem_search_hits_free(mem_search_hit_t *hits, size_t count)
