@@ -119,6 +119,34 @@ void plugin_rpc_fini(void)
     plugin_permission_destroy();
 }
 
+/* Canonicalize a path across POSIX and Windows; fail rather than truncate so
+ * the prefix confinement check only ever sees a fully resolved path. */
+static int prpc_real(const char *path, char *out, size_t cap)
+{
+    if (!path || !path[0])
+        return -1;
+#if defined(_WIN32)
+    return _fullpath(out, path, cap) ? 0 : -1;
+#else
+    char *real = realpath(path, NULL);
+    if (!real)
+        return -1;
+    size_t len = strlen(real);
+    if (len >= cap) {
+        AIRY_FREE(real);
+        return -1;
+    }
+    AIRY_MEMCPY(out, real, len + 1);
+    AIRY_FREE(real);
+    return 0;
+#endif
+}
+
+static int prpc_is_sep(char c)
+{
+    return c == '/' || c == '\\';
+}
+
 /* RPC 路径只放行 $AIRY_HOME/ecosystem/plugins 内、已发现且通过策略授权的
  * 插件库，阻断任意路径 dlopen（本机客户端借此加载任意 .so 的 RCE 面）。 */
 static int prpc_lib_ok(const char *path)
@@ -126,19 +154,20 @@ static int prpc_lib_ok(const char *path)
     char root[PLUGIN_DISCOVERY_MAX_PATH];
     char base[PLUGIN_DISCOVERY_MAX_PATH];
     char real[PLUGIN_DISCOVERY_MAX_PATH];
-    if (!path || !path[0] || !realpath(path, real))
+    if (prpc_real(path, real, sizeof(real)) != 0)
         return 0;
     snprintf(root, sizeof(root), "%s/ecosystem/plugins", airy_home_dir());
-    if (!realpath(root, base))
+    if (prpc_real(root, base, sizeof(base)) != 0)
         return 0;
     size_t n = strlen(base);
-    if (strncmp(real, base, n) != 0 || real[n] != '/')
+    if (strncmp(real, base, n) != 0 || !prpc_is_sep(real[n]))
         return 0;
     for (size_t i = 0; i < g_discovered_count; i++) {
         char dreal[PLUGIN_DISCOVERY_MAX_PATH];
         if (!g_discovered[i].valid)
             continue;
-        if (!realpath(g_discovered[i].library_path, dreal) || strcmp(dreal, real) != 0)
+        if (prpc_real(g_discovered[i].library_path, dreal, sizeof(dreal)) != 0 ||
+            strcmp(dreal, real) != 0)
             continue;
         char denied[512] = {0};
         return plugin_permission_check((const char(*)[64])g_discovered[i].permissions,
