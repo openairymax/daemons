@@ -49,8 +49,8 @@ static void test_mode_rules(void)
     expect_mode("打开火狐", NULL, AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_RESOURCE_VERB);
     expect_mode("安装火狐", NULL, AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_ENGINEERING_VERB);
     expect_mode("你好呀", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_SHORT_CHAT);
-    expect_mode("你好呀", "chat", AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_EXPLICIT_CHAT);
-    expect_mode("打开火狐", "chat", AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_EXPLICIT_CHAT);
+    expect_mode("你好呀", "chat", AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_SHORT_CHAT);
+    expect_mode("打开火狐", "chat", AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_RESOURCE_VERB);
     expect_mode("你好呀", "task", AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_EXPLICIT_TASK);
 
     /* 长目标：128 个码点优先于动词规则 */
@@ -74,12 +74,13 @@ static void test_mode_rules(void)
     /* auto 与 NULL 等价 */
     expect_mode("打开火狐", "auto", AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_RESOURCE_VERB);
 
-    /* 续跑请求没有 goal：显式声明的模式仍须生效；未声明则非法入参。 */
+    /* 续跑请求没有 goal：只有显式 task 可独立成立；chat 与缺省都非法。 */
     expect_mode(NULL, "task", AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_EXPLICIT_TASK);
-    expect_mode(NULL, "chat", AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_EXPLICIT_CHAT);
     {
         char mode[8] = {0};
         char reason[AGENT_TASK_REASON_LEN] = {0};
+        CHECK(atk_decide_mode(NULL, "chat", mode, sizeof(mode), reason, sizeof(reason)) == -1,
+              "NULL goal with chat downgrade must be rejected");
         CHECK(atk_decide_mode(NULL, NULL, mode, sizeof(mode), reason, sizeof(reason)) == -1,
               "NULL goal without declared mode must be rejected");
     }

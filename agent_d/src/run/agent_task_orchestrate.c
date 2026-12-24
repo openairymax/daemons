@@ -129,11 +129,9 @@ int atk_decide_mode(const char *goal, const char *declared_mode, char *mode,
     if (!mode || !reason || mode_size == 0 || reason_size == 0)
         return -1;
 
-    /* 显式声明优先：客户端明确要求 chat/task 时不再跑规则。
-     * 续跑请求（resume_token）没有 goal，同样以声明模式为准。 */
-    if (declared_mode && strcmp(declared_mode, AGENT_TASK_MODE_CHAT) == 0)
-        return set_mode(mode, mode_size, reason, reason_size,
-                        AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_EXPLICIT_CHAT);
+    /* 显式 task 只会收紧门禁，予以保留；显式 chat 是降级声明，直接忽略并
+     * 交回规则裁决，避免客户端用 mode=chat 绕过 GCCP 与判据门禁。
+     * 续跑请求（resume_token）没有 goal，只接受显式 task 或由调用方补齐。 */
     if (declared_mode && strcmp(declared_mode, AGENT_TASK_MODE_TASK) == 0)
         return set_mode(mode, mode_size, reason, reason_size,
                         AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_EXPLICIT_TASK);
