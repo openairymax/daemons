@@ -25,7 +25,7 @@ void ep_health_destroy(ep_health_t *h);
 /* 热重载后按新注册表重建端点快照（保留 sink 与探测参数）。视图与并发
  * 探测共用同一把锁，重建期间 probe/cold/json 不会看到半成品。返回 0
  * 成功，-1 参数非法。 */
-int ep_health_rebind(ep_health_t *h, provider_registry_t *reg);
+int ep_rebind(ep_health_t *h, provider_registry_t *reg);
 
 /* 对全部已知端点发起一次幂等只读探测并刷新可达性/延迟。运行在 daemon
  * 线程池 worker 上（探测量级为端点数量级，远小于池容量）。

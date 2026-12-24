@@ -147,10 +147,10 @@ int agent_run_start(const char *prompt, const char *model, const cJSON *history,
 
 /* 续跑令牌仅在检查点登记为 paused 时可信（无签名令牌须 fail-closed）。 */
 int ckpt_tok_paused(const char *token);
-int ckpt_tok_paused_s(const char *token, const char *sess);
+int ckpt_sess_ok(const char *token, const char *sess);
 int ckpt_tok_active(const char *token, const char *sess);
-int agent_ckpt_claim(const char *token, const char *sess);
-int agent_ckpt_session(const char *token, char *out, size_t cap);
+int ckpt_claim(const char *token, const char *sess);
+int ckpt_sess(const char *token, char *out, size_t cap);
 
 #ifdef __cplusplus
 }

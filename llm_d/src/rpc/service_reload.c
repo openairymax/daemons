@@ -32,7 +32,7 @@
 
 static llm_reload_hook_t s_health_hook;
 
-void llm_reload_set_health_hook(llm_reload_hook_t fn)
+void llm_hook_set(llm_reload_hook_t fn)
 {
     s_health_hook = fn;
 }

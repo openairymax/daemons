@@ -347,10 +347,10 @@ static cJSON *ck_find_tok(cJSON *root, const char *token, const char *sess, int 
 
 int ckpt_tok_paused(const char *token)
 {
-    return ckpt_tok_paused_s(token, NULL);
+    return ckpt_sess_ok(token, NULL);
 }
 
-int ckpt_tok_paused_s(const char *token, const char *sess)
+int ckpt_sess_ok(const char *token, const char *sess)
 {
     cJSON *root;
     int found = 0;
@@ -382,7 +382,7 @@ int ckpt_tok_active(const char *token, const char *sess)
     return found;
 }
 
-int agent_ckpt_claim(const char *token, const char *sess)
+int ckpt_claim(const char *token, const char *sess)
 {
     cJSON *root;
     cJSON *it;
@@ -402,7 +402,7 @@ int agent_ckpt_claim(const char *token, const char *sess)
     return rc;
 }
 
-int agent_ckpt_session(const char *token, char *out, size_t cap)
+int ckpt_sess(const char *token, char *out, size_t cap)
 {
     cJSON *root;
     cJSON *it;

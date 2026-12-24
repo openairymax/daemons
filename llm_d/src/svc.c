@@ -63,7 +63,7 @@ ep_health_t *g_ep = NULL;
 /* daemon 线程池句柄：定时器回调在事件循环线程执行，网络探测必须
  * offload 至此，避免阻塞事件循环。生命周期归 daemon 框架，本件只借用。 */
 static thread_pool_t *g_ep_pool = NULL;
-static void svc_health_rebind(void);
+static void svc_ep_rebind(void);
 
 /* 探测轮次：只在事件循环线程递增，故无需原子；用于裁决本轮是否追加
  * 深度探针（首轮即 deep，让启动后的第一次结论就覆盖整条推理链）。 */
@@ -268,7 +268,7 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
     /* D2-5：探测结论经 sink 汇入端点健康唯一状态机。接线必须先于首轮
      * 探测，否则启动首轮结论只在视图内、不进状态机。 */
     ep_health_sink(g_ep, ep_note_router, NULL);
-    llm_reload_set_health_hook(svc_health_rebind);
+    llm_hook_set(svc_ep_rebind);
 
     /* 首轮探测延迟 EP_PROBE_WARMUP_MS：给并行拉起的本地模型留出监听窗口，
      * 避免启动竞态把首轮结论钉成不可达；首轮仍执行深度探针。 */
@@ -280,13 +280,13 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
     return 0;
 }
 
-static void svc_health_rebind(void)
+static void svc_ep_rebind(void)
 {
     if (!g_ep || !g_service)
         return;
     provider_registry_t *reg = llm_svc_reg(g_service);
     if (reg)
-        (void)ep_health_rebind(g_ep, reg);
+        (void)ep_rebind(g_ep, reg);
 }
 
 void svc_destroy(void)
@@ -297,7 +297,7 @@ void svc_destroy(void)
     (void)signal(SIGHUP, SIG_DFL);
 #endif
     g_cfg_hup = 0;
-    llm_reload_set_health_hook(NULL);
+    llm_hook_set(NULL);
 
     /* daemon_cleanup 先销毁事件驱动（含线程池 join + 定时器），后调
      * svc_destroy：此刻已无在飞探测、无定时器回调，销毁视图无并发读。 */

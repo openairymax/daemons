@@ -213,7 +213,7 @@ static int run_loop_init(loop_ctx_t *r, const agent_run_loop_args_t *args,
     snprintf(r->llm_sock, sizeof(r->llm_sock), "%s", airy_runtime_dir_socket("llm.sock"));
     agent_ledger_init(&r->lg, r->sess);
 
-    if (args->resume_token && run_resume_usage(args->resume_token, &r->resume_used,
+    if (args->resume_token && resume_usage(args->resume_token, &r->resume_used,
                                                &r->resume_tokens)) {
         out->tokens = r->resume_tokens;
         out->rounds_used = r->resume_used;

@@ -172,7 +172,7 @@ void ep_health_destroy(ep_health_t *h)
     AIRY_FREE(h);
 }
 
-int ep_health_rebind(ep_health_t *h, provider_registry_t *reg)
+int ep_rebind(ep_health_t *h, provider_registry_t *reg)
 {
     if (!h || !reg)
         return -1;

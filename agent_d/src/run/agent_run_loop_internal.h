@@ -144,7 +144,7 @@ int run_all_sub(cJSON *calls, int n);
 int tool_parallel(loop_ctx_t *r, cJSON *calls, int n);
 /* seed */
 cJSON *resume_parse(const char *tok);
-int run_resume_usage(const char *tok, int *used, uint64_t *tokens);
+int resume_usage(const char *tok, int *used, uint64_t *tokens);
 char *run_seed_render(const cJSON *p);
 int run_seed(loop_ctx_t *r);
 void run_fit(char *buf, size_t cap, const char *src);

@@ -125,7 +125,7 @@ cJSON *resume_parse(const char *tok)
     return p;
 }
 
-int run_resume_usage(const char *tok, int *used, uint64_t *tokens)
+int resume_usage(const char *tok, int *used, uint64_t *tokens)
 {
     cJSON *p = resume_parse(tok);
     const cJSON *u;
