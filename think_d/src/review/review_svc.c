@@ -309,9 +309,11 @@ void review_svc_process(cJSON *params, int id, void *user_data)
     const char *output_body = cJSON_IsString(ob) ? ob->valuestring : NULL;
 
     int verdict = -1;
+    int is_pipe = 0;
     char reason[REVIEW_REASON_MAX] = "";
     cJSON *md = cJSON_GetObjectItem(params, "mode");
     if (cJSON_IsString(md) && md->valuestring && strcmp(md->valuestring, "pipeline") == 0) {
+        is_pipe = 1;
         cJSON *fj = cJSON_GetObjectItem(params, "facts_json");
         const char *facts = cJSON_IsString(fj) ? fj->valuestring : NULL;
         verdict = rv_pipeline(node_goal, output_body, output_json, facts, reason,
@@ -337,6 +339,11 @@ void review_svc_process(cJSON *params, int id, void *user_data)
         }
     }
 
+    if (is_pipe && verdict < 0) {
+        JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR,
+                           reason[0] ? reason : "Review pipeline unavailable", id);
+        return;
+    }
     cJSON *res = cJSON_CreateObject();
     if (!res) {
         JSONRPC_SEND_ERROR(client_fd, JSONRPC_INTERNAL_ERROR, "Out of memory", id);

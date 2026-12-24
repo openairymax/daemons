@@ -29,17 +29,19 @@
 #define ARV_MS 180000
 
 /* 判定取值并搬运归因：think.review pipeline 档返回 {verdict, reason}。 */
-static void arv_take(const cJSON *res, agent_review_result_t *out)
+static int arv_take(const cJSON *res, agent_review_result_t *out)
 {
     if (!cJSON_IsObject(res))
-        return;
+        return 0;
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(res, "verdict");
-    if (cJSON_IsNumber(v) && v->valuedouble >= AIRY_REVIEW_PASS &&
-        v->valuedouble <= AIRY_REVIEW_SKIP)
-        out->verdict = (int)v->valuedouble;
+    if (!cJSON_IsNumber(v) || v->valuedouble < AIRY_REVIEW_PASS ||
+        v->valuedouble > AIRY_REVIEW_SKIP)
+        return 0;
+    out->verdict = (int)v->valuedouble;
     const cJSON *r = cJSON_GetObjectItemCaseSensitive(res, "reason");
     if (cJSON_IsString(r) && r->valuestring)
         snprintf(out->reason, sizeof(out->reason), "%s", r->valuestring);
+    return 1;
 }
 
 int agent_rev_apply(const char *goal, const char *body, const char *artifact_json,
@@ -84,7 +86,7 @@ int agent_rev_apply(const char *goal, const char *body, const char *artifact_jso
         SVC_LOG_WARN("agent.review: malformed think.review response");
         return -1;
     }
-    arv_take(res, out);
+    int took = arv_take(res, out);
     cJSON_Delete(res);
-    return 0;
+    return took ? 0 : -1;
 }
