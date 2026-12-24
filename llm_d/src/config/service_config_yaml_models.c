@@ -334,9 +334,11 @@ static void svc_yaml_hw_apply(model_entry_t *m, struct yaml_node *item)
         m->hw_caps.accelerator = svc_yaml_accel(acc);
     if (vr)
         m->hw_caps.vram_bytes = svc_yaml_bytes(vr);
-    if (mc)
-        m->hw_caps.max_context = (uint32_t)strtoul(mc, NULL, 10);
-    else if (cw_fallback) {
+    if (mc) {
+        int n = svc_tokens_parse(mc);
+        if (n > 0)
+            m->hw_caps.max_context = (uint32_t)n;
+    } else if (cw_fallback) {
         int n = svc_tokens_parse(m->context_window);
         if (n > 0)
             m->hw_caps.max_context = (uint32_t)n;
