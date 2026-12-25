@@ -31,7 +31,7 @@ typedef enum {
     OS_SANDBOX_MODE_STRICT = 2,
 } os_sandbox_mode_t;
 
-typedef struct {
+typedef struct os_sandbox_cfg {
     os_sandbox_mode_t mode;
     char workspace[1024];
     int net_access;

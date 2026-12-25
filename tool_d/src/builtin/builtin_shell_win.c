@@ -18,7 +18,6 @@
 #include "builtin/builtin_buf_internal.h"
 #include "builtin/builtin_limits_internal.h"
 #include "builtin/builtin_shell_internal.h"
-#include "sandbox/os_sandbox.h"
 
 #include <stdio.h>
 #include <string.h>

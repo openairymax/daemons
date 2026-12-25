@@ -14,7 +14,6 @@
 
 #include "builtin/builtin_exec_internal.h"
 #include "airy_memory.h"
-#include "sandbox/os_sandbox.h"
 
 #ifndef _WIN32
 /* ============================================================================

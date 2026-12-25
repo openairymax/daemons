@@ -14,7 +14,8 @@
 #ifndef AIRY_RT_TOOL_BUILTIN_SHELL_INTERNAL_H
 #define AIRY_RT_TOOL_BUILTIN_SHELL_INTERNAL_H
 
-#include "sandbox/os_sandbox.h"
+/* 仅以指针出现在接口签名中：前置声明配置类型，避免拉入机制头。 */
+typedef struct os_sandbox_cfg os_sandbox_cfg_t;
 
 #ifdef __cplusplus
 extern "C" {
