@@ -11,7 +11,6 @@
 
 #include "agent_run_loop_policy.h"
 #include "airy_tool_schema.h"
-#include "err_class.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -67,7 +66,7 @@ uint64_t tokens_resolve(uint64_t requested)
  * 区别只在 retryable——该字段由 'E' 帧真实上游码的错误类别判定。
  * retryable 只表示「原样重发是否安全」，不等于能推进：budget 必须用令牌
  * 续跑，重发同一 prompt 只会再耗一轮预算；denied 需人工放行后重提。 */
-agent_fail_desc_t agent_fail_class(int rc, int denied, int fail_code, int fail_transport)
+agent_fail_desc_t fail_classify(int rc, int denied, int fail_code, int fail_transport)
 {
     agent_fail_desc_t d = {AIRY_RS_ORIGIN_AGENT, AIRY_RS_REASON_AGENT, 0,
                            AIRY_RS_NEXT_INSPECT};
@@ -132,7 +131,22 @@ int fail_retryable(int rc, int fail_code, int fail_transport)
 {
     if (rc != AGENT_RUN_RC_LLM_FAIL)
         return 0;
-    return agent_fail_class(rc, 0, fail_code, fail_transport).retryable;
+    return fail_classify(rc, 0, fail_code, fail_transport).retryable;
+}
+
+const char *run_state_name(int rc, int cancelled, int fail_code, int fail_transport)
+{
+    if (cancelled)
+        return "failed";
+    if (rc == AGENT_RUN_RC_UNMET || rc == AGENT_RUN_RC_TOOL_FUSE)
+        return "failed";
+    if (rc == AGENT_RUN_RC_LLM_FAIL && !fail_retryable(rc, fail_code, fail_transport))
+        return "failed";
+    if (rc == AGENT_RUN_RC_UNVERIFIED)
+        return AIRY_RS_STATE_UNVERIFIED;
+    if (rc == 0)
+        return "completed";
+    return "paused";
 }
 
 /* 构建 llm_d complete_stream 请求（透传本轮工具目录与常规生成参数）。

@@ -241,7 +241,7 @@ static const char *run_stop_reason(int rc, int cancelled, int hit_tokens, int hi
         return AIRY_RS_STOP_DONE;
     if (rc == AIRY_EBUDGET)
         return (hit_tokens || hit_seconds) ? AIRY_RS_REASON_BUDGET : AIRY_RS_STOP_ROUNDS;
-    return agent_fail_class(rc, denied, fail_code, fail_transport).reason;
+    return fail_classify(rc, denied, fail_code, fail_transport).reason;
 }
 
 /* 主轮次推进（N-7）：limit<=0 不设上限，运行到完成；每轮先查取消与 token

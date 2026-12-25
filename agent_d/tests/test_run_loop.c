@@ -377,8 +377,7 @@ static void test_run_state(void)
     CHECK(strcmp(run_state_name(AGENT_RUN_RC_LLM_FAIL, 0, AIRY_ERR_LLM_AUTH_FAIL, 0), "failed") ==
               0,
           "state: provider auth failure is terminal failed");
-    CHECK(strcmp(run_state_name(AGENT_RUN_RC_LLM_FAIL, 0, AIRY_ERR_LLM_AUTH_FAIL, 1), "paused") ==
-              0,
+    CHECK(strcmp(run_state_name(AGENT_RUN_RC_LLM_FAIL, 0, 0, 1), "paused") == 0,
           "state: transport failure stays paused");
 
     CHECK(run_rc_msg(0)[0] == '\0', "msg: success silent");
@@ -432,49 +431,49 @@ static void test_cancel_trace(void)
  * 与 next_action 一致；分层只补字段不改原始码。 */
 static void test_fail_desc(void)
 {
-    agent_fail_desc_t d = agent_fail_class(AIRY_EBUDGET, 0, 0, 0);
+    agent_fail_desc_t d = fail_classify(AIRY_EBUDGET, 0, 0, 0);
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_AGENT) == 0 &&
               strcmp(d.reason, AIRY_RS_REASON_BUDGET) == 0,
           "desc: budget named on agent");
     CHECK(d.retryable == 1 && strcmp(d.next_action, AIRY_RS_NEXT_RESUME) == 0,
           "desc: budget resumes, not resends");
 
-    d = agent_fail_class(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 0);
+    d = fail_classify(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 0);
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_TOOL) == 0 &&
               strcmp(d.reason, AIRY_RS_REASON_TOOL) == 0,
           "desc: fuse attributed to tool");
     CHECK(d.retryable == 0 && strcmp(d.next_action, AIRY_RS_NEXT_INSPECT) == 0,
           "desc: fuse needs inspection");
 
-    d = agent_fail_class(AGENT_RUN_RC_TOOL_FUSE, 1, 0, 0);
+    d = fail_classify(AGENT_RUN_RC_TOOL_FUSE, 1, 0, 0);
     CHECK(strcmp(d.reason, AIRY_RS_REASON_DENIED) == 0, "desc: denial overrides fuse reason");
 
-    d = agent_fail_class(AGENT_RUN_RC_EMPTY, 0, 0, 0);
+    d = fail_classify(AGENT_RUN_RC_EMPTY, 0, 0, 0);
     CHECK(strcmp(d.reason, AIRY_RS_REASON_EMPTY) == 0 && d.retryable == 1 &&
               strcmp(d.next_action, AIRY_RS_NEXT_RETRY) == 0,
           "desc: empty result is safely retryable");
 
-    d = agent_fail_class(-1, 0, 0, 0);
+    d = fail_classify(-1, 0, 0, 0);
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_PROVIDER) == 0 &&
               strcmp(d.reason, AIRY_RS_REASON_PROVIDER) == 0 && d.retryable == 1,
           "desc: upstream failure is provider retryable");
 
-    d = agent_fail_class(AGENT_RUN_RC_SUBAGENT_FAIL, 0, 0, 0);
+    d = fail_classify(AGENT_RUN_RC_SUBAGENT_FAIL, 0, 0, 0);
+    CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_AGENT) == 0 &&
+              strcmp(d.reason, AIRY_RS_REASON_AGENT) == 0 && d.retryable == 0 &&
+              strcmp(d.next_action, AIRY_RS_NEXT_INSPECT) == 0,
+          "desc: unknown failure defaults to agent inspect");
 
-    d = agent_fail_class(AGENT_RUN_RC_LLM_FAIL, 0, AIRY_ERR_LLM_AUTH_FAIL, 0);
+    d = fail_classify(AGENT_RUN_RC_LLM_FAIL, 0, AIRY_ERR_LLM_AUTH_FAIL, 0);
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_PROVIDER) == 0 &&
               strcmp(d.reason, AIRY_RS_REASON_PROVIDER_ERR) == 0 && d.retryable == 0 &&
               strcmp(d.next_action, AIRY_RS_NEXT_INSPECT) == 0,
           "desc: provider config error is provider_error non-retryable");
     CHECK(fail_retryable(AGENT_RUN_RC_LLM_FAIL, AIRY_ERR_LLM_AUTH_FAIL, 0) == 0,
           "desc: auth failure not retryable");
-    d = agent_fail_class(AGENT_RUN_RC_LLM_FAIL, 0, 0, 1);
+    d = fail_classify(AGENT_RUN_RC_LLM_FAIL, 0, 0, 1);
     CHECK(strcmp(d.reason, AIRY_RS_REASON_PROVIDER) == 0 && d.retryable == 1,
           "desc: transport failure is provider retryable");
-    CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_AGENT) == 0 &&
-              strcmp(d.reason, AIRY_RS_REASON_AGENT) == 0 && d.retryable == 0 &&
-              strcmp(d.next_action, AIRY_RS_NEXT_INSPECT) == 0,
-          "desc: unknown failure defaults to agent inspect");
 }
 
 /* D-10：审批拒绝在熔断路径上留痕，失败载荷据此与普通工具故障区分。
@@ -487,7 +486,7 @@ static void test_denied_flag(void)
     AIRY_MEMSET(&r, 0, sizeof(r));
     CHECK(r.denied == 0, "denied: initial state clear");
     r.denied = 1;
-    d = agent_fail_class(AGENT_RUN_RC_TOOL_FUSE, r.denied, 0, 0);
+    d = fail_classify(AGENT_RUN_RC_TOOL_FUSE, r.denied, 0, 0);
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_TOOL) == 0, "denied: attributed to tool origin");
     CHECK(strcmp(d.reason, AIRY_RS_REASON_DENIED) == 0, "denied: fuse carries denial attribution");
     CHECK(d.retryable == 0, "denied: not safe to resend unchanged");

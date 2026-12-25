@@ -112,7 +112,7 @@ typedef struct {
 /** @brief 按退出码与上游失败判据分类失败（纯函数，无分配）。
  *  fail_code/fail_transport 取上游 'E' 帧真实码与传输层标记，使
  *  status / stop_reason / failure 三处共用同一判据。 */
-agent_fail_desc_t agent_fail_class(int rc, int denied, int fail_code, int fail_transport);
+agent_fail_desc_t fail_classify(int rc, int denied, int fail_code, int fail_transport);
 
 /** @brief 上游失败是否可按原样重试；非 LLM 失败恒为 0。 */
 int fail_retryable(int rc, int fail_code, int fail_transport);

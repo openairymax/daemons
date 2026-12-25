@@ -169,7 +169,7 @@ void run_crit_prep(run_ctx_t *c, const cJSON *plan)
 /* D-10：失败载荷唯一装配点。code 原样保留，分层只补语义字段与建议动作。 */
 cJSON *run_fail_obj(const run_ctx_t *c)
 {
-    agent_fail_desc_t d = agent_fail_class(c->rc, c->fail_denied, c->fail_code, c->fail_transport);
+    agent_fail_desc_t d = fail_classify(c->rc, c->fail_denied, c->fail_code, c->fail_transport);
     cJSON *f = cJSON_CreateObject();
     const cJSON *id = c->spec_owned ? cJSON_GetObjectItem(c->spec_owned, "id") : NULL;
     const char *node = c->fail_node[0] ? c->fail_node : "agent_d";
