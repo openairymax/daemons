@@ -64,7 +64,8 @@ void run_chain(run_ctx_t *c)
         return;
     cJSON_AddStringToObject(evt, "event", "run_result");
     cJSON_AddNumberToObject(evt, "rc", c->rc);
-    cJSON_AddStringToObject(evt, "state", run_state_name(c->rc, c->cancelled));
+    cJSON_AddStringToObject(evt, "state",
+                            run_state_name(c->rc, c->cancelled, c->fail_code, c->fail_transport));
     /* 决策链与 result/run_end 共用同一个 usage 对象：轨迹回放不必再
      * 按「有的帧有 cost、有的帧只有 token」分别猜键名。 */
     cJSON *usage = run_usage_obj(c);
@@ -168,28 +169,13 @@ void run_crit_prep(run_ctx_t *c, const cJSON *plan)
 /* D-10：失败载荷唯一装配点。code 原样保留，分层只补语义字段与建议动作。 */
 cJSON *run_fail_obj(const run_ctx_t *c)
 {
-    agent_fail_desc_t d = agent_fail_desc(c->rc, c->fail_denied);
+    agent_fail_desc_t d = agent_fail_class(c->rc, c->fail_denied, c->fail_code, c->fail_transport);
     cJSON *f = cJSON_CreateObject();
     const cJSON *id = c->spec_owned ? cJSON_GetObjectItem(c->spec_owned, "id") : NULL;
     const char *node = c->fail_node[0] ? c->fail_node : "agent_d";
 
     if (!f)
         return NULL;
-    /* 上游失败按实际错误类别再细分：传输层才说「不可达」；可达但瞬时故障
-     * （5xx/空响应/解析失败/限流）与配置类（鉴权/模型名/参数/策略拒绝）
-     * 都归 provider_error，但只有配置类不可重试——原样重发对瞬时故障有效，
-     * 对配置错误只会重复失败。 */
-    if (c->rc == AGENT_RUN_RC_LLM_FAIL) {
-        airy_err_class_t cls = airy_err_class_of(c->fail_code);
-        d.origin = AIRY_RS_ORIGIN_PROVIDER;
-        d.reason = c->fail_transport ? AIRY_RS_REASON_PROVIDER : AIRY_RS_REASON_PROVIDER_ERR;
-        /* 未携带真实上游码时退回传输判据：无码的 LLM_FAIL 只可能来自
-         * llm_d 不可达或协议拒绝，前者可重试、后者不可。 */
-        d.retryable = c->fail_code != 0
-                          ? (cls != AIRY_ERR_CLASS_CONFIG && cls != AIRY_ERR_CLASS_POLICY)
-                          : c->fail_transport;
-        d.next_action = d.retryable ? AIRY_RS_NEXT_RETRY : AIRY_RS_NEXT_INSPECT;
-    }
     if (!c->fail_node[0] && cJSON_IsString(id) && id->valuestring[0])
         node = id->valuestring;
     cJSON_AddStringToObject(f, AIRY_RS_K_ORIGIN, d.origin);
@@ -200,6 +186,10 @@ cJSON *run_fail_obj(const run_ctx_t *c)
     cJSON_AddNumberToObject(f, AIRY_RS_K_BUDGET_TOTAL, c->rounds_limit);
     cJSON_AddStringToObject(f, AIRY_RS_K_NODE, node);
     cJSON_AddStringToObject(f, AIRY_RS_K_NEXT_ACTION, d.next_action);
+    /* 失败明细与 error.message/'E' 帧同源：客户端只读 failure 时也能拿到
+     * 可操作原因（如「检查 config/secrets.env 的 API Key」），不必再拼。 */
+    if (c->fail_msg[0])
+        cJSON_AddStringToObject(f, AIRY_RS_K_DETAIL, c->fail_msg);
     /* C-17：逐项证据随失败载荷下发（type/expect/actual/pass），客户端无需
      * 猜测哪条判据未过，也不必回读 verifier。 */
     if (c->verify)

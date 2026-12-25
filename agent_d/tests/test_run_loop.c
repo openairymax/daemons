@@ -367,11 +367,19 @@ static void test_orch_contract(void)
  * 判据未过是确定性失败，落 failed；rc=0 落 completed，禁止静默停留 Executing。 */
 static void test_run_state(void)
 {
-    CHECK(strcmp(run_state_name(0, 0), "completed") == 0, "state: rc=0 completed");
-    CHECK(strcmp(run_state_name(0, 1), "failed") == 0, "state: cancel is failed");
-    CHECK(strcmp(run_state_name(AGENT_RUN_RC_EMPTY, 0), "paused") == 0, "state: empty paused");
-    CHECK(strcmp(run_state_name(AGENT_RUN_RC_TOOL_FUSE, 0), "failed") == 0, "state: fuse failed");
-    CHECK(strcmp(run_state_name(AIRY_EBUDGET, 0), "paused") == 0, "state: ebudget paused");
+    CHECK(strcmp(run_state_name(0, 0, 0, 0), "completed") == 0, "state: rc=0 completed");
+    CHECK(strcmp(run_state_name(0, 1, 0, 0), "failed") == 0, "state: cancel is failed");
+    CHECK(strcmp(run_state_name(AGENT_RUN_RC_EMPTY, 0, 0, 0), "paused") == 0,
+          "state: empty paused");
+    CHECK(strcmp(run_state_name(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 0), "failed") == 0,
+          "state: fuse failed");
+    CHECK(strcmp(run_state_name(AIRY_EBUDGET, 0, 0, 0), "paused") == 0, "state: ebudget paused");
+    CHECK(strcmp(run_state_name(AGENT_RUN_RC_LLM_FAIL, 0, AIRY_ERR_LLM_AUTH_FAIL, 0), "failed") ==
+              0,
+          "state: provider auth failure is terminal failed");
+    CHECK(strcmp(run_state_name(AGENT_RUN_RC_LLM_FAIL, 0, AIRY_ERR_LLM_AUTH_FAIL, 1), "paused") ==
+              0,
+          "state: transport failure stays paused");
 
     CHECK(run_rc_msg(0)[0] == '\0', "msg: success silent");
     CHECK(strstr(run_rc_msg(AGENT_RUN_RC_EMPTY), "without output") != NULL, "msg: empty named");
@@ -424,34 +432,45 @@ static void test_cancel_trace(void)
  * 与 next_action 一致；分层只补字段不改原始码。 */
 static void test_fail_desc(void)
 {
-    agent_fail_desc_t d = agent_fail_desc(AIRY_EBUDGET, 0);
+    agent_fail_desc_t d = agent_fail_class(AIRY_EBUDGET, 0, 0, 0);
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_AGENT) == 0 &&
               strcmp(d.reason, AIRY_RS_REASON_BUDGET) == 0,
           "desc: budget named on agent");
     CHECK(d.retryable == 1 && strcmp(d.next_action, AIRY_RS_NEXT_RESUME) == 0,
           "desc: budget resumes, not resends");
 
-    d = agent_fail_desc(AGENT_RUN_RC_TOOL_FUSE, 0);
+    d = agent_fail_class(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 0);
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_TOOL) == 0 &&
               strcmp(d.reason, AIRY_RS_REASON_TOOL) == 0,
           "desc: fuse attributed to tool");
     CHECK(d.retryable == 0 && strcmp(d.next_action, AIRY_RS_NEXT_INSPECT) == 0,
           "desc: fuse needs inspection");
 
-    d = agent_fail_desc(AGENT_RUN_RC_TOOL_FUSE, 1);
+    d = agent_fail_class(AGENT_RUN_RC_TOOL_FUSE, 1, 0, 0);
     CHECK(strcmp(d.reason, AIRY_RS_REASON_DENIED) == 0, "desc: denial overrides fuse reason");
 
-    d = agent_fail_desc(AGENT_RUN_RC_EMPTY, 0);
+    d = agent_fail_class(AGENT_RUN_RC_EMPTY, 0, 0, 0);
     CHECK(strcmp(d.reason, AIRY_RS_REASON_EMPTY) == 0 && d.retryable == 1 &&
               strcmp(d.next_action, AIRY_RS_NEXT_RETRY) == 0,
           "desc: empty result is safely retryable");
 
-    d = agent_fail_desc(-1, 0);
+    d = agent_fail_class(-1, 0, 0, 0);
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_PROVIDER) == 0 &&
               strcmp(d.reason, AIRY_RS_REASON_PROVIDER) == 0 && d.retryable == 1,
           "desc: upstream failure is provider retryable");
 
-    d = agent_fail_desc(AGENT_RUN_RC_SUBAGENT_FAIL, 0);
+    d = agent_fail_class(AGENT_RUN_RC_SUBAGENT_FAIL, 0, 0, 0);
+
+    d = agent_fail_class(AGENT_RUN_RC_LLM_FAIL, 0, AIRY_ERR_LLM_AUTH_FAIL, 0);
+    CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_PROVIDER) == 0 &&
+              strcmp(d.reason, AIRY_RS_REASON_PROVIDER_ERR) == 0 && d.retryable == 0 &&
+              strcmp(d.next_action, AIRY_RS_NEXT_INSPECT) == 0,
+          "desc: provider config error is provider_error non-retryable");
+    CHECK(fail_retryable(AGENT_RUN_RC_LLM_FAIL, AIRY_ERR_LLM_AUTH_FAIL, 0) == 0,
+          "desc: auth failure not retryable");
+    d = agent_fail_class(AGENT_RUN_RC_LLM_FAIL, 0, 0, 1);
+    CHECK(strcmp(d.reason, AIRY_RS_REASON_PROVIDER) == 0 && d.retryable == 1,
+          "desc: transport failure is provider retryable");
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_AGENT) == 0 &&
               strcmp(d.reason, AIRY_RS_REASON_AGENT) == 0 && d.retryable == 0 &&
               strcmp(d.next_action, AIRY_RS_NEXT_INSPECT) == 0,
@@ -468,7 +487,7 @@ static void test_denied_flag(void)
     AIRY_MEMSET(&r, 0, sizeof(r));
     CHECK(r.denied == 0, "denied: initial state clear");
     r.denied = 1;
-    d = agent_fail_desc(AGENT_RUN_RC_TOOL_FUSE, r.denied);
+    d = agent_fail_class(AGENT_RUN_RC_TOOL_FUSE, r.denied, 0, 0);
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_TOOL) == 0, "denied: attributed to tool origin");
     CHECK(strcmp(d.reason, AIRY_RS_REASON_DENIED) == 0, "denied: fuse carries denial attribution");
     CHECK(d.retryable == 0, "denied: not safe to resend unchanged");
@@ -879,16 +898,23 @@ static void test_round_policy(void)
     CHECK(tokens_resolve(500) == 500, "policy: explicit token budget honored");
     CHECK(tokens_resolve(0) > 0, "policy: default token valve is finite");
 
-    CHECK(strcmp(run_stop_reason(0, 0, 0, 0, 0), AIRY_RS_STOP_DONE) == 0,
+    CHECK(strcmp(run_stop_reason(0, 0, 0, 0, 0, 0, 0), AIRY_RS_STOP_DONE) == 0,
           "stop: success is done");
-    CHECK(strcmp(run_stop_reason(1, 1, 0, 0, 0), AIRY_RS_STOP_CANCELLED) == 0,
+    CHECK(strcmp(run_stop_reason(1, 1, 0, 0, 0, 0, 0), AIRY_RS_STOP_CANCELLED) == 0,
           "stop: cancel is cancelled");
-    CHECK(strcmp(run_stop_reason(AIRY_EBUDGET, 0, 0, 0, 0), AIRY_RS_STOP_ROUNDS) == 0,
+    CHECK(strcmp(run_stop_reason(AIRY_EBUDGET, 0, 0, 0, 0, 0, 0), AIRY_RS_STOP_ROUNDS) == 0,
           "stop: explicit round cap is rounds_limit");
-    CHECK(strcmp(run_stop_reason(AIRY_EBUDGET, 0, 1, 0, 0), AIRY_RS_REASON_BUDGET) == 0,
+    CHECK(strcmp(run_stop_reason(AIRY_EBUDGET, 0, 1, 0, 0, 0, 0), AIRY_RS_REASON_BUDGET) == 0,
           "stop: token valve is budget");
-    CHECK(strcmp(run_stop_reason(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 0, 1), AIRY_RS_REASON_DENIED) == 0,
+    CHECK(strcmp(run_stop_reason(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 0, 1, 0, 0),
+                 AIRY_RS_REASON_DENIED) == 0,
           "stop: denied fuse is denied");
+    CHECK(strcmp(run_stop_reason(AGENT_RUN_RC_LLM_FAIL, 0, 0, 0, 0, AIRY_ERR_LLM_AUTH_FAIL, 0),
+                 AIRY_RS_REASON_PROVIDER_ERR) == 0,
+          "stop: auth failure reason matches failure payload");
+    CHECK(strcmp(run_stop_reason(AGENT_RUN_RC_LLM_FAIL, 0, 0, 0, 0, 0, 1),
+                 AIRY_RS_REASON_PROVIDER) == 0,
+          "stop: transport failure reason matches failure payload");
 
     /* O-2：provider 不回 usage 时 token 阀永不触发，轮次必须有界；即便
      * tokens>0，AUTO 也有 512 轮绝对上限（token 预算是更早触发的第一阀）。 */

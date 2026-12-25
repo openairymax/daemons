@@ -19,6 +19,7 @@
 
 #include "agent_run_engine.h"
 #include "agent_run_internal.h"
+#include "agent_run_loop.h"
 
 #include "agent_d_internal.h"
 #include "service/agent_service.h"
@@ -143,15 +144,18 @@ void run_cancel_meta(const agent_run_session_t *s, const char **by, uint64_t *ts
         *ts_ms = s ? s->cancel_at_ms : 0;
 }
 
-const char *run_state_name(int rc, int cancelled)
+const char *run_state_name(int rc, int cancelled, int fail_code, int fail_transport)
 {
     /* 任务级未收敛一律 Paused：产物已移交，客户端可继续/放弃；用户取消、
      * 判据未过与工具熔断（均为确定性失败，failure.retryable=false）进
-     * Failed，禁止再以 Executing 静默停留。verifier 无法取证时记
-     * unverified，不得冒充 completed。 */
+     * Failed，禁止再以 Executing 静默停留。上游配置类失败（鉴权/模型名）
+     * 同样不可重试，不能以 Paused 诱导客户端用续跑令牌重放。verifier
+     * 无法取证时记 unverified，不得冒充 completed。 */
     if (cancelled)
         return "failed";
     if (rc == AGENT_RUN_RC_UNMET || rc == AGENT_RUN_RC_TOOL_FUSE)
+        return "failed";
+    if (rc == AGENT_RUN_RC_LLM_FAIL && !fail_retryable(rc, fail_code, fail_transport))
         return "failed";
     if (rc == AGENT_RUN_RC_UNVERIFIED)
         return AIRY_RS_STATE_UNVERIFIED;

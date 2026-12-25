@@ -233,7 +233,7 @@ static int run_loop_init(loop_ctx_t *r, const agent_run_loop_args_t *args,
 /* 停止原因（N-7）：done / cancelled 之外一律复用失败原因词表，保证
  * run_end / result / error 三处同源；显式轮次上限与 token 预算分开表述。 */
 static const char *run_stop_reason(int rc, int cancelled, int hit_tokens, int hit_seconds,
-                                   int denied)
+                                   int denied, int fail_code, int fail_transport)
 {
     if (cancelled || rc == 1)
         return AIRY_RS_STOP_CANCELLED;
@@ -241,7 +241,7 @@ static const char *run_stop_reason(int rc, int cancelled, int hit_tokens, int hi
         return AIRY_RS_STOP_DONE;
     if (rc == AIRY_EBUDGET)
         return (hit_tokens || hit_seconds) ? AIRY_RS_REASON_BUDGET : AIRY_RS_STOP_ROUNDS;
-    return agent_fail_desc(rc, denied).reason;
+    return agent_fail_class(rc, denied, fail_code, fail_transport).reason;
 }
 
 /* 主轮次推进（N-7）：limit<=0 不设上限，运行到完成；每轮先查取消与 token
@@ -370,7 +370,9 @@ static void run_loop_ckpt(loop_ctx_t *r, agent_run_loop_result_t *out, int cance
     if (!key || !key[0])
         return;
     paused = !cancelled && rc != 0 && rc != AGENT_RUN_RC_UNMET &&
-             rc != AGENT_RUN_RC_TOOL_FUSE && rc != AGENT_RUN_RC_UNVERIFIED;
+             rc != AGENT_RUN_RC_TOOL_FUSE && rc != AGENT_RUN_RC_UNVERIFIED &&
+             (rc != AGENT_RUN_RC_LLM_FAIL ||
+              fail_retryable(rc, out->fail_code, out->fail_transport));
     if (paused && !out->resume_token) {
         /* 故障暂停同样要能把最后一个工具边界交还客户端，否则只能重跑。 */
         out->resume_token = run_resume_emit(r);
@@ -439,7 +441,7 @@ int agent_run_tool_loop(const agent_run_loop_args_t *args, agent_run_loop_result
                                               "returned token"));
     }
     out->stop_reason = run_stop_reason(rc, r.cancelled, r.hit_tokens, r.hit_seconds,
-                                       r.denied);
+                                       r.denied, out->fail_code, out->fail_transport);
     run_loop_ckpt(&r, out, r.cancelled, rc);
     return run_loop_fin(&r, out, rc);
 }

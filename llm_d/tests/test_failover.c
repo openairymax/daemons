@@ -83,7 +83,7 @@ static void test_explicit(void)
 static void test_transport(void)
 {
     check_reason("timeout", AIRY_ERR_TIMEOUT, LLM_FO_TRANSPORT);
-    check_reason("no_provider", AIRY_ERR_LLM_NO_PROVIDER, LLM_FO_TRANSPORT);
+    check_reason("no_provider", AIRY_ERR_LLM_NO_PROVIDER, LLM_FO_NONE);
     check_reason("provider_fail", AIRY_ERR_LLM_PROVIDER_FAIL, LLM_FO_TRANSPORT);
     check_should("timeout_switchable", AIRY_ERR_TIMEOUT, LLM_FO_ON_DEFAULT, 1);
 }

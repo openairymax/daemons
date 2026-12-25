@@ -11,6 +11,7 @@
 
 #include "agent_run_loop_policy.h"
 #include "airy_tool_schema.h"
+#include "err_class.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,7 +67,7 @@ uint64_t tokens_resolve(uint64_t requested)
  * 区别只在 retryable——该字段由 'E' 帧真实上游码的错误类别判定。
  * retryable 只表示「原样重发是否安全」，不等于能推进：budget 必须用令牌
  * 续跑，重发同一 prompt 只会再耗一轮预算；denied 需人工放行后重提。 */
-agent_fail_desc_t agent_fail_desc(int rc, int denied)
+agent_fail_desc_t agent_fail_class(int rc, int denied, int fail_code, int fail_transport)
 {
     agent_fail_desc_t d = {AIRY_RS_ORIGIN_AGENT, AIRY_RS_REASON_AGENT, 0,
                            AIRY_RS_NEXT_INSPECT};
@@ -109,18 +110,29 @@ agent_fail_desc_t agent_fail_desc(int rc, int denied)
         d.retryable = 1;
         d.next_action = AIRY_RS_NEXT_RETRY;
         break;
-    case AGENT_RUN_RC_LLM_FAIL:
+    case AGENT_RUN_RC_LLM_FAIL: {
         /* 上游失败：配置错（鉴权/模型名）重试无用，但传输与 5xx 可重试。
          * 明细在 fail_msg，客户端据此选择「修复配置」或「重试」。 */
+        airy_err_class_t cls = airy_err_class_of(fail_code);
         d.origin = AIRY_RS_ORIGIN_PROVIDER;
-        d.reason = AIRY_RS_REASON_PROVIDER;
-        d.retryable = 1;
-        d.next_action = AIRY_RS_NEXT_RETRY;
+        d.reason = fail_transport ? AIRY_RS_REASON_PROVIDER : AIRY_RS_REASON_PROVIDER_ERR;
+        d.retryable = fail_code != 0
+                          ? (cls != AIRY_ERR_CLASS_CONFIG && cls != AIRY_ERR_CLASS_POLICY)
+                          : fail_transport;
+        d.next_action = d.retryable ? AIRY_RS_NEXT_RETRY : AIRY_RS_NEXT_INSPECT;
         break;
+    }
     default:
         break;
     }
     return d;
+}
+
+int fail_retryable(int rc, int fail_code, int fail_transport)
+{
+    if (rc != AGENT_RUN_RC_LLM_FAIL)
+        return 0;
+    return agent_fail_class(rc, 0, fail_code, fail_transport).retryable;
 }
 
 /* 构建 llm_d complete_stream 请求（透传本轮工具目录与常规生成参数）。

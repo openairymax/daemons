@@ -49,7 +49,8 @@ static void run_fill_meta(run_ctx_t *c, cJSON *result)
     /* 一等终态（C-14）：status 是客户端渲染「继续/放弃」的唯一判据，
      * error_code 保留原始码供排障；Paused 时 resume_token 随结果下发，
      * 客户端凭它续跑而不必重发全量历史。 */
-    cJSON_AddStringToObject(result, "status", run_state_name(c->rc, c->cancelled));
+    cJSON_AddStringToObject(result, "status",
+                            run_state_name(c->rc, c->cancelled, c->fail_code, c->fail_transport));
     if (c->rc != 0) {
         cJSON_AddNumberToObject(result, "error_code", c->rc);
         /* D-10：非取消失败随结果带结构化载荷，CLI/离线调用方无需再解析文案。 */
@@ -143,7 +144,8 @@ static void run_tail_state(run_ctx_t *c)
     if (!c->task || c->gccp_round)
         return;
     const char *ts =
-        c->cancelled ? AGENT_TASK_STATE_CANCELLED : run_state_name(c->rc, c->cancelled);
+        c->cancelled ? AGENT_TASK_STATE_CANCELLED
+                     : run_state_name(c->rc, c->cancelled, c->fail_code, c->fail_transport);
     run_task_state(c, ts, NULL);
 }
 
@@ -171,7 +173,8 @@ static void run_tail_end(run_ctx_t *c, const cJSON *res, const cJSON *rt, bool r
     cJSON *end = cJSON_CreateObject();
     if (!end)
         return;
-    cJSON_AddStringToObject(end, AIRY_RS_K_STATUS, run_state_name(c->rc, c->cancelled));
+    cJSON_AddStringToObject(end, AIRY_RS_K_STATUS,
+                            run_state_name(c->rc, c->cancelled, c->fail_code, c->fail_transport));
     cJSON_AddNumberToObject(end, AIRY_RS_K_DURATION, (double)(airy_time_ms() - c->run_start_ms));
     cJSON_AddNumberToObject(end, AIRY_RS_K_THINK_MS, (double)c->think_ms);
     dm_metric_add("airy_cognition_latency_ms", (double)c->think_ms, "ms");
@@ -224,7 +227,8 @@ static void run_tail_err(run_ctx_t *c, const cJSON *rt, bool resumable)
                             c->fail_msg[0] ? c->fail_msg
                                            : ((c->text && c->text[0]) ? c->text
                                                                       : run_rc_msg(c->rc)));
-    cJSON_AddBoolToObject(err, AIRY_RS_K_RECOVER, 1);
+    cJSON_AddBoolToObject(err, AIRY_RS_K_RECOVER,
+                          resumable || fail_retryable(c->rc, c->fail_code, c->fail_transport));
     cJSON_AddNumberToObject(err, AIRY_RS_K_ROUNDS_USED, c->rounds_used);
     cJSON_AddNumberToObject(err, AIRY_RS_K_ROUNDS_LIMIT, c->rounds_limit);
     cJSON_AddStringToObject(err, AIRY_RS_K_STOP_REASON, run_stop_of(c));
