@@ -92,6 +92,25 @@ static int builtin_git_run(char *const argv[], const char *stdin_data, size_t st
                                 out_truncated, NULL);
 }
 
+static int git_cmd_allowed(const char *sub)
+{
+    for (size_t k = 0; g_git_readonly_cmds[k]; k++) {
+        if (strcmp(sub, g_git_readonly_cmds[k]) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static int git_args_valid(const cJSON *args, int n)
+{
+    for (int i = 0; i < n; i++) {
+        const cJSON *it = cJSON_GetArrayItem(args, i);
+        if (!cJSON_IsString(it) || !it->valuestring)
+            return 0;
+    }
+    return 1;
+}
+
 int git_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     CJSON_PARSE_GUARD(root, params_json, {
@@ -106,14 +125,7 @@ int git_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *r
     if (!cJSON_IsString(first) || !first->valuestring || !first->valuestring[0])
         return btool_fail(res, AIRY_ERR_INVALID_PARAM,
                           "command_args[0] must be a non-empty string subcommand");
-    int allowed = 0;
-    for (size_t k = 0; g_git_readonly_cmds[k]; k++) {
-        if (strcmp(first->valuestring, g_git_readonly_cmds[k]) == 0) {
-            allowed = 1;
-            break;
-        }
-    }
-    if (!allowed)
+    if (!git_cmd_allowed(first->valuestring))
         return btool_fail(res, AIRY_ERR_INVALID_PARAM,
                           "git subcommand '%s' is not in the read-only whitelist",
                           first->valuestring);
@@ -121,6 +133,9 @@ int git_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *r
     int n = cJSON_GetArraySize(args);
     if (n > BUILTIN_GIT_MAX_ARGS)
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Too many command_args (max 32)");
+    if (!git_args_valid(args, n))
+        return btool_fail(res, AIRY_ERR_INVALID_PARAM,
+                          "command_args must contain only strings");
 
     char cwd_buf[1024];
     if (cwd_str) {
@@ -136,13 +151,8 @@ int git_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *r
         argv[aidx++] = (char *)"-C";
         argv[aidx++] = cwd_buf;
     }
-    for (int i = 0; i < n; i++) {
-        cJSON *it = cJSON_GetArrayItem(args, i);
-        if (!cJSON_IsString(it) || !it->valuestring)
-            return btool_fail(res, AIRY_ERR_INVALID_PARAM,
-                              "command_args must contain only strings");
-        argv[aidx++] = it->valuestring;
-    }
+    for (int i = 0; i < n; i++)
+        argv[aidx++] = cJSON_GetArrayItem(args, i)->valuestring;
     argv[aidx] = NULL;
 
     char *out = NULL;
