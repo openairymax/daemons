@@ -54,10 +54,9 @@ void run_chain(run_ctx_t *c)
     if (c->gccp_round)
         return;
 
+    /* C-19 槽位回落只留 grad_degraded 证据，不得把正常回答改成 UNVERIFIED。 */
     const char *key = ledger_key(c->task, c->sess);
     bool grad_deg = c->task && slots_degraded();
-    if (grad_deg && c->rc == 0)
-        c->rc = AGENT_RUN_RC_UNVERIFIED;
 
     cJSON *evt = cJSON_CreateObject();
     if (!evt)
