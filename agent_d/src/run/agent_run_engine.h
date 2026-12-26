@@ -108,9 +108,8 @@ void run_cancel_meta(const agent_run_session_t *s, const char **by, uint64_t *ts
  *  @param by 发起者标识（客户端/调用方自报，可 NULL → "client"）。 */
 int agent_run_cancel_by_session(const char *session_id, const char *by);
 
-/** @brief 终态名：run_end 的 status 与决策链的 state 共用这一映射点。
- *  fail_code/fail_transport 决定上游失败是否可续跑：配置类（鉴权/模型名）
- *  不可重试，终态是 failed 而非 paused，不得下发续跑令牌。 */
+/** @brief 终态名：run_end status 与决策链 state 共用；fail_* 决定配置类
+ *  上游失败落 failed（不可续跑），不得下发续跑令牌。 */
 const char *run_state_name(int rc, int cancelled, int fail_code, int fail_transport);
 
 /** @brief rc 对应的用户可展示文案（run_end 错误帧与失败终局共用）。 */

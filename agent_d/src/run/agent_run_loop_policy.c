@@ -50,22 +50,10 @@ uint64_t tokens_resolve(uint64_t requested)
     return AGENT_RUN_TOKENS_DEFAULT;
 }
 
-/* D-10：按原始退出码分类失败。只描述语义，不改码；retryable 表示原样重发
- * 是否安全，next_action 给出客户端下一步（重试/续跑/人工介入）。
- *
- * 重试策略（客户端一律读载荷字段，不得按文案自行推断）：
- *   成因             origin    reason            retryable  next_action
- *   预算耗尽         agent     budget            1          resume
- *   工具熔断         tool      tool              0          inspect
- *   审批拒绝         tool      denied            0          inspect
- *   上游不可达       provider  provider          1          retry
- *   上游瞬时故障     provider  provider_error    1          retry
- *   上游配置错误     provider  provider_error    0          inspect
- * 「瞬时」指 5xx/空响应/解析失败/限流等原样重发安全的上游故障；「配置」
- * 指鉴权/模型名/参数/策略拒绝，重发只会重复失败。两者都归 provider_error，
- * 区别只在 retryable——该字段由 'E' 帧真实上游码的错误类别判定。
- * retryable 只表示「原样重发是否安全」，不等于能推进：budget 必须用令牌
- * 续跑，重发同一 prompt 只会再耗一轮预算；denied 需人工放行后重提。 */
+/* D-10：按退出码与上游失败判据分类失败（纯函数，不改码）。retryable 仅表示
+ * 原样重发安全，不表示可推进：budget 须凭令牌续跑、denied 须人工放行；
+ * 上游配置/策略错重发只会重复失败（归 provider_error 且 retryable=0），
+ * 瞬时传输与 5xx 可重试。status / stop_reason / failure 共用此判据。 */
 agent_fail_desc_t fail_classify(int rc, int denied, int fail_code, int fail_transport)
 {
     agent_fail_desc_t d = {AIRY_RS_ORIGIN_AGENT, AIRY_RS_REASON_AGENT, 0,
@@ -92,8 +80,7 @@ agent_fail_desc_t fail_classify(int rc, int denied, int fail_code, int fail_tran
         d.next_action = AIRY_RS_NEXT_RETRY;
         break;
     case AGENT_RUN_RC_UNMET:
-        /* 判据未过是确定性事实：证据已随 verification 下发，重发同一请求
-         * 不会改变结果，必须按逐项 expect/actual 修复产物。 */
+        /* 判据未过是确定性事实：重发不会改变结果，须按 expect/actual 修复。 */
         d.origin = AIRY_RS_ORIGIN_VERIFIER;
         d.reason = AIRY_RS_REASON_UNMET;
         d.next_action = AIRY_RS_NEXT_ADJUST;
@@ -110,8 +97,7 @@ agent_fail_desc_t fail_classify(int rc, int denied, int fail_code, int fail_tran
         d.next_action = AIRY_RS_NEXT_RETRY;
         break;
     case AGENT_RUN_RC_LLM_FAIL: {
-        /* 上游失败：配置错（鉴权/模型名）重试无用，但传输与 5xx 可重试。
-         * 明细在 fail_msg，客户端据此选择「修复配置」或「重试」。 */
+        /* 上游失败：配置/策略错重试无用，传输与瞬时故障可重试。 */
         airy_err_class_t cls = airy_err_class_of(fail_code);
         d.origin = AIRY_RS_ORIGIN_PROVIDER;
         d.reason = fail_transport ? AIRY_RS_REASON_PROVIDER : AIRY_RS_REASON_PROVIDER_ERR;

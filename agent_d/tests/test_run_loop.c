@@ -463,8 +463,13 @@ static void test_fail_desc(void)
               strcmp(d.reason, AIRY_RS_REASON_AGENT) == 0 && d.retryable == 0 &&
               strcmp(d.next_action, AIRY_RS_NEXT_INSPECT) == 0,
           "desc: unknown failure defaults to agent inspect");
+}
 
-    d = fail_classify(AGENT_RUN_RC_LLM_FAIL, 0, AIRY_ERR_LLM_AUTH_FAIL, 0);
+/* 上游失败（LLM_FAIL）的归因与重试判据：配置/策略错不可重试，传输错可重试。 */
+static void test_llm_fail(void)
+{
+    agent_fail_desc_t d =
+        fail_classify(AGENT_RUN_RC_LLM_FAIL, 0, AIRY_ERR_LLM_AUTH_FAIL, 0);
     CHECK(strcmp(d.origin, AIRY_RS_ORIGIN_PROVIDER) == 0 &&
               strcmp(d.reason, AIRY_RS_REASON_PROVIDER_ERR) == 0 && d.retryable == 0 &&
               strcmp(d.next_action, AIRY_RS_NEXT_INSPECT) == 0,
@@ -1054,6 +1059,7 @@ int main(void)
     test_run_state();
     test_cancel_trace();
     test_fail_desc();
+    test_llm_fail();
     test_denied_flag();
     test_switch_gate();
     test_resume_token();
