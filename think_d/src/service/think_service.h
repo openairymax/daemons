@@ -43,6 +43,10 @@ extern "C" {
 
 typedef struct think_service think_service_t;
 
+/* 槽位热重载成功后通知宿主的钩子（t2, t1f；空串表示回落默认模型）。
+ * 机制库不直接依赖复核服务，由 daemon 装配层注入。 */
+typedef void (*think_slot_hook_t)(const char *t2, const char *t1f);
+
 /** @brief Dual-think service config. */
 typedef struct {
     int enabled;
@@ -58,6 +62,7 @@ typedef struct {
      * 引擎各认知阶段间落盘检查点，服务创建时读回最近快照恢复双思考计数
      * 与序号；读回失败按冷启动降级，不阻断创建。0=关闭（缺省）。 */
     int checkpoint_enabled;
+    think_slot_hook_t slot_hook; /* 槽位热重载同步钩子，可 NULL */
 } think_service_config_t;
 
 /**

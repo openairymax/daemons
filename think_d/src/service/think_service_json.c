@@ -11,7 +11,6 @@
 #include "think_service_int.h"
 
 #include "config_attest.h"
-#include "review/review_svc.h"
 #include "svc_model_defaults.h"
 
 #include <stdlib.h>
@@ -234,7 +233,8 @@ void think_slot_load(think_service_t *svc)
     airy_cognition_set_tc3_models(svc->engine, next.t2[0] ? next.t2 : NULL,
                                   next.t1f[0] ? next.t1f : NULL,
                                   next.t1p[0] ? next.t1p : NULL);
-    review_svc_set_models(svc->think2_slow_model, svc->think1_fast_model);
+    if (svc->slot_hook)
+        svc->slot_hook(svc->think2_slow_model, svc->think1_fast_model);
     (void)svc_mw_rebase(&svc->mw, NULL);
     SVC_LOG_INFO("C-19: think_d slots reloaded t2=%s t1f=%s t1p=%s",
                  next.t2[0] ? next.t2 : "(default)", next.t1f[0] ? next.t1f : "(default)",

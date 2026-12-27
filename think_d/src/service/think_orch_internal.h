@@ -116,6 +116,7 @@ struct think_service {
     /* 0.1.19 §3.5 缺陷5：model.yaml 启动快照；C-19 起请求侧检出演进后
      * 热重载 slots 段（校验通过才应用，失败保留旧槽位） */
     svc_mw_t mw;
+    think_slot_hook_t slot_hook;
 };
 
 /* think_orch.c 导出至 think_service.c */

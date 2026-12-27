@@ -235,6 +235,7 @@ int svc_prepare(const char *config_path)
     svc_cfg.process_timeout_ms = g_cfg.process_timeout_ms;
     svc_cfg.perf_light = g_cfg.perf_light;
     svc_cfg.checkpoint_enabled = g_cfg.checkpoint_enabled;
+    svc_cfg.slot_hook = review_svc_set_models;
 
 #ifdef AIRY_HAS_COGNITION_STRATEGY
     /* M5-4 C2：注入认知审查 ops（products/cognition 策略载荷），机制核
