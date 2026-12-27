@@ -34,6 +34,13 @@ static const char *const k_engineering_verbs[] = {
     "迁移", "配置", "创建", "生成", "删除", "打包", "发布", "实现", "开发", NULL,
 };
 
+/* 多步执行线索：中文目标常在 128 码点以内却明确包含多步动作与汇总要求，
+ * 若落入 default_chat 会跳过 GCCP/GRAD；疑问句已先行拦截。 */
+static const char *const k_step_goal_markers[] = {
+    "多步", "步骤", "逐一", "依次", "任务集", "并汇总", "并统计",
+    "批量", "排查", "审计", "遍历", "整理", "汇总", "读取", "写入", NULL,
+};
+
 /* 短对话标记：出现即判 chat，不受短文本长度启发式影响。 */
 static const char *const k_chat_markers[] = {
     "你好", "您好", "在吗", "谢谢", "早上好", "晚上好", "再见", "你是谁",
@@ -109,6 +116,9 @@ static int rule_decide(const char *goal, char *mode, size_t mode_size,
     if (goal_char_count(goal) >= AGENT_TASK_LONG_GOAL_CHARS)
         return set_mode(mode, mode_size, reason, reason_size,
                         AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_LONG_GOAL);
+    if (has_any_keyword(goal, k_step_goal_markers))
+        return set_mode(mode, mode_size, reason, reason_size,
+                        AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_STEP_GOAL);
     if (has_any_keyword(goal, k_resource_verbs))
         return set_mode(mode, mode_size, reason, reason_size,
                         AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_RESOURCE_VERB);

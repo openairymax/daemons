@@ -59,6 +59,13 @@ static void test_mode_rules(void)
         strcat(long_goal, "字");
     expect_mode(long_goal, NULL, AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_LONG_GOAL);
 
+    /* 中文多步目标在长目标阈值以内，也必须进入任务集而非 default_chat */
+    expect_mode("请帮我完成一个多步任务：读取 /etc/hostname、列出目录、统计数量并汇总",
+                NULL, AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_STEP_GOAL);
+    expect_mode("读取配置文件并汇总结果", NULL, AGENT_TASK_MODE_TASK,
+                AGENT_TASK_REASON_STEP_GOAL);
+    expect_mode("多步任务怎么做？", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_QUESTION_CHAT);
+
     /* 无任务证据的普通句子保持对话（非疑问句走 default_chat） */
     expect_mode("今天天气真不错啊", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_DEFAULT_CHAT);
     expect_mode("今天天气怎么样", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_QUESTION_CHAT);
