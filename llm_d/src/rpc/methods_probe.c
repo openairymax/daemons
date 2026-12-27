@@ -162,7 +162,7 @@ static void handle_probe(cJSON *params, int id, airy_sock_t fd)
  * 用户完成配置却仍用启动时的旧注册表，直到重启才生效。
  * 语义与 SIGHUP 应用路径同源（svc_mw_reload → llm_cfg_apply），复用排空与
  * 世代切换；返回 applied=false 表示退避或排空中，配置未切换。 */
-static void handle_reload_config(cJSON *params, int id, airy_sock_t fd)
+static void handle_reload(cJSON *params, int id, airy_sock_t fd)
 {
     (void)params;
     if (!g_service) {
@@ -185,4 +185,4 @@ static void handle_reload_config(cJSON *params, int id, airy_sock_t fd)
 
 /* RPC 蹦床：壳体经 DAEMON_RPC_SHELL 单点生成；调用点行尾不加分号。 */
 DAEMON_RPC_SHELL(probe, handle_probe)
-DAEMON_RPC_SHELL(reload_config, handle_reload_config)
+DAEMON_RPC_SHELL(reload_config, handle_reload)
