@@ -55,7 +55,8 @@ void svc_destroy(void);
     X("slots_set", m_slots_set) \
     X("save_provider", m_save_provider) \
     X("delete_provider", m_delete_provider) \
-    X("probe", m_probe)
+    X("probe", m_probe) \
+    X("reload_config", m_reload_config)
 
 #define SVC_LLM_D_METHODS(X) \
     SVC_LLM_D_RPC_METHODS(X) \

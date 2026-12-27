@@ -158,5 +158,31 @@ static void handle_probe(cJSON *params, int id, airy_sock_t fd)
                 latency_ms, rc, attempted);
 }
 
+/* 显式配置重载：首次启动向导/外部工具刚写入 model.yaml 后调用，避免
+ * 用户完成配置却仍用启动时的旧注册表，直到重启才生效。
+ * 语义与 SIGHUP 应用路径同源（svc_mw_reload → llm_cfg_apply），复用排空与
+ * 世代切换；返回 applied=false 表示退避或排空中，配置未切换。 */
+static void handle_reload_config(cJSON *params, int id, airy_sock_t fd)
+{
+    (void)params;
+    if (!g_service) {
+        JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR, "Service not ready", id);
+        return;
+    }
+    int rc = llm_svc_cfg_hup(g_service);
+    if (rc < 0) {
+        JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR, "config reload failed", id);
+        return;
+    }
+    cJSON *result = cJSON_CreateObject();
+    if (!result) {
+        JSONRPC_SEND_ERROR(fd, JSONRPC_INTERNAL_ERROR, "Out of memory", id);
+        return;
+    }
+    cJSON_AddBoolToObject(result, "applied", rc == 0);
+    JSONRPC_SEND_SUCCESS(fd, result, id);
+}
+
 /* RPC 蹦床：壳体经 DAEMON_RPC_SHELL 单点生成；调用点行尾不加分号。 */
 DAEMON_RPC_SHELL(probe, handle_probe)
+DAEMON_RPC_SHELL(reload_config, handle_reload_config)
