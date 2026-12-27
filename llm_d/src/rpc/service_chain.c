@@ -4,15 +4,7 @@
 /**
  * @file service_chain.c
  * @brief 调用级链式切换机制实现（0.1.19 §3.8.4 A3）。
- *
- * 循环顺序固定为：解析实际模型 → 健康面放行 → 真实调用 → 记账迁移 →
- * 决策件判定 → 取下一候选。放行在调用前、记账在调用后，两侧都以
- * provider 名与实际模型为键，与注册端点的健康面键严格同源。
- *
- * 健康面记账与模式无关：无论 off 还是 auto，真实调用成功/失败都落到端点
- * 健康面（D2-2），否则默认配置下熔断计数恒为 0、机制形同虚设。off 仅关闭
- * 放行闸、候选枚举与预算消耗，失败原样返回上层返回码，使 0.1.18 的现网
- * 选路行为逐字节保持。
+ * 顺序：解析模型→健康放行→真实调用→记账迁移→取下一候选；off 不改变选路。
  */
 
 #include "rpc/service_chain.h"
@@ -21,6 +13,7 @@
 #include "platform_misc.h"
 #include "daemon_metric.h"
 #include "airy_prov/provider_base.h"
+#include "airy_prov/provider_http.h"
 #include "airy_prov/provider_rec.h"
 #include "airy_prov/prov_breaker.h"
 #include "rpc/gen_params.h"
@@ -31,12 +24,8 @@
 
 #include <string.h>
 
-/* D2-9④（r113 T-22 收口）：本地端点并发闸——
- *   server_parallel = /props.total_slots（已探测且 >0）
- *   max_inflight    = cfg > 0 ? min(cfg, sp) : sp；两值皆无才回落 1
- * cfg = model.yaml:max_concurrent（0 = 未声明）。total_slots 是 llama.cpp
- * 已分配的并行槽事实，按 1 兜底会把多槽端点压成单流，这是 r113 压测吞吐
- * 天花板的结构性成因。云族端点未探测（props_state=0），不设闸。 */
+/* 本地端点并发闸：容量取 min(model.yaml:max_concurrent, /props.total_slots)；
+ * 云族端点 props_state=0 不设闸。 */
 static int svc_gate_limit(const provider_t *prov, const char *model)
 {
     provider_base_ctx_t *base = provider_base_ctx(prov->ctx);
@@ -67,6 +56,19 @@ int svc_chain_cap(const provider_t *prov, const char *model)
 #define SVC_GATE_STEP_MS 2
 #define SVC_GATE_STEP_MAX_MS 16
 
+/* 本地生成推理耗数十秒，固定 1.5s 等座会误报 BUSY；按端点请求预算放大，
+ * 未声明预算的测试替身沿用 1.5s 合同。 */
+static uint32_t gate_wait_ms(const provider_base_ctx_t *base)
+{
+    if (!base || (!base->timeout_auto && base->timeout_sec <= 0.0))
+        return SVC_GATE_WAIT_MS;
+    double sec = provider_budget_sec(base);
+    double ms = sec > 0.0 ? sec * 1000.0 : (double)SVC_GATE_WAIT_MS;
+    if (ms < (double)SVC_GATE_WAIT_MS)
+        return SVC_GATE_WAIT_MS;
+    return ms > 600000.0 ? 600000U : (uint32_t)ms;
+}
+
 /* 返回值：>0 = 已占座，值为闸上限（退出前须配对 release）；0 = 未设闸；
  * -1 = 等座超时，本端点本轮不可用。 */
 static int svc_gate_acquire(const provider_t *prov, const char *model)
@@ -77,6 +79,7 @@ static int svc_gate_acquire(const provider_t *prov, const char *model)
 
     provider_base_ctx_t *base = provider_base_ctx(prov->ctx);
     uint64_t start = airy_time_ms();
+    uint32_t wait_ms = gate_wait_ms(base);
     uint32_t step = SVC_GATE_STEP_MS;
     int seat_logged = 0;
 
@@ -100,16 +103,16 @@ static int svc_gate_acquire(const provider_t *prov, const char *model)
              * 计入 waiting，供自托管面板展示真实队列深度。 */
             (void)sync_atomic_add(&base->waiting, 1);
             SVC_LOG_INFO("C-L02: SVC: CHAIN-SEAT-WAIT %s/%s inflight=%d cap=%d — bounded wait "
-                         "%dms",
+                         "%ums",
                          prov->name ? prov->name : "?", model, (int)cur, cap,
-                         SVC_GATE_WAIT_MS);
+                         (unsigned)wait_ms);
             seat_logged = 1;
         }
-        uint64_t left = SVC_GATE_WAIT_MS - (airy_time_ms() - start);
+        uint64_t left = wait_ms - (airy_time_ms() - start);
         if ((int64_t)left <= 0) {
             (void)sync_atomic_sub(&base->waiting, 1);
-            SVC_LOG_WARN("C-L02: SVC: CHAIN-QUEUE %s/%s wait %dms exhausted (inflight=%d cap=%d)",
-                         prov->name ? prov->name : "?", model, SVC_GATE_WAIT_MS, (int)cur, cap);
+            SVC_LOG_WARN("C-L02: SVC: CHAIN-QUEUE %s/%s wait %ums exhausted (inflight=%d cap=%d)",
+                         prov->name ? prov->name : "?", model, (unsigned)wait_ms, (int)cur, cap);
             return -1;
         }
         airy_sleep_ms(left < step ? (uint32_t)left : step);
@@ -297,10 +300,7 @@ static int chain_gate(svc_chain_t *chain, const provider_t *prov, const char *mo
         }
     }
 
-    /* D2-9④：占座在调用前、退座在调用后，与链式放行独立——云族未设闸
-     * 时两者都是 no-op。等座有界（T-22）：等满上限仍无空位。
-     * 在座满不记健康面失败（这是本地容量背压，不是端点故障）：auto 模式
-     * 直接转下一候选，off 模式原样回 BUSY。 */
+    /* 容量背压不记健康面失败：auto 转下一候选，off 原样回 BUSY。 */
     int gated = svc_gate_acquire(prov, model);
 
     if (gated < 0) {
