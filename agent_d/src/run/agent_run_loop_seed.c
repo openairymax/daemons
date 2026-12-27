@@ -336,7 +336,7 @@ static char *run_resume_pack(const loop_ctx_t *r, int keep)
         cJSON_AddItemToObject(p, "steps", steps);
     cJSON_AddNumberToObject(p, "used", r->out->rounds_used);
     cJSON_AddNumberToObject(p, "limit", r->out->rounds_limit);
-    cJSON_AddNumberToObject(p, "tokens", (double)r->out->tokens);
+    cJSON_AddNumberToObject(p, "tokens", (double)(r->resume_tokens + r->out->tokens));
 
     char *json = cJSON_PrintUnformatted(p);
     cJSON_Delete(p);

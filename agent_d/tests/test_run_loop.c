@@ -621,9 +621,15 @@ static void test_resume_roundtrip(void)
     r.text = AIRY_STRDUP("next: retry via the mirror endpoint");
     out.rounds_limit = 16;
     out.rounds_used = 16;
+    r.resume_tokens = 100;
+    out.tokens = 7;
 
     char *tok = run_resume_emit(&r);
     CHECK(tok != NULL, "roundtrip: token emitted");
+    int tok_used = 0;
+    uint64_t tok_tokens = 0;
+    CHECK(resume_usage(tok, &tok_used, &tok_tokens) == 1 && tok_tokens == 107,
+          "roundtrip: resume token packs cumulative tokens");
     cJSON *p = resume_parse(tok ? tok : "");
     CHECK(p != NULL, "roundtrip: token parsed as JSON");
     char *ctx = p ? run_seed_render(p) : NULL;
