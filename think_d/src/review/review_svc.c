@@ -64,6 +64,12 @@ int review_svc_init(llm_svc_adapter_t *adapter, const char *t2_model,
     return 0;
 }
 
+void review_svc_set_models(const char *t2_model, const char *t1f_model)
+{
+    g_t2_model = t2_model;
+    g_t1f_model = t1f_model;
+}
+
 void review_svc_cleanup(void)
 {
     g_adapter = NULL;
@@ -109,10 +115,12 @@ static int rv_legacy_get(const char *content, const char *key)
     return -1;
 }
 
-/* 单轮 LLM 判断（system + user）。成功返回 content（OWNER），失败 NULL。 */
+/* 单轮 LLM 判断（system + user）。成功返回 content（OWNER），失败 NULL。
+ * 空槽位按 C-19 回落 default_model：model 为空时省略请求字段，由 llm_d
+ * 按配置的 global.default_model 路由。 */
 static char *review_llm(const char *sys, const char *user, const char *model)
 {
-    if (!g_adapter || !sys || !user || !model || !model[0])
+    if (!g_adapter || !sys || !user)
         return NULL;
 
     llm_message_t msgs[2];
@@ -124,7 +132,7 @@ static char *review_llm(const char *sys, const char *user, const char *model)
 
     llm_request_config_t cfg;
     __builtin_memset(&cfg, 0, sizeof(cfg));
-    cfg.model = model;
+    cfg.model = (model && model[0]) ? model : NULL;
     cfg.messages = msgs;
     cfg.message_count = 2;
     cfg.temperature = 0.0f;
