@@ -223,7 +223,6 @@ think_service_t *think_service_create(const think_service_config_t *config)
         think_copy_slot(svc->think1_prof_model, sizeof(svc->think1_prof_model),
                         config->think1_prof_model);
     }
-    svc->slot_hook = config ? config->slot_hook : NULL;
     svc->slot_deg = (!svc->think2_slow_model[0] || !svc->think1_fast_model[0] ||
                      !svc->think1_prof_model[0]);
     svc->process_timeout_ms = (config && config->process_timeout_ms > 0) ?

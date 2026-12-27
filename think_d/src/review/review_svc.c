@@ -64,12 +64,6 @@ int review_svc_init(llm_svc_adapter_t *adapter, const char *t2_model,
     return 0;
 }
 
-void review_svc_set_models(const char *t2_model, const char *t1f_model)
-{
-    g_t2_model = t2_model;
-    g_t1f_model = t1f_model;
-}
-
 void review_svc_cleanup(void)
 {
     g_adapter = NULL;

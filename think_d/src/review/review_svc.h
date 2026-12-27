@@ -21,7 +21,6 @@ extern "C" {
 /* 生命周期：daemon 启动注入 llm 适配器与 t2/t1-f 模型；收尾释放引用 */
 int review_svc_init(llm_svc_adapter_t *adapter, const char *t2_model,
                     const char *t1f_model);
-void review_svc_set_models(const char *t2_model, const char *t1f_model);
 void review_svc_cleanup(void);
 
 /* think.review：执行复核判断（t2 语义审查 / t1-f 终裁）。

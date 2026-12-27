@@ -93,17 +93,6 @@ static void run_verify(run_ctx_t *c)
         c->rc = vrc;
 }
 
-static const char *review_why(const agent_review_result_t *rv, int arc)
-{
-    if (arc != 0)
-        return "review unavailable";
-    if (rv->reason[0])
-        return rv->reason;
-    if (rv->verdict == AIRY_REVIEW_SKIP)
-        return "review skipped";
-    return rv->verdict == AIRY_REVIEW_PASS ? "pass" : "reject";
-}
-
 /* R16 / C-4：判据复核通过后再做一次语义复核（t2 语义审查 + t1-f 终裁）。
  * 整链由 think_d 承载（think.review pipeline 档，机制在 coreloopthree）；
  * 每次复核（含 SKIP 与不可达）都落一条 review 事件并带 degraded 标记，
@@ -113,8 +102,7 @@ static const char *review_why(const agent_review_result_t *rv, int arc)
 static void run_review(run_ctx_t *c, bool advisory)
 {
     cJSON *art = cJSON_CreateObject();
-    if (!art)
-        return;
+    if (!art) return;
     cJSON_AddStringToObject(art, "text", c->text);
     if (c->verify)
         cJSON_AddItemToObject(art, "verification", cJSON_Duplicate(c->verify, 1));
@@ -138,9 +126,11 @@ static void run_review(run_ctx_t *c, bool advisory)
         cJSON_AddStringToObject(evt, "event", "review");
         cJSON_AddNumberToObject(evt, "verdict",
                                 (double)(arc == 0 ? rv.verdict : AIRY_REVIEW_SKIP));
-        cJSON_AddStringToObject(evt, "reason", review_why(&rv, arc));
-        if (degraded)
-            cJSON_AddBoolToObject(evt, "degraded", 1);
+        const char *why = arc ? "review unavailable" : rv.reason[0] ? rv.reason :
+                          rv.verdict == AIRY_REVIEW_SKIP ? "review skipped" :
+                          rv.verdict == AIRY_REVIEW_PASS ? "pass" : "reject";
+        cJSON_AddStringToObject(evt, "reason", why);
+        if (degraded) cJSON_AddBoolToObject(evt, "degraded", 1);
         ag_ev_rec(key, "review", evt);
         cJSON_Delete(evt);
     }
