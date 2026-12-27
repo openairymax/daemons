@@ -215,9 +215,6 @@ static int run_loop_init(loop_ctx_t *r, const agent_run_loop_args_t *args,
 
     if (args->resume_token && resume_usage(args->resume_token, &r->resume_used,
                                                &r->resume_tokens)) {
-        /* token 使用量按本次运行增量上报，预算判断与令牌打包再叠加
-         * resume_tokens；若把历史累计直接塞回 out->tokens，续跑结果永远
-         * 不低于首次全量且 input/output 与 total 对不上。 */
         out->rounds_used = r->resume_used;
     }
     r->trace = cJSON_CreateArray();
@@ -292,7 +289,6 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
     }
     const uint64_t deadline = seconds > 0 ? airy_time_ms() + (uint64_t)seconds * 1000ull : 0;
     const int usage_cap_pending = (limit <= 0 && tokens > 0);
-    const uint64_t tok_base = r->resume_tokens;
     uint64_t last_usage = 0;
     int usage_stall = 0;
 
@@ -314,15 +310,15 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
         /* token 安全阀只挡下一轮：已完成轮次的产物照常移交，命中按 budget
          * 暂停并下发续跑令牌，而不是把已做的工作当失败丢弃。 */
         if (i > 0 && tokens > 0) {
-            uint64_t used_tok = tok_base + out->tokens;
-            if (used_tok >= tokens) {
+            if (r->resume_tokens + out->tokens >= tokens) {
                 SVC_LOG_INFO("agent.run: token budget reached (limit=%llu used=%llu round=%d)",
-                             (unsigned long long)tokens, (unsigned long long)used_tok, i + 1);
+                             (unsigned long long)tokens,
+                             (unsigned long long)(r->resume_tokens + out->tokens), i + 1);
                 r->hit_tokens = 1;
                 break;
             }
             if (usage_cap_pending &&
-                rounds_usage_stalled(&usage_stall, &last_usage, used_tok)) {
+                rounds_usage_stalled(&usage_stall, &last_usage, r->resume_tokens + out->tokens)) {
                 /* 用量不可见：token 阀无法止损，启用轮次安全上限。 */
                 guard = AGENT_RUN_ROUNDS_SAFE;
                 SVC_LOG_WARN("agent.run: usage stopped growing for %d rounds — token valve "
