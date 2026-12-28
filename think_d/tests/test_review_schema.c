@@ -83,6 +83,8 @@ int main(int argc, char **argv)
         expect_ok("ok.prefix", "思考：先核对正文\n{\"drift\": 0, \"reason\": \"满足目标\"}",
                   "drift", 0, "满足目标");
         expect_ok("ok.extra", "{\"drift\":0,\"reason\":\"ok\",\"extra\":1}", "drift", 0, "ok");
+        expect_ok("ok.fenced", "```json\n{\"drift\":0,\"reason\":\"满足目标\"}\n```",
+                  "drift", 0, "满足目标");
         expect_ok("ok.accept0", "{\"accept\":0,\"reason\":\"证据不足\"}", "accept", 0,
                   "证据不足");
         expect_ok("ok.accept1", "{\"accept\":1,\"reason\":\"通过\"}", "accept", 1, "通过");

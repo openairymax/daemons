@@ -30,7 +30,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define REVIEW_MAX_TOKENS 128
+#define REVIEW_MAX_TOKENS 1024
 #define REVIEW_PROMPT_MAX 6144
 #define REVIEW_REASON_MAX 128
 
