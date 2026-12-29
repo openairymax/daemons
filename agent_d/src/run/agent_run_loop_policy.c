@@ -256,9 +256,16 @@ char *run_tool_text(cJSON *result, int *out_code, int *out_ok)
     cJSON *output = cJSON_GetObjectItem(result, "output");
     cJSON *error = cJSON_GetObjectItem(result, "error");
     cJSON *ecode = cJSON_GetObjectItem(result, "error_code");
-    int reported_ok = cJSON_IsNumber(err_code)
-                          ? err_code->valueint == 0
-                          : (cJSON_IsNumber(success) && success->valueint != 0);
+    int reported_ok;
+    if (cJSON_IsNumber(err_code)) {
+        reported_ok = err_code->valueint == 0;
+    } else if (cJSON_IsBool(success)) {
+        reported_ok = cJSON_IsTrue(success) ? 1 : 0;
+    } else if (cJSON_IsNumber(success)) {
+        reported_ok = success->valueint != 0;
+    } else {
+        reported_ok = 0;
+    }
 
     *out_code = 0;
     *out_ok = reported_ok ? 1 : 0;
