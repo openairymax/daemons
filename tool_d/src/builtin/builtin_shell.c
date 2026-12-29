@@ -344,6 +344,14 @@ static int shell_cwd_check(const char *cwd, char *resolved, size_t cap)
     return 0;
 }
 
+static int shell_cwd_ready(const char *cwd, char *buf, size_t cap)
+{
+    int rc = shell_cwd_check(cwd, buf, cap);
+    if (rc == -1 && airy_mkdir_p(buf) == 0)
+        return shell_cwd_check(cwd, buf, cap);
+    return rc;
+}
+
 int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     CJSON_PARSE_GUARD(root, params_json, {
@@ -373,12 +381,10 @@ int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
      * config (Landlock/seccomp/rlimit on Linux; Windows/macOS resolve to
      * OS_SANDBOX_MODE_OFF, keeping the identical call path). */
     char cwd_buf[1024];
-    int cwd_rc = shell_cwd_check(cwd, cwd_buf, sizeof(cwd_buf));
+    int cwd_rc = shell_cwd_ready(cwd, cwd_buf, sizeof(cwd_buf));
     if (cwd_rc == -2)
         return btool_fail(res, AIRY_ERR_PERMISSION_DENIED,
                           "cwd escapes the workspace sandbox: %s", cwd);
-    if (cwd_rc == -1 && airy_mkdir_p(cwd_buf) == 0)
-        cwd_rc = shell_cwd_check(cwd, cwd_buf, sizeof(cwd_buf));
     if (cwd_rc == -1)
         return btool_fail(res, AIRY_ERR_INVALID_PARAM,
                           "Working directory does not exist: %s", cwd);
