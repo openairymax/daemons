@@ -179,6 +179,30 @@ static void test_overload_report(void)
     printf("overload report test passed\n\n");
 }
 
+static void test_lat_select(void)
+{
+    printf("=== Testing latency drives selection ===\n");
+    sched_service_t *svc = make_svc(SCHED_STRATEGY_WEIGHTED);
+    reg(svc, "slow", 1.0f, 1.0f);
+    reg(svc, "fast", 1.0f, 1.0f);
+    svc->agents[0]->avg_response_time_ms = 5000;
+    svc->agents[1]->avg_response_time_ms = 50;
+
+    sched_task_info_t task = {0};
+    task.task_id = (char *)"t-lat";
+    task.task_description = (char *)"task";
+    task.priority = TASK_PRIORITY_NORMAL;
+    sched_result_t *res = NULL;
+    assert(sched_service_schedule_task(svc, &task, &res) == 0);
+    assert(res->selected_agent_id != NULL);
+    assert(strcmp(res->selected_agent_id, "fast") == 0);
+    AIRY_FREE(res->selected_agent_id);
+    AIRY_FREE(res);
+
+    sched_service_destroy(svc);
+    printf("latency selection test passed\n\n");
+}
+
 int main(void)
 {
     int ret = 0;
@@ -188,6 +212,7 @@ int main(void)
     test_ml_degrades();
     test_rereg_preserves();
     test_overload_report();
+    test_lat_select();
     printf("All feedback tests passed!\n");
     return ret;
 }

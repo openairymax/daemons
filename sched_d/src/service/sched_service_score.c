@@ -36,6 +36,16 @@ static float sched_weight(float w)
     return w > 1000.0f ? 1000.0f : w;
 }
 
+/* Observed latency factor: 1.0 for fresh/unmeasured agents so they are not
+ * penalised before any feedback, decaying toward zero as the moving average
+ * grows. 1000 ms is the half-weight point. */
+static float sched_latency_f(const agent_info_t *agent)
+{
+    if (!agent->avg_response_time_ms)
+        return 1.0f;
+    return 1000.0f / (1000.0f + (float)agent->avg_response_time_ms);
+}
+
 static float sched_score_weighted(const sched_service_t *service,
                                   const sched_task_info_t *task_info,
                                   const agent_info_t *agent, size_t candidate_index)
@@ -44,7 +54,7 @@ static float sched_score_weighted(const sched_service_t *service,
     (void)task_info;
     (void)candidate_index;
     return sched_weight(agent->weight) * sched_clamp01(agent->success_rate) *
-           (1.0f - sched_clamp01(agent->load_factor));
+           (1.0f - sched_clamp01(agent->load_factor)) * sched_latency_f(agent);
 }
 
 /* "rr" = round robin (SCHED_RR convention), kept within the 20-byte
@@ -88,7 +98,7 @@ static float sched_score_priority(const sched_service_t *service,
     else if (task_info->priority >= TASK_PRIORITY_NORMAL)
         pw = 1.5f;
     return (sched_weight(agent->weight) * sched_clamp01(agent->success_rate) *
-            (1.0f - sched_clamp01(agent->load_factor))) * pw;
+            (1.0f - sched_clamp01(agent->load_factor)) * sched_latency_f(agent)) * pw;
 }
 
 static float sched_score_default(const sched_service_t *service,
