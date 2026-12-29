@@ -15,7 +15,6 @@
 
 #include <stdio.h>
 #include <string.h>
-#include <time.h>
 
 static airy_sock_t g_http_fd = AIRY_INVALID_SOCKET;
 static airy_thread_t g_http_thread;
