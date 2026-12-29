@@ -247,8 +247,8 @@ char *run_tool_params(const char *name, const char *args_json, bool allow_danger
     return str;
 }
 
-/* 结果分诊：成败以 err_code 为准（缺失才回落 success 布尔），且「成功但产出为空」
- * 不再记成功——空正文记成功会让回执与事实脱节；业务错误透传原始 error 与码。 */
+/* 结果分诊：成败以 err_code 为准（缺失才回落 success 布尔）；成功允许空 stdout
+ * （mkdir/重定向类工具天然无输出），只有工具明确报错才判失败。 */
 char *run_tool_text(cJSON *result, int *out_code, int *out_ok)
 {
     cJSON *err_code = cJSON_GetObjectItem(result, "err_code");
@@ -259,13 +259,15 @@ char *run_tool_text(cJSON *result, int *out_code, int *out_ok)
     int reported_ok = cJSON_IsNumber(err_code)
                           ? err_code->valueint == 0
                           : (cJSON_IsNumber(success) && success->valueint != 0);
-    int has_output = cJSON_IsString(output) && output->valuestring && output->valuestring[0];
 
-    *out_ok = reported_ok && has_output;
-    if (reported_ok && !has_output)
-        return AIRY_STRDUP("Error: tool reported success with empty output");
-    if (*out_ok)
-        return AIRY_STRDUP(output->valuestring);
+    *out_code = 0;
+    *out_ok = reported_ok ? 1 : 0;
+    if (reported_ok) {
+        const char *text = (cJSON_IsString(output) && output->valuestring)
+                               ? output->valuestring
+                               : "";
+        return AIRY_STRDUP(text);
+    }
     const char *e =
         cJSON_IsString(error) && error->valuestring ? error->valuestring : "execution failed";
     int code = cJSON_IsNumber(ecode) ? ecode->valueint : 0;

@@ -1050,11 +1050,47 @@ static void test_parallel_emit_seq(void)
     airy_mtx_destroy(&ctx.seq_mu);
 }
 
+static void test_tool_result_semantics(void)
+{
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddNumberToObject(r, "err_code", 0);
+    cJSON_AddStringToObject(r, "output", "");
+    int code = -1, ok = 0;
+    char *text = run_tool_text(r, &code, &ok);
+    CHECK(ok == 1 && code == 0, "tool result: empty output remains success");
+    CHECK(text && text[0] == '\0', "tool result: empty output maps to empty text");
+    AIRY_FREE(text);
+    cJSON_Delete(r);
+
+    r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "success", 1);
+    code = -1;
+    ok = 0;
+    text = run_tool_text(r, &code, &ok);
+    CHECK(ok == 1 && code == 0 && text && text[0] == '\0',
+          "tool result: success without output remains success");
+    AIRY_FREE(text);
+    cJSON_Delete(r);
+
+    r = cJSON_CreateObject();
+    cJSON_AddNumberToObject(r, "err_code", 7);
+    cJSON_AddStringToObject(r, "error", "boom");
+    cJSON_AddNumberToObject(r, "error_code", 7);
+    code = 0;
+    ok = 1;
+    text = run_tool_text(r, &code, &ok);
+    CHECK(ok == 0 && code == 7 && text && strstr(text, "boom") != NULL,
+          "tool result: reported error keeps code and message");
+    AIRY_FREE(text);
+    cJSON_Delete(r);
+}
+
 int main(void)
 {
     /* mock 与真实守护同为单请求单响应；对端在响应前关闭时写会收到 SIGPIPE，
      * 默认动作会直接终止进程并把用例记为 SIGPIPE 失败。写失败本身可忽略。 */
     signal(SIGPIPE, SIG_IGN);
+    test_tool_result_semantics();
     test_fail_streak();
     test_round_policy();
     test_emit_delta();
