@@ -37,15 +37,27 @@ static void obs_send_json(airy_sock_t client, int status_code, const char *reaso
                         "Connection: close\r\n"
                         "\r\n",
                         status_code, reason, body_len);
-    airy_sock_send(client, header, (size_t)hlen);
-    airy_sock_send(client, body, body_len);
+    if (hlen > 0)
+        airy_sock_send_all(client, header, (size_t)hlen);
+    airy_sock_send_all(client, body, body_len);
 }
 
 static int obs_http_serve(airy_sock_t client)
 {
     char buffer[OBS_HTTP_BUF];
-    ssize_t n = airy_sock_recv(client, buffer, sizeof(buffer) - 1);
-    if (n <= 0) {
+    size_t n = 0;
+    airy_sock_rcv_tmo(client, 2000);
+    while (n < sizeof(buffer) - 1) {
+        ssize_t got = airy_sock_recv_block(client, buffer + n,
+                                           sizeof(buffer) - 1 - n);
+        if (got <= 0)
+            break;
+        n += (size_t)got;
+        buffer[n] = '\0';
+        if (strstr(buffer, "\r\n\r\n"))
+            break;
+    }
+    if (n == 0) {
         airy_sock_close(client);
         return -1;
     }
@@ -58,8 +70,8 @@ static int obs_http_serve(airy_sock_t client)
     size_t req_path_len = strcspn(req_path, " ?\r\n");
     char *response = NULL;
     size_t response_len = 0;
-    if (obs_rpc_handle_http(buffer, (size_t)n, &response, &response_len) == 0) {
-        airy_sock_send(client, response, response_len);
+    if (obs_rpc_handle_http(buffer, n, &response, &response_len) == 0) {
+        airy_sock_send_all(client, response, response_len);
         AIRY_FREE(response);
     } else if (obs_is_get(req_path, req_path_len, "/ready") ||
                obs_is_get(req_path, req_path_len, "/readyz")) {
@@ -94,7 +106,7 @@ static int obs_http_serve(airy_sock_t client)
                                         "Connection: close\r\n"
                                         "\r\n"
                                         "Not Found";
-        airy_sock_send(client, not_found, sizeof(not_found) - 1);
+        airy_sock_send_all(client, not_found, sizeof(not_found) - 1);
     }
 
     airy_sock_close(client);
