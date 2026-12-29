@@ -36,6 +36,12 @@ static void run(const char *json, tool_result_t *res)
     assert(shell_run_tool(json, 5000, res) == AIRY_OK);
 }
 
+static void run_err(const char *json, tool_result_t *res, int expect_rc)
+{
+    AIRY_MEMSET(res, 0, sizeof(*res));
+    assert(shell_run_tool(json, 5000, res) == expect_rc);
+}
+
 static void drop(tool_result_t *res)
 {
     AIRY_FREE(res->output);
@@ -167,7 +173,7 @@ static void test_cwd_validation(void)
     char missing[512];
     snprintf(missing, sizeof(missing), "%s/missing", base);
     snprintf(json, sizeof(json), "{\"command\":\"pwd\",\"cwd\":\"%s\"}", missing);
-    run(json, &res);
+    run_err(json, &res, AIRY_ERR_INVALID_PARAM);
     assert(res.err_code == AIRY_ERR_INVALID_PARAM);
     assert(res.error && strstr(res.error, "does not exist"));
     drop(&res);
@@ -178,12 +184,12 @@ static void test_cwd_validation(void)
     assert(fp != NULL);
     fclose(fp);
     snprintf(json, sizeof(json), "{\"command\":\"pwd\",\"cwd\":\"%s\"}", file_path);
-    run(json, &res);
+    run_err(json, &res, AIRY_ERR_INVALID_PARAM);
     assert(res.err_code == AIRY_ERR_INVALID_PARAM);
     assert(res.error && strstr(res.error, "not a directory"));
     drop(&res);
 
-    run("{\"command\":\"pwd\",\"cwd\":\"/\"}", &res);
+    run_err("{\"command\":\"pwd\",\"cwd\":\"/\"}", &res, AIRY_ERR_PERMISSION_DENIED);
     assert(res.err_code == AIRY_ERR_PERMISSION_DENIED);
     assert(res.error && strstr(res.error, "escapes"));
     drop(&res);
@@ -246,7 +252,7 @@ static void test_cwd_validation(void)
     char missing[512];
     snprintf(missing, sizeof(missing), "%s/missing", base);
     snprintf(json, sizeof(json), "{\"command\":\"cd\",\"cwd\":\"%s\"}", missing);
-    run(json, &res);
+    run_err(json, &res, AIRY_ERR_INVALID_PARAM);
     assert(res.err_code == AIRY_ERR_INVALID_PARAM);
     assert(res.error && strstr(res.error, "does not exist"));
     drop(&res);
@@ -257,16 +263,17 @@ static void test_cwd_validation(void)
     assert(fp != NULL);
     fclose(fp);
     snprintf(json, sizeof(json), "{\"command\":\"cd\",\"cwd\":\"%s\"}", file_path);
-    run(json, &res);
+    run_err(json, &res, AIRY_ERR_INVALID_PARAM);
     assert(res.err_code == AIRY_ERR_INVALID_PARAM);
     assert(res.error && strstr(res.error, "not a directory"));
     drop(&res);
 
-    run("{\"command\":\"cd\",\"cwd\":\"C:/Windows\"}", &res);
     if (strncmp(base, "C:/Windows/", 11) == 0) {
+        run("{\"command\":\"cd\",\"cwd\":\"C:/Windows\"}", &res);
         assert(res.err_code == AIRY_OK);
         drop(&res);
     } else {
+        run_err("{\"command\":\"cd\",\"cwd\":\"C:/Windows\"}", &res, AIRY_ERR_PERMISSION_DENIED);
         assert(res.err_code == AIRY_ERR_PERMISSION_DENIED);
         assert(res.error && strstr(res.error, "escapes"));
         drop(&res);
