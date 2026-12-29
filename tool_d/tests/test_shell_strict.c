@@ -173,10 +173,12 @@ static void test_cwd_validation(void)
     char missing[512];
     snprintf(missing, sizeof(missing), "%s/missing", base);
     snprintf(json, sizeof(json), "{\"command\":\"pwd\",\"cwd\":\"%s\"}", missing);
-    run_err(json, &res, AIRY_ERR_INVALID_PARAM);
-    assert(res.err_code == AIRY_ERR_INVALID_PARAM);
-    assert(res.error && strstr(res.error, "does not exist"));
+    run(json, &res);
+    assert(res.err_code == AIRY_OK);
+    assert(res.exit_code == 0);
+    assert(res.output && strstr(res.output, missing));
     drop(&res);
+    assert(rmdir(missing) == 0);
 
     char file_path[512];
     snprintf(file_path, sizeof(file_path), "%s/not_a_dir", base);
@@ -252,10 +254,11 @@ static void test_cwd_validation(void)
     char missing[512];
     snprintf(missing, sizeof(missing), "%s/missing", base);
     snprintf(json, sizeof(json), "{\"command\":\"cd\",\"cwd\":\"%s\"}", missing);
-    run_err(json, &res, AIRY_ERR_INVALID_PARAM);
-    assert(res.err_code == AIRY_ERR_INVALID_PARAM);
-    assert(res.error && strstr(res.error, "does not exist"));
+    run(json, &res);
+    assert(res.err_code == AIRY_OK);
+    assert(res.exit_code == 0);
     drop(&res);
+    assert(_rmdir(missing) == 0);
 
     char file_path[512];
     snprintf(file_path, sizeof(file_path), "%s/not_a_dir", base);

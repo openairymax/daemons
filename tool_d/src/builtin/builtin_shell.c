@@ -377,6 +377,8 @@ int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
     if (cwd_rc == -2)
         return btool_fail(res, AIRY_ERR_PERMISSION_DENIED,
                           "cwd escapes the workspace sandbox: %s", cwd);
+    if (cwd_rc == -1 && airy_mkdir_p(cwd_buf) == 0)
+        cwd_rc = shell_cwd_check(cwd, cwd_buf, sizeof(cwd_buf));
     if (cwd_rc == -1)
         return btool_fail(res, AIRY_ERR_INVALID_PARAM,
                           "Working directory does not exist: %s", cwd);
