@@ -20,6 +20,7 @@
 #include "export/prometheus_exporter.h"
 #include "info/info_rpc.h"
 #include "observe/observe_rpc.h"
+#include "rpc/monit_rpc_trace.h"
 #include "svc_logger.h"
 
 #include <time.h>
@@ -115,6 +116,7 @@ int svc_prepare(const char *config_path)
     }
 
     /* observe/info 为 monit_d 内建模块：失败仅降级，不阻断启动。 */
+    obs_rpc_set_trace_provider(monit_trace_http_format);
     if (observe_rpc_init() != AIRY_SUCCESS) {
         SVC_LOG_ERROR("observe module init failed, observe_* methods unavailable");
     }
@@ -146,6 +148,7 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
 
 void svc_destroy(void)
 {
+    obs_rpc_set_trace_provider(NULL);
     observe_rpc_cleanup();
     info_rpc_cleanup();
     prometheus_exporter_shutdown();

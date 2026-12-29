@@ -78,6 +78,31 @@ static void test_null_name_rejected(void)
     printf("    PASSED\n");
 }
 
+static int fake_trace_provider(char *buffer, size_t buffer_size)
+{
+    int n = snprintf(buffer, buffer_size,
+                     "{\"count\":1,\"traces\":[{\"trace_id\":\"t-1\",\"active\":true}]}");
+    return (n > 0 && (size_t)n < buffer_size) ? n : -1;
+}
+
+static void test_status_and_traces(void)
+{
+    printf("  test_status_and_traces...\n");
+    static char buf[1024];
+    assert(obs_rpc_format_status(buf, sizeof(buf)) > 0);
+    assert(strstr(buf, "\"service\":\"monit_d\"") != NULL);
+    assert(strstr(buf, "\"metrics_count\":") != NULL);
+    assert(strstr(buf, "\"http_requests\":") != NULL);
+
+    assert(obs_rpc_format_traces(buf, sizeof(buf)) > 0);
+    assert(strstr(buf, "\"count\":0") != NULL);
+    obs_rpc_set_trace_provider(fake_trace_provider);
+    assert(obs_rpc_format_traces(buf, sizeof(buf)) > 0);
+    assert(strstr(buf, "\"trace_id\":\"t-1\"") != NULL);
+    obs_rpc_set_trace_provider(NULL);
+    printf("    PASSED\n");
+}
+
 #ifndef _WIN32
 
 static char *rpc_roundtrip(const char *method, const char *params_json, int id)
@@ -275,6 +300,7 @@ int main(void)
     test_counter_accumulate();
     test_gauge_overwrite();
     test_null_name_rejected();
+    test_status_and_traces();
 #ifndef _WIN32
     test_jsonrpc_record_metric();
     test_jsonrpc_record_metric_invalid();

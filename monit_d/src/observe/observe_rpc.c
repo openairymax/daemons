@@ -19,6 +19,7 @@
  */
 
 #include "airy_memory.h"
+#include "airyrt_version.h"
 #include "daemon_main.h"
 #include "error.h"
 #include "jsonrpc_helpers.h"
@@ -61,6 +62,60 @@ static airy_sock_t g_obs_http_fd = AIRY_INVALID_SOCKET;
 static airy_thread_t g_obs_http_thread;
 static atomic_int g_obs_http_running;
 static int g_obs_http_started;
+static obs_trace_provider_t g_obs_trace_provider;
+
+void obs_rpc_set_trace_provider(obs_trace_provider_t provider)
+{
+    g_obs_trace_provider = provider;
+}
+
+int obs_rpc_format_status(char *buffer, size_t buffer_size)
+{
+    if (!buffer || buffer_size < 128)
+        return -1;
+    airy_mtx_lock(&g_obs_lock);
+    uint64_t http_reqs = g_obs_http_requests;
+    uint64_t errors = g_obs_errors;
+    size_t metrics = g_obs_metric_count;
+    airy_mtx_unlock(&g_obs_lock);
+    uint64_t uptime = (uint64_t)time(NULL) - g_obs_start_time;
+    int n = snprintf(buffer, buffer_size,
+                     "{\"status\":\"%s\",\"service\":\"monit_d\",\"version\":\"%s\","
+                     "\"uptime_sec\":%llu,\"metrics_count\":%zu,"
+                     "\"http_requests\":%llu,\"errors\":%llu}",
+                     g_obs_ready ? "ready" : "starting", AIRYRT_VERSION,
+                     (unsigned long long)uptime, metrics, (unsigned long long)http_reqs,
+                     (unsigned long long)errors);
+    return (n > 0 && (size_t)n < buffer_size) ? n : -1;
+}
+
+int obs_rpc_format_traces(char *buffer, size_t buffer_size)
+{
+    if (!buffer || buffer_size < 32)
+        return -1;
+    if (g_obs_trace_provider) {
+        int n = g_obs_trace_provider(buffer, buffer_size);
+        if (n > 0 && (size_t)n < buffer_size)
+            return n;
+    }
+    int n = snprintf(buffer, buffer_size, "{\"count\":0,\"traces\":[]}");
+    return (n > 0 && (size_t)n < buffer_size) ? n : -1;
+}
+
+static void obs_send_json(airy_sock_t client, int status_code, const char *reason,
+                          const char *body, size_t body_len)
+{
+    char header[256];
+    int hlen = snprintf(header, sizeof(header),
+                        "HTTP/1.1 %d %s\r\n"
+                        "Content-Type: application/json\r\n"
+                        "Content-Length: %zu\r\n"
+                        "Connection: close\r\n"
+                        "\r\n",
+                        status_code, reason, body_len);
+    airy_sock_send(client, header, (size_t)hlen);
+    airy_sock_send(client, body, body_len);
+}
 
 static int obs_http_serve(airy_sock_t client)
 {
@@ -107,16 +162,21 @@ static int obs_http_serve(airy_sock_t client)
         int blen = snprintf(body, sizeof(body),
                             "{\"status\":\"ok\",\"uptime_sec\":%llu,\"metrics_count\":%zu}",
                             (unsigned long long)uptime, obs_rpc_metric_count());
-        char header[256];
-        int hlen = snprintf(header, sizeof(header),
-                            "HTTP/1.1 200 OK\r\n"
-                            "Content-Type: application/json\r\n"
-                            "Content-Length: %d\r\n"
-                            "Connection: close\r\n"
-                            "\r\n",
-                            blen);
-        airy_sock_send(client, header, (size_t)hlen);
-        airy_sock_send(client, body, (size_t)blen);
+        obs_send_json(client, 200, "OK", body, (size_t)blen);
+    } else if (req_path_len == 7 && memcmp(req_path, "/status", 7) == 0) {
+        char body[512];
+        int blen = obs_rpc_format_status(body, sizeof(body));
+        if (blen > 0)
+            obs_send_json(client, 200, "OK", body, (size_t)blen);
+        else
+            obs_send_json(client, 500, "Internal Server Error", "{\"error\":\"status\"}", 18);
+    } else if (req_path_len == 7 && memcmp(req_path, "/traces", 7) == 0) {
+        char body[OBS_RPC_MAX_BUFFER];
+        int blen = obs_rpc_format_traces(body, sizeof(body));
+        if (blen > 0)
+            obs_send_json(client, 200, "OK", body, (size_t)blen);
+        else
+            obs_send_json(client, 500, "Internal Server Error", "{\"error\":\"traces\"}", 18);
     } else {
         static const char not_found[] = "HTTP/1.1 404 Not Found\r\n"
                                         "Content-Type: text/plain\r\n"

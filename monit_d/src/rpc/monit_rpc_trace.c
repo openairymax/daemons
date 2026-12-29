@@ -16,6 +16,7 @@
 #include "param_validator.h"
 #include "svc_logger.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -181,4 +182,49 @@ void trace_list_rpc(cJSON *params, int id, airy_sock_t client_fd)
     cJSON_AddNumberToObject(result, "count", (double)emitted);
     cJSON_AddItemToObject(result, "traces", arr);
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
+}
+
+int monit_trace_http_format(char *buffer, size_t buffer_size)
+{
+    if (!buffer || buffer_size < 32 || !g_service)
+        return -1;
+    monitor_trace_info_t *list = NULL;
+    size_t count = 0;
+    if (monitor_traces(g_service, &list, &count) != AIRY_SUCCESS) {
+        AIRY_FREE(list);
+        return -1;
+    }
+    cJSON *root = cJSON_CreateObject();
+    cJSON *arr = root ? cJSON_CreateArray() : NULL;
+    if (!root || !arr) {
+        cJSON_Delete(root);
+        AIRY_FREE(list);
+        return -1;
+    }
+    size_t emitted = 0;
+    for (size_t i = 0; i < count; i++) {
+        cJSON *item = cJSON_CreateObject();
+        if (!item)
+            break;
+        cJSON_AddStringToObject(item, "trace_id", list[i].trace_id);
+        cJSON_AddStringToObject(item, "operation_name", list[i].operation_name);
+        cJSON_AddStringToObject(item, "service_name", list[i].service_name);
+        cJSON_AddNumberToObject(item, "start_time", (double)list[i].start_time);
+        cJSON_AddNumberToObject(item, "end_time", (double)list[i].end_time);
+        cJSON_AddNumberToObject(item, "status", (double)list[i].status);
+        cJSON_AddNumberToObject(item, "span_count", (double)list[i].span_count);
+        cJSON_AddBoolToObject(item, "active", list[i].end_time == 0);
+        cJSON_AddItemToArray(arr, item);
+        emitted++;
+    }
+    AIRY_FREE(list);
+    cJSON_AddNumberToObject(root, "count", (double)emitted);
+    cJSON_AddItemToObject(root, "traces", arr);
+    char *printed = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!printed)
+        return -1;
+    int n = snprintf(buffer, buffer_size, "%s", printed);
+    cJSON_free(printed);
+    return (n > 0 && (size_t)n < buffer_size) ? n : -1;
 }
