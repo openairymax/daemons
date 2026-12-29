@@ -7,6 +7,7 @@
  */
 
 #include "airy_memory.h"
+#include "daemon_platform_ext.h"
 #include "observe_http.h"
 #include "observe_rpc.h"
 #include "platform.h"

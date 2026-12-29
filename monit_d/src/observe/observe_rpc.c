@@ -366,7 +366,7 @@ int observe_rpc_init(void)
     obs_rpc_record("airy_observe_uptime_seconds", 0.0, "seconds", OBS_GAUGE);
 
     obs_http_start();
-    SVC_LOG_INFO("observe_rpc: init complete (prometheus_port=%d)", OBS_RPC_METRICS_PORT);
+    SVC_LOG_INFO("observe_rpc: init complete (prometheus_port=%d)", OBS_HTTP_PORT);
     return 0;
 }
 
