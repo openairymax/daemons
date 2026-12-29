@@ -42,63 +42,64 @@ static void obs_send_json(airy_sock_t client, int status_code, const char *reaso
     airy_sock_send_all(client, body, body_len);
 }
 
-static int obs_http_serve(airy_sock_t client)
+static int obs_http_read(airy_sock_t client, char *buf, size_t cap)
 {
-    char buffer[OBS_HTTP_BUF];
     size_t n = 0;
     airy_sock_rcv_tmo(client, 2000);
-    while (n < sizeof(buffer) - 1) {
-        ssize_t got = airy_sock_recv_block(client, buffer + n,
-                                           sizeof(buffer) - 1 - n);
+    while (n < cap - 1) {
+        ssize_t got = airy_sock_recv_block(client, buf + n, cap - 1 - n);
         if (got <= 0)
             break;
         n += (size_t)got;
-        buffer[n] = '\0';
-        if (strstr(buffer, "\r\n\r\n"))
+        buf[n] = '\0';
+        if (strstr(buf, "\r\n\r\n"))
             break;
     }
-    if (n == 0) {
-        airy_sock_close(client);
-        return -1;
-    }
-    buffer[n] = '\0';
+    return (int)n;
+}
 
+static int obs_http_path(const char *buf, const char *want, const char *alt)
+{
+    const char *p = (strncmp(buf, "GET ", 4) == 0) ? buf + 4 : "";
+    size_t len = strcspn(p, " ?\r\n");
+    return obs_is_get(p, len, want) || (alt && obs_is_get(p, len, alt));
+}
+
+static void obs_http_reply(airy_sock_t client, const char *req, int n)
+{
     obs_rpc_record("airy_observe_http_requests_total",
                    (double)obs_http_tick(), NULL, OBS_GAUGE);
 
-    const char *req_path = (strncmp(buffer, "GET ", 4) == 0) ? buffer + 4 : "";
-    size_t req_path_len = strcspn(req_path, " ?\r\n");
     char *response = NULL;
     size_t response_len = 0;
-    if (obs_rpc_handle_http(buffer, n, &response, &response_len) == 0) {
+    if (obs_rpc_handle_http(req, (size_t)n, &response, &response_len) == 0) {
         airy_sock_send_all(client, response, response_len);
         AIRY_FREE(response);
-    } else if (obs_is_get(req_path, req_path_len, "/ready") ||
-               obs_is_get(req_path, req_path_len, "/readyz")) {
+    } else if (obs_http_path(req, "/ready", "/readyz")) {
         int ready = obs_rpc_ready();
         char body[128];
-        int blen = snprintf(body, sizeof(body), "{\"status\":\"%s\"}", ready ? "ready" : "starting");
-        obs_send_json(client, ready ? 200 : 503, ready ? "OK" : "Service Unavailable",
-                      body, (size_t)blen);
-    } else if (obs_is_get(req_path, req_path_len, "/health") ||
-               obs_is_get(req_path, req_path_len, "/healthz")) {
+        int blen = snprintf(body, sizeof(body), "{\"status\":\"%s\"}",
+                            ready ? "ready" : "starting");
+        obs_send_json(client, ready ? 200 : 503,
+                      ready ? "OK" : "Service Unavailable", body, (size_t)blen);
+    } else if (obs_http_path(req, "/health", "/healthz")) {
         char body[256];
         int blen = snprintf(body, sizeof(body),
                             "{\"status\":\"ok\",\"uptime_sec\":%llu,\"metrics_count\":%zu}",
                             (unsigned long long)obs_rpc_uptime(), obs_rpc_metric_count());
         obs_send_json(client, 200, "OK", body, (size_t)blen);
-    } else if (obs_is_get(req_path, req_path_len, "/status") ||
-               obs_is_get(req_path, req_path_len, "/traces")) {
-        int traces = obs_is_get(req_path, req_path_len, "/traces");
+    } else if (obs_http_path(req, "/status", "/traces")) {
         char body[OBS_HTTP_BUF];
-        int blen = traces ? obs_rpc_traces(body, sizeof(body))
-                          : obs_rpc_status(body, sizeof(body));
-        if (blen > 0)
+        int blen = obs_http_path(req, "/traces", NULL)
+                       ? obs_rpc_traces(body, sizeof(body))
+                       : obs_rpc_status(body, sizeof(body));
+        if (blen > 0) {
             obs_send_json(client, 200, "OK", body, (size_t)blen);
-        else
+        } else {
             obs_send_json(client, 500, "Internal Server Error",
                           "{\"error\":\"observe\"}",
-                      sizeof("{\"error\":\"observe\"}") - 1);
+                          sizeof("{\"error\":\"observe\"}") - 1);
+        }
     } else {
         static const char not_found[] = "HTTP/1.1 404 Not Found\r\n"
                                         "Content-Type: text/plain\r\n"
@@ -108,7 +109,17 @@ static int obs_http_serve(airy_sock_t client)
                                         "Not Found";
         airy_sock_send_all(client, not_found, sizeof(not_found) - 1);
     }
+}
 
+static int obs_http_serve(airy_sock_t client)
+{
+    char buffer[OBS_HTTP_BUF];
+    int n = obs_http_read(client, buffer, sizeof(buffer));
+    if (n <= 0) {
+        airy_sock_close(client);
+        return -1;
+    }
+    obs_http_reply(client, buffer, n);
     airy_sock_close(client);
     return 0;
 }
