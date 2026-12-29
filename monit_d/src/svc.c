@@ -116,7 +116,7 @@ int svc_prepare(const char *config_path)
     }
 
     /* observe/info 为 monit_d 内建模块：失败仅降级，不阻断启动。 */
-    obs_rpc_set_trace_provider(monit_trace_http_format);
+    obs_trace_set(mon_trace_fmt);
     if (observe_rpc_init() != AIRY_SUCCESS) {
         SVC_LOG_ERROR("observe module init failed, observe_* methods unavailable");
     }
@@ -148,7 +148,7 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
 
 void svc_destroy(void)
 {
-    obs_rpc_set_trace_provider(NULL);
+    obs_trace_set(NULL);
     observe_rpc_cleanup();
     info_rpc_cleanup();
     prometheus_exporter_shutdown();

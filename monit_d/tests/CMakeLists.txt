@@ -68,6 +68,7 @@ endforeach()
 add_executable(test_monit_observe_rpc
     test_observe_rpc.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/observe/observe_rpc.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/observe/observe_http.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/export/prometheus_exporter.c
 )
 target_include_directories(test_monit_observe_rpc PRIVATE ${MONIT_COMMON_INCLUDES})

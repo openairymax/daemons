@@ -78,7 +78,7 @@ static void test_null_name_rejected(void)
     printf("    PASSED\n");
 }
 
-static int fake_trace_provider(char *buffer, size_t buffer_size)
+static int fake_trace_cb(char *buffer, size_t buffer_size)
 {
     int n = snprintf(buffer, buffer_size,
                      "{\"count\":1,\"traces\":[{\"trace_id\":\"t-1\",\"active\":true}]}");
@@ -89,17 +89,17 @@ static void test_status_and_traces(void)
 {
     printf("  test_status_and_traces...\n");
     static char buf[1024];
-    assert(obs_rpc_format_status(buf, sizeof(buf)) > 0);
+    assert(obs_rpc_status(buf, sizeof(buf)) > 0);
     assert(strstr(buf, "\"service\":\"monit_d\"") != NULL);
     assert(strstr(buf, "\"metrics_count\":") != NULL);
     assert(strstr(buf, "\"http_requests\":") != NULL);
 
-    assert(obs_rpc_format_traces(buf, sizeof(buf)) > 0);
+    assert(obs_rpc_traces(buf, sizeof(buf)) > 0);
     assert(strstr(buf, "\"count\":0") != NULL);
-    obs_rpc_set_trace_provider(fake_trace_provider);
-    assert(obs_rpc_format_traces(buf, sizeof(buf)) > 0);
+    obs_trace_set(fake_trace_cb);
+    assert(obs_rpc_traces(buf, sizeof(buf)) > 0);
     assert(strstr(buf, "\"trace_id\":\"t-1\"") != NULL);
-    obs_rpc_set_trace_provider(NULL);
+    obs_trace_set(NULL);
     printf("    PASSED\n");
 }
 

@@ -40,6 +40,7 @@ set(MONIT_SERVICE_SOURCES
     src/service/service_trace_query.c
     src/export/prometheus_exporter.c
     src/observe/observe_rpc.c
+    src/observe/observe_http.c
     src/info/info_rpc.c
 )
 

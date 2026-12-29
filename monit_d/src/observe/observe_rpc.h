@@ -49,10 +49,10 @@ int obs_rpc_handle_http(const char *request, size_t request_len, char **response
 
 /* 观测面状态与轨迹文本。轨迹由 monit 服务在启动时注册 provider，
  * 未注册或服务未就绪时返回空轨迹列表（仍是合法 JSON）。 */
-int obs_rpc_format_status(char *buffer, size_t buffer_size);
-int obs_rpc_format_traces(char *buffer, size_t buffer_size);
+int obs_rpc_status(char *buffer, size_t buffer_size);
+int obs_rpc_traces(char *buffer, size_t buffer_size);
 typedef int (*obs_trace_provider_t)(char *buffer, size_t buffer_size);
-void obs_rpc_set_trace_provider(obs_trace_provider_t provider);
+void obs_trace_set(obs_trace_provider_t provider);
 
 #ifdef __cplusplus
 }

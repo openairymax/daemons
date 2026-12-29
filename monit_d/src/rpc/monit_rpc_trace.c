@@ -20,6 +20,18 @@
 #include <string.h>
 #include <time.h>
 
+static void trace_fill(cJSON *item, const monitor_trace_info_t *t)
+{
+    cJSON_AddStringToObject(item, "trace_id", t->trace_id);
+    cJSON_AddStringToObject(item, "operation_name", t->operation_name);
+    cJSON_AddStringToObject(item, "service_name", t->service_name);
+    cJSON_AddNumberToObject(item, "start_time", (double)t->start_time);
+    cJSON_AddNumberToObject(item, "end_time", (double)t->end_time);
+    cJSON_AddNumberToObject(item, "status", (double)t->status);
+    cJSON_AddNumberToObject(item, "span_count", (double)t->span_count);
+    cJSON_AddBoolToObject(item, "active", t->end_time == 0);
+}
+
 void trace_start_rpc(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *agent_id = get_string_field(params, "agent_id", NULL);
@@ -160,14 +172,7 @@ void trace_list_rpc(cJSON *params, int id, airy_sock_t client_fd)
         cJSON *item = cJSON_CreateObject();
         if (!item)
             break;
-        cJSON_AddStringToObject(item, "trace_id", list[i].trace_id);
-        cJSON_AddStringToObject(item, "operation_name", list[i].operation_name);
-        cJSON_AddStringToObject(item, "service_name", list[i].service_name);
-        cJSON_AddNumberToObject(item, "start_time", (double)list[i].start_time);
-        cJSON_AddNumberToObject(item, "end_time", (double)list[i].end_time);
-        cJSON_AddNumberToObject(item, "status", (double)list[i].status);
-        cJSON_AddNumberToObject(item, "span_count", (double)list[i].span_count);
-        cJSON_AddBoolToObject(item, "active", list[i].end_time == 0);
+        trace_fill(item, &list[i]);
         cJSON_AddItemToArray(arr, item);
         emitted++;
     }
@@ -184,7 +189,7 @@ void trace_list_rpc(cJSON *params, int id, airy_sock_t client_fd)
     JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }
 
-int monit_trace_http_format(char *buffer, size_t buffer_size)
+int mon_trace_fmt(char *buffer, size_t buffer_size)
 {
     if (!buffer || buffer_size < 32 || !g_service)
         return -1;
@@ -206,14 +211,7 @@ int monit_trace_http_format(char *buffer, size_t buffer_size)
         cJSON *item = cJSON_CreateObject();
         if (!item)
             break;
-        cJSON_AddStringToObject(item, "trace_id", list[i].trace_id);
-        cJSON_AddStringToObject(item, "operation_name", list[i].operation_name);
-        cJSON_AddStringToObject(item, "service_name", list[i].service_name);
-        cJSON_AddNumberToObject(item, "start_time", (double)list[i].start_time);
-        cJSON_AddNumberToObject(item, "end_time", (double)list[i].end_time);
-        cJSON_AddNumberToObject(item, "status", (double)list[i].status);
-        cJSON_AddNumberToObject(item, "span_count", (double)list[i].span_count);
-        cJSON_AddBoolToObject(item, "active", list[i].end_time == 0);
+        trace_fill(item, &list[i]);
         cJSON_AddItemToArray(arr, item);
         emitted++;
     }

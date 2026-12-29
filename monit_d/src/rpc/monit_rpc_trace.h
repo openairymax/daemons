@@ -27,7 +27,7 @@ void trace_exp_rpc(cJSON *params, int id, airy_sock_t client_fd);
 void trace_list_rpc(cJSON *params, int id, airy_sock_t client_fd);
 
 /* 将当前轨迹快照格式化为 JSON，供观测 HTTP /traces 导出。 */
-int monit_trace_http_format(char *buffer, size_t buffer_size);
+int mon_trace_fmt(char *buffer, size_t buffer_size);
 
 #ifdef __cplusplus
 }

@@ -3,19 +3,7 @@
 
 /**
  * @file observe_rpc.c
- * @brief 动态指标观测域 RPC 服务（0.1.9 M4：observe_d → monit_d 整编）。
- *
- * observe_d（动态指标表 + Prometheus HTTP :9091）并入 monit_d（监控告警域）：
- * observe.record_metric / query_metrics / get_metrics 以 observe_* 前缀登记到
- * monit 调度器（monit 原生 record_metric/get_metrics 为嵌套 metric 对象语义，
- * 前缀消歧避免覆盖）；get_stats / health_check 走 monit 原生实现。
- *
- * /metrics 文本导出融合动态指标表与 unified-metrics 注册表
- * （prometheus_exporter），达成 §5“双 Prometheus /metrics 收敛”。抓取
- * 端点以平台层 TCP server（airy_sock_create_tcp_server）承载，Linux /
- * macOS / Windows 三端一致；端口被占则降级为纯 RPC 路径，不阻断启动。
- * 原独立 Unix/TCP server_fd、accept 循环与 raw 状态 JSON 兜底路径随
- * observe_d 消亡（消费方仅经 gateway JSON-RPC 转发访问）。
+ * @brief monit_d 观测域：动态指标表与 /status、/traces 快照导出。
  */
 
 #include "airy_memory.h"
@@ -25,7 +13,7 @@
 #include "jsonrpc_helpers.h"
 #include "method_dispatcher.h"
 #include "observe_rpc.h"
-#include "platform.h"
+#include "observe_http.h"
 #include "export/prometheus_exporter.h"
 #include "svc_logger.h"
 
@@ -36,9 +24,8 @@
 #include <string.h>
 #include <time.h>
 
-#define OBS_RPC_METRICS_PORT 9091
 #define OBS_RPC_MAX_METRICS 256
-#define OBS_RPC_MAX_BUFFER 65536
+
 
 typedef struct {
     char *name;
@@ -58,18 +45,32 @@ static uint64_t g_obs_errors;
 static uint64_t g_obs_http_requests;
 static int g_obs_ready;
 
-static airy_sock_t g_obs_http_fd = AIRY_INVALID_SOCKET;
-static airy_thread_t g_obs_http_thread;
-static atomic_int g_obs_http_running;
-static int g_obs_http_started;
 static obs_trace_provider_t g_obs_trace_provider;
 
-void obs_rpc_set_trace_provider(obs_trace_provider_t provider)
+void obs_trace_set(obs_trace_provider_t provider)
 {
     g_obs_trace_provider = provider;
 }
 
-int obs_rpc_format_status(char *buffer, size_t buffer_size)
+int obs_rpc_ready(void)
+{
+    return g_obs_ready;
+}
+
+uint64_t obs_rpc_uptime(void)
+{
+    return (uint64_t)time(NULL) - g_obs_start_time;
+}
+
+uint64_t obs_http_tick(void)
+{
+    airy_mtx_lock(&g_obs_lock);
+    uint64_t n = ++g_obs_http_requests;
+    airy_mtx_unlock(&g_obs_lock);
+    return n;
+}
+
+int obs_rpc_status(char *buffer, size_t buffer_size)
 {
     if (!buffer || buffer_size < 128)
         return -1;
@@ -77,19 +78,19 @@ int obs_rpc_format_status(char *buffer, size_t buffer_size)
     uint64_t http_reqs = g_obs_http_requests;
     uint64_t errors = g_obs_errors;
     size_t metrics = g_obs_metric_count;
+    int ready = g_obs_ready;
     airy_mtx_unlock(&g_obs_lock);
-    uint64_t uptime = (uint64_t)time(NULL) - g_obs_start_time;
     int n = snprintf(buffer, buffer_size,
                      "{\"status\":\"%s\",\"service\":\"monit_d\",\"version\":\"%s\","
                      "\"uptime_sec\":%llu,\"metrics_count\":%zu,"
                      "\"http_requests\":%llu,\"errors\":%llu}",
-                     g_obs_ready ? "ready" : "starting", AIRYRT_VERSION,
-                     (unsigned long long)uptime, metrics, (unsigned long long)http_reqs,
-                     (unsigned long long)errors);
+                     ready ? "ready" : "starting", AIRYRT_VERSION,
+                     (unsigned long long)obs_rpc_uptime(), metrics,
+                     (unsigned long long)http_reqs, (unsigned long long)errors);
     return (n > 0 && (size_t)n < buffer_size) ? n : -1;
 }
 
-int obs_rpc_format_traces(char *buffer, size_t buffer_size)
+int obs_rpc_traces(char *buffer, size_t buffer_size)
 {
     if (!buffer || buffer_size < 32)
         return -1;
@@ -100,144 +101,6 @@ int obs_rpc_format_traces(char *buffer, size_t buffer_size)
     }
     int n = snprintf(buffer, buffer_size, "{\"count\":0,\"traces\":[]}");
     return (n > 0 && (size_t)n < buffer_size) ? n : -1;
-}
-
-static void obs_send_json(airy_sock_t client, int status_code, const char *reason,
-                          const char *body, size_t body_len)
-{
-    char header[256];
-    int hlen = snprintf(header, sizeof(header),
-                        "HTTP/1.1 %d %s\r\n"
-                        "Content-Type: application/json\r\n"
-                        "Content-Length: %zu\r\n"
-                        "Connection: close\r\n"
-                        "\r\n",
-                        status_code, reason, body_len);
-    airy_sock_send(client, header, (size_t)hlen);
-    airy_sock_send(client, body, body_len);
-}
-
-static int obs_http_serve(airy_sock_t client)
-{
-    char buffer[OBS_RPC_MAX_BUFFER];
-    ssize_t n = airy_sock_recv(client, buffer, sizeof(buffer) - 1);
-    if (n <= 0) {
-        airy_sock_close(client);
-        return -1;
-    }
-    buffer[n] = '\0';
-
-    airy_mtx_lock(&g_obs_lock);
-    g_obs_http_requests++;
-    uint64_t http_reqs = g_obs_http_requests;
-    airy_mtx_unlock(&g_obs_lock);
-    obs_rpc_record("airy_observe_http_requests_total", (double)http_reqs, NULL, OBS_GAUGE);
-
-    const char *req_path = (strncmp(buffer, "GET ", 4) == 0) ? buffer + 4 : "";
-    size_t req_path_len = strcspn(req_path, " ?\r\n");
-    char *response = NULL;
-    size_t response_len = 0;
-    if (obs_rpc_handle_http(buffer, (size_t)n, &response, &response_len) == 0) {
-        airy_sock_send(client, response, response_len);
-        AIRY_FREE(response);
-    } else if ((req_path_len == 6 && memcmp(req_path, "/ready", 6) == 0) ||
-               (req_path_len == 7 && memcmp(req_path, "/readyz", 7) == 0)) {
-        int ready = g_obs_ready;
-        char body[128];
-        int blen = snprintf(body, sizeof(body), "{\"status\":\"%s\"}", ready ? "ready" : "starting");
-        char header[256];
-        int hlen = snprintf(header, sizeof(header),
-                            "HTTP/1.1 %s\r\n"
-                            "Content-Type: application/json\r\n"
-                            "Content-Length: %d\r\n"
-                            "Connection: close\r\n"
-                            "\r\n",
-                            ready ? "200 OK" : "503 Service Unavailable", blen);
-        airy_sock_send(client, header, (size_t)hlen);
-        airy_sock_send(client, body, (size_t)blen);
-    } else if ((req_path_len == 7 && memcmp(req_path, "/health", 7) == 0) ||
-               (req_path_len == 8 && memcmp(req_path, "/healthz", 8) == 0)) {
-        uint64_t uptime = (uint64_t)time(NULL) - g_obs_start_time;
-        char body[256];
-        int blen = snprintf(body, sizeof(body),
-                            "{\"status\":\"ok\",\"uptime_sec\":%llu,\"metrics_count\":%zu}",
-                            (unsigned long long)uptime, obs_rpc_metric_count());
-        obs_send_json(client, 200, "OK", body, (size_t)blen);
-    } else if (req_path_len == 7 && memcmp(req_path, "/status", 7) == 0) {
-        char body[512];
-        int blen = obs_rpc_format_status(body, sizeof(body));
-        if (blen > 0)
-            obs_send_json(client, 200, "OK", body, (size_t)blen);
-        else
-            obs_send_json(client, 500, "Internal Server Error", "{\"error\":\"status\"}", 18);
-    } else if (req_path_len == 7 && memcmp(req_path, "/traces", 7) == 0) {
-        char body[OBS_RPC_MAX_BUFFER];
-        int blen = obs_rpc_format_traces(body, sizeof(body));
-        if (blen > 0)
-            obs_send_json(client, 200, "OK", body, (size_t)blen);
-        else
-            obs_send_json(client, 500, "Internal Server Error", "{\"error\":\"traces\"}", 18);
-    } else {
-        static const char not_found[] = "HTTP/1.1 404 Not Found\r\n"
-                                        "Content-Type: text/plain\r\n"
-                                        "Content-Length: 9\r\n"
-                                        "Connection: close\r\n"
-                                        "\r\n"
-                                        "Not Found";
-        airy_sock_send(client, not_found, sizeof(not_found) - 1);
-    }
-
-    airy_sock_close(client);
-    return 0;
-}
-
-static void *obs_http_loop(void *arg)
-{
-    (void)arg;
-    while (atomic_load_explicit(&g_obs_http_running, memory_order_relaxed)) {
-        airy_sock_t client = airy_sock_accept(g_obs_http_fd, 1000);
-        if (client != AIRY_INVALID_SOCKET)
-            obs_http_serve(client);
-    }
-    return NULL;
-}
-
-static void obs_start_http(void)
-{
-    /* 抓取端点走平台层 TCP server（Windows/macOS/Linux 同一路径），
-     * 端口被占不阻断 monit_d 启动：观测域降级为纯 RPC 路径。 */
-    g_obs_http_fd = airy_sock_create_tcp_server("0.0.0.0", OBS_RPC_METRICS_PORT);
-    if (g_obs_http_fd < 0) {
-        SVC_LOG_WARN("observe_rpc: prometheus endpoint :%d unavailable",
-                     OBS_RPC_METRICS_PORT);
-        g_obs_http_fd = AIRY_INVALID_SOCKET;
-        return;
-    }
-
-    atomic_store_explicit(&g_obs_http_running, 1, memory_order_relaxed);
-    if (airy_thread_create(&g_obs_http_thread, obs_http_loop, NULL) != 0) {
-        SVC_LOG_WARN("observe_rpc: failed to start HTTP thread");
-        atomic_store_explicit(&g_obs_http_running, 0, memory_order_relaxed);
-        airy_sock_close(g_obs_http_fd);
-        g_obs_http_fd = AIRY_INVALID_SOCKET;
-        return;
-    }
-    g_obs_http_started = 1;
-    SVC_LOG_INFO("observe_rpc: prometheus metrics endpoint started on :%d/metrics",
-                 OBS_RPC_METRICS_PORT);
-}
-
-static void obs_stop_http(void)
-{
-    atomic_store_explicit(&g_obs_http_running, 0, memory_order_release);
-    if (g_obs_http_started) {
-        airy_thread_join(g_obs_http_thread, NULL);
-        g_obs_http_started = 0;
-    }
-    if (g_obs_http_fd != AIRY_INVALID_SOCKET) {
-        airy_sock_close(g_obs_http_fd);
-        g_obs_http_fd = AIRY_INVALID_SOCKET;
-    }
 }
 
 /* 调用方持有 g_obs_lock。 */
@@ -331,10 +194,10 @@ int obs_rpc_handle_http(const char *request, size_t request_len, char **response
     if (strncmp(request, "GET /metrics", 12) != 0)
         return -1;
 
-    char *dyn = AIRY_MALLOC(OBS_RPC_MAX_BUFFER);
+    char *dyn = AIRY_MALLOC(OBS_HTTP_BUF);
     if (!dyn)
         return -1;
-    int dyn_len = obs_rpc_format(dyn, OBS_RPC_MAX_BUFFER);
+    int dyn_len = obs_rpc_format(dyn, OBS_HTTP_BUF);
     if (dyn_len < 0)
         dyn_len = 0;
 
@@ -502,7 +365,7 @@ int observe_rpc_init(void)
     obs_rpc_record("airy_observe_metrics_count", 0.0, "count", OBS_GAUGE);
     obs_rpc_record("airy_observe_uptime_seconds", 0.0, "seconds", OBS_GAUGE);
 
-    obs_start_http();
+    obs_http_start();
     SVC_LOG_INFO("observe_rpc: init complete (prometheus_port=%d)", OBS_RPC_METRICS_PORT);
     return 0;
 }
@@ -512,7 +375,7 @@ void observe_rpc_cleanup(void)
     if (!g_obs_ready)
         return;
 
-    obs_stop_http();
+    obs_http_stop();
     airy_mtx_lock(&g_obs_lock);
     for (size_t i = 0; i < g_obs_metric_count; i++) {
         AIRY_FREE(g_obs_metrics[i].name);
