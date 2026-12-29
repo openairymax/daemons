@@ -49,7 +49,8 @@ static int sh_pipe(HANDLE *rd, HANDLE *wr)
 }
 
 /* 启动 cmd.exe /S /C <cmd>。成功 0；无法启动返回 1（对应 POSIX sh 127）；
- * 沙箱作业无法建立时返回 2（对应 POSIX 126），子进程终止且不运行命令。 */
+ * 工作目录不可用返回 3（对应 POSIX 125）；沙箱作业无法建立时返回 2
+ * （对应 POSIX 126），子进程终止且不运行命令。 */
 static int sh_spawn(const char *cmd, const char *cwd, HANDLE wr, PROCESS_INFORMATION *pi,
                     const os_sandbox_cfg_t *sandbox, void **job)
 {
@@ -76,10 +77,11 @@ static int sh_spawn(const char *cmd, const char *cwd, HANDLE wr, PROCESS_INFORMA
         flags |= CREATE_SUSPENDED;
     BOOL spawned = CreateProcessA(NULL, line, NULL, NULL, TRUE, flags, NULL,
                                   (cwd && cwd[0]) ? cwd : NULL, &si, pi);
+    DWORD spawn_err = spawned ? 0 : GetLastError();
     AIRY_FREE(line);
     if (!spawned) {
         AIRY_MEMSET(pi, 0, sizeof(*pi));
-        return 1;
+        return (spawn_err == ERROR_DIRECTORY) ? 3 : 1;
     }
     if (!sandboxed)
         return 0;
@@ -188,7 +190,7 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
         AIRY_FREE(w.buf);
         if (rc < 0)
             return -1;
-        *exit_code = (rc == 2) ? 126 : 127;
+        *exit_code = (rc == 2) ? 126 : (rc == 3 ? 125 : 127);
         return 0;
     }
 

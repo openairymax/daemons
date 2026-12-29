@@ -9,7 +9,10 @@
  */
 
 #ifndef _WIN32
+#include <sys/stat.h>
 #include <unistd.h>
+#else
+#include <windows.h>
 #endif
 
 #include <errno.h>
@@ -74,7 +77,8 @@ void builtin_buf_mark(char *buf, size_t cap, size_t *len, const char *mark)
 
 /* Child-side setup for the shell runner: chdir into the task workspace, apply
  * the OS-level sandbox (fail-closed), then exec /bin/sh -c. Exit codes mirror
- * the shell conventions (127 not found, 126 not executable). */
+ * the shell conventions (127 not found, 126 not executable); 125 marks a
+ * workspace/chdir setup failure so it is never misattributed to the command. */
 typedef struct {
     const char *cmd;
     const char *cwd;
@@ -86,7 +90,7 @@ static void shell_spawn(void *ctx)
 {
     shell_ctx_t *c = (shell_ctx_t *)ctx;
     if (c->cwd && c->cwd[0] && chdir(c->cwd) != 0)
-        _exit(127);
+        _exit(125);
     if (c->sandbox && c->sandbox->mode != OS_SANDBOX_MODE_OFF) {
         if (os_sandbox_apply(c->sandbox) != 0)
             _exit(126);
@@ -314,6 +318,32 @@ static int shell_run_privileged(const char *cmd, uint32_t timeout_ms, tool_resul
     return rc;
 }
 
+/* Resolve and validate an optional working directory before spawning:
+ * 0 = empty/valid, -1 = missing, -2 = outside workspace, -3 = not a directory. */
+static int shell_cwd_check(const char *cwd, char *resolved, size_t cap)
+{
+    if (!cwd || !cwd[0]) {
+        resolved[0] = '\0';
+        return 0;
+    }
+    if (os_sandbox_fs_confine(cwd, 0, resolved, cap) != 0)
+        return -2;
+#ifdef _WIN32
+    DWORD attr = GetFileAttributesA(resolved);
+    if (attr == INVALID_FILE_ATTRIBUTES)
+        return -1;
+    if ((attr & FILE_ATTRIBUTE_DIRECTORY) == 0)
+        return -3;
+#else
+    struct stat st;
+    if (stat(resolved, &st) != 0)
+        return -1;
+    if (!S_ISDIR(st.st_mode))
+        return -3;
+#endif
+    return 0;
+}
+
 int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     CJSON_PARSE_GUARD(root, params_json, {
@@ -342,12 +372,24 @@ int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
     /* P2 OS-level sandbox: shell_run is enabled by default per environment
      * config (Landlock/seccomp/rlimit on Linux; Windows/macOS resolve to
      * OS_SANDBOX_MODE_OFF, keeping the identical call path). */
+    char cwd_buf[1024];
+    int cwd_rc = shell_cwd_check(cwd, cwd_buf, sizeof(cwd_buf));
+    if (cwd_rc == -2)
+        return btool_fail(res, AIRY_ERR_PERMISSION_DENIED,
+                          "cwd escapes the workspace sandbox: %s", cwd);
+    if (cwd_rc == -1)
+        return btool_fail(res, AIRY_ERR_INVALID_PARAM,
+                          "Working directory does not exist: %s", cwd);
+    if (cwd_rc == -3)
+        return btool_fail(res, AIRY_ERR_INVALID_PARAM,
+                          "Working directory is not a directory: %s", cwd);
+    const char *cwd_use = (cwd && cwd[0]) ? cwd_buf : NULL;
     os_sandbox_cfg_t sandbox_cfg;
     os_sandbox_cfg_from_env(&sandbox_cfg);
     char *out = NULL;
     int exit_code = -1;
     int timed_out = 0;
-    int rc = builtin_shell_run(cmd->valuestring, cwd, &out, &exit_code,
+    int rc = builtin_shell_run(cmd->valuestring, cwd_use, &out, &exit_code,
                                timeout_ms ? timeout_ms : BUILTIN_SHELL_TIMEOUT_MS, NULL,
                                &timed_out, &sandbox_cfg, strict);
     if (rc != 0) {

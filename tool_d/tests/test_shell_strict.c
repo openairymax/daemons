@@ -18,7 +18,17 @@
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#else
+#include <direct.h>
+#include <windows.h>
+#define setenv(k, v, o) _putenv_s((k), (v))
+#define unsetenv(k) _putenv_s((k), "")
+#endif
 
 static void run(const char *json, tool_result_t *res)
 {
@@ -136,6 +146,54 @@ static void test_strict_on(void)
     printf("PASS strict_on\n");
 }
 
+/* cwd 必须是工作区内已存在的目录：缺目录/非目录给出明确参数错误，
+ * 越界在启动子进程前按权限拒绝，且错误码不再与「命令不存在(127)」混淆。 */
+static void test_cwd_validation(void)
+{
+    char base[] = "/tmp/airy_shell_cwd_XXXXXX";
+    assert(mkdtemp(base) != NULL);
+    setenv("AIRY_TOOL_SANDBOX_WORKSPACE", base, 1);
+    unsetenv("AIRY_TOOL_SANDBOX_MODE");
+
+    tool_result_t res;
+    char json[512];
+    snprintf(json, sizeof(json), "{\"command\":\"pwd\",\"cwd\":\"%s\"}", base);
+    run(json, &res);
+    assert(res.err_code == AIRY_OK);
+    assert(res.exit_code == 0);
+    assert(res.output && strstr(res.output, base));
+    drop(&res);
+
+    char missing[512];
+    snprintf(missing, sizeof(missing), "%s/missing", base);
+    snprintf(json, sizeof(json), "{\"command\":\"pwd\",\"cwd\":\"%s\"}", missing);
+    run(json, &res);
+    assert(res.err_code == AIRY_ERR_INVALID_PARAM);
+    assert(res.error && strstr(res.error, "does not exist"));
+    drop(&res);
+
+    char file_path[512];
+    snprintf(file_path, sizeof(file_path), "%s/not_a_dir", base);
+    FILE *fp = fopen(file_path, "wb");
+    assert(fp != NULL);
+    fclose(fp);
+    snprintf(json, sizeof(json), "{\"command\":\"pwd\",\"cwd\":\"%s\"}", file_path);
+    run(json, &res);
+    assert(res.err_code == AIRY_ERR_INVALID_PARAM);
+    assert(res.error && strstr(res.error, "not a directory"));
+    drop(&res);
+
+    run("{\"command\":\"pwd\",\"cwd\":\"/\"}", &res);
+    assert(res.err_code == AIRY_ERR_PERMISSION_DENIED);
+    assert(res.error && strstr(res.error, "escapes"));
+    drop(&res);
+
+    unlink(file_path);
+    rmdir(base);
+    unsetenv("AIRY_TOOL_SANDBOX_WORKSPACE");
+    printf("PASS cwd_validation\n");
+}
+
 int main(void)
 {
     test_ok();
@@ -146,6 +204,7 @@ int main(void)
     test_exit_code();
     test_strict_off();
     test_strict_on();
+    test_cwd_validation();
     printf("ALL PASS test_shell_strict\n");
     return 0;
 }
@@ -165,9 +224,64 @@ static void test_passthrough(void)
     printf("PASS passthrough\n");
 }
 
+/* Windows 同等验证 cwd 失败分类：不存在、非目录与越界均在启动前拒绝。 */
+static void test_cwd_validation(void)
+{
+    char base[MAX_PATH];
+    DWORD n = GetTempPathA(sizeof(base), base);
+    assert(n > 0 && n < sizeof(base));
+    for (DWORD i = 0; i < n; i++) {
+        if (base[i] == '\\')
+            base[i] = '/';
+    }
+    while (n > 0 && base[n - 1] == '/')
+        base[--n] = '\0';
+    snprintf(base + n, sizeof(base) - n, "/airy_shell_cwd");
+    assert(_mkdir(base) == 0);
+    setenv("AIRY_TOOL_SANDBOX_WORKSPACE", base, 1);
+    unsetenv("AIRY_TOOL_SANDBOX_MODE");
+
+    tool_result_t res;
+    char json[512];
+    char missing[512];
+    snprintf(missing, sizeof(missing), "%s/missing", base);
+    snprintf(json, sizeof(json), "{\"command\":\"cd\",\"cwd\":\"%s\"}", missing);
+    run(json, &res);
+    assert(res.err_code == AIRY_ERR_INVALID_PARAM);
+    assert(res.error && strstr(res.error, "does not exist"));
+    drop(&res);
+
+    char file_path[512];
+    snprintf(file_path, sizeof(file_path), "%s/not_a_dir", base);
+    FILE *fp = fopen(file_path, "wb");
+    assert(fp != NULL);
+    fclose(fp);
+    snprintf(json, sizeof(json), "{\"command\":\"cd\",\"cwd\":\"%s\"}", file_path);
+    run(json, &res);
+    assert(res.err_code == AIRY_ERR_INVALID_PARAM);
+    assert(res.error && strstr(res.error, "not a directory"));
+    drop(&res);
+
+    run("{\"command\":\"cd\",\"cwd\":\"C:/Windows\"}", &res);
+    if (strncmp(base, "C:/Windows/", 11) == 0) {
+        assert(res.err_code == AIRY_OK);
+        drop(&res);
+    } else {
+        assert(res.err_code == AIRY_ERR_PERMISSION_DENIED);
+        assert(res.error && strstr(res.error, "escapes"));
+        drop(&res);
+    }
+
+    remove(file_path);
+    _rmdir(base);
+    unsetenv("AIRY_TOOL_SANDBOX_WORKSPACE");
+    printf("PASS cwd_validation\n");
+}
+
 int main(void)
 {
     test_passthrough();
+    test_cwd_validation();
     printf("ALL PASS test_shell_strict\n");
     return 0;
 }
