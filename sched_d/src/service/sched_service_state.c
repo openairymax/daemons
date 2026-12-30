@@ -24,14 +24,65 @@ static int sched_state_path(char *buf, size_t cap)
     return snprintf(buf, cap, "%s/sched_agents.state", airy_runtime_dir()) < (int)cap ? 0 : -1;
 }
 
+static int next_token(char **p, char *out, size_t cap)
+{
+    char *s = *p;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n')
+        s++;
+    if (!*s)
+        return -1;
+    size_t n = 0;
+    while (*s && *s != ' ' && *s != '\t' && *s != '\r' && *s != '\n') {
+        if (n + 1 < cap)
+            out[n++] = *s;
+        s++;
+    }
+    out[n] = '\0';
+    *p = s;
+    return 0;
+}
+
+static int parse_u32(char *tok, uint32_t *out)
+{
+    char *end = NULL;
+    unsigned long v = strtoul(tok, &end, 10);
+    if (end == tok || *end || v > 0xffffffffUL)
+        return -1;
+    *out = (uint32_t)v;
+    return 0;
+}
+
 static int sched_state_parse(const char *line, char *id, size_t id_cap, float *weight,
                              float *success, uint32_t *avg, uint32_t *samples)
 {
-    char extra = 0;
-    if (sscanf(line, "%1023s %f %f %u %u %c", id, weight, success, avg, samples, &extra) != 5)
+    char buf[SCHED_STATE_MAX_LINE];
+    char tok[64];
+    char *p = buf;
+    snprintf(buf, sizeof(buf), "%s", line);
+    if (next_token(&p, id, id_cap) != 0 || !*id)
         return -1;
-    if (!*id || *weight < 0.0f || *weight > 1000.0f || *success < 0.0f || *success > 1.0f)
+    if (next_token(&p, tok, sizeof(tok)) != 0)
         return -1;
+    char *end = NULL;
+    float w = strtof(tok, &end);
+    if (end == tok || *end)
+        return -1;
+    if (next_token(&p, tok, sizeof(tok)) != 0)
+        return -1;
+    end = NULL;
+    float s = strtof(tok, &end);
+    if (end == tok || *end)
+        return -1;
+    if (next_token(&p, tok, sizeof(tok)) != 0 || parse_u32(tok, avg) != 0)
+        return -1;
+    if (next_token(&p, tok, sizeof(tok)) != 0 || parse_u32(tok, samples) != 0)
+        return -1;
+    if (next_token(&p, tok, sizeof(tok)) == 0)
+        return -1;
+    if (w < 0.0f || w > 1000.0f || s < 0.0f || s > 1.0f)
+        return -1;
+    *weight = w;
+    *success = s;
     return 0;
 }
 
