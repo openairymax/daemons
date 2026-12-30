@@ -8,6 +8,7 @@
  */
 
 #include "gateway_service.h"
+#include "svc_probe.h"
 #include "metrics/gw_metrics.h"
 #include "atomic_compat.h"
 #include "daemon_platform_ext.h"
@@ -79,36 +80,6 @@ static char *gw_counted_handler(void *request, void *user_data)
     if (!svc || !svc->handler)
         return NULL;
     return gw_metrics_run(&svc->metrics, svc->handler, svc->handler_data, request);
-}
-
-/* /health 探针：复用 gateway_service_healthcheck 的真实判定（状态 + 协议
- * 连接健康），把结果如实交给传输层；/health 仍保持 200 liveness 契约。 */
-static int gw_health_probe(void *data, char *detail, size_t cap)
-{
-    gateway_service_t svc = (gateway_service_t)data;
-    airy_err_t rc = gateway_service_healthcheck(svc);
-    const char *d = (rc == AIRY_SUCCESS) ? "ok"
-                    : (rc == AIRY_EALREADY) ? "not_running"
-                                            : "degraded";
-    if (detail && cap)
-        snprintf(detail, cap, "%s", d);
-    return rc == AIRY_SUCCESS ? 1 : 0;
-}
-
-static int gw_stats_probe(void *data, gateway_stats_snapshot_t *out)
-{
-    airy_svc_stats_t st;
-    if (!out || gateway_service_get_stats((gateway_service_t)data, &st) != AIRY_SUCCESS)
-        return -1;
-    out->request_count = st.request_count;
-    out->error_count = st.error_count;
-    out->success_count = st.success_count;
-    out->avg_time_ms = st.avg_time_ms;
-    out->min_time_ms = st.min_time_ms;
-    out->max_time_ms = st.max_time_ms;
-    out->current_concurrent = st.current_concurrent;
-    out->peak_concurrent = st.peak_concurrent;
-    return 0;
 }
 
 /* The stdio gateway start is a blocking event loop (select loop); run it on a

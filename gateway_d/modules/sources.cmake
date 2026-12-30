@@ -5,6 +5,8 @@
 # 由 CMakeLists 在 NOT WIN32 分支以 target_sources 追加。
 set(GATEWAY_D_SVC_SOURCES
     src/svc.c
+    # /health 与统计探针（G24：自 svc.c 拆出，保持单文件体量预算）
+    src/svc_probe.c
     # 配置域（默认值 + key=value 加载），自 svc.c 拆出（G24）
     src/config/svc_config.c
     src/metrics/gw_metrics.c
