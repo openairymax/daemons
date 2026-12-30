@@ -22,6 +22,6 @@ static const daemon_op_t SVC_OPS[] = {
 };
 
 DAEMON_MAIN(sched_d, SCHED_D, "scheduler", "AIRY_SCHED_D_DEBUG",
-            "scheduler", "scheduler,core", 15, 64, 4, 8, 256, 0,
+            "scheduler", "scheduler,core", 16, 64, 4, 8, 256, 0,
             svc_activate, svc_attach, svc_teardown_noop,
             daemon_dome_init_pep, daemon_dome_cleanup)

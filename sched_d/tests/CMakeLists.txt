@@ -16,6 +16,7 @@ set(SCHED_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/sched_service_score.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/sched_service_task.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/sched_service_worker.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/service/sched_service_state.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/dag/sched_dag_impl.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/dag/sched_dag_engine.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/dag/sched_dag_worker.c
@@ -26,6 +27,7 @@ set(SCHED_TEST_SOURCES
     test_scheduler.c
     test_strategies.c
     test_feedback.c
+    test_state.c
     test_dag.c
 )
 
@@ -83,6 +85,8 @@ foreach(TEST_SRC ${SCHED_TEST_SOURCES})
     )
 
     add_test(NAME sched_d_${TEST_NAME} COMMAND test_sched_${TEST_NAME})
+    set_tests_properties(sched_d_${TEST_NAME} PROPERTIES
+        ENVIRONMENT "AIRY_SCHED_STATE_FILE=${CMAKE_CURRENT_BINARY_DIR}/${TEST_NAME}.state")
 endforeach()
 
 # 白盒回退用例：测试文件直接包含 sched_dag_engine.c 以调用静态 node_backoff，

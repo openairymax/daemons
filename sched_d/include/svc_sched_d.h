@@ -58,6 +58,7 @@ void svc_destroy(void);
     X("get_stats", m_get_stats) \
     X("health_check", m_health_check) \
     X("checkpoint_save", m_checkpoint_save) \
+    X("feedback", m_feedback) \
     X("submit", m_submit) \
     X("query", m_query)
 

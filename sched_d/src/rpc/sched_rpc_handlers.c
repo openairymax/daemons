@@ -42,6 +42,7 @@ static void sch_dag_cancel(cJSON *params, int id, airy_sock_t client_fd);
 static void sch_stats(int id, airy_sock_t client_fd);
 static void sch_health(int id, airy_sock_t client_fd);
 static void sch_ckpt_save(cJSON *params, int id, airy_sock_t client_fd);
+static void sch_feedback(cJSON *params, int id, airy_sock_t client_fd);
 
 DAEMON_RPC_SHELL(register_agent, sch_reg_agent)
 DAEMON_RPC_SHELL(unregister_agent, sch_unreg_agent)
@@ -55,6 +56,7 @@ DAEMON_RPC_SHELL(dag_cancel, sch_dag_cancel)
 DAEMON_RPC_SHELL0(get_stats, sch_stats)
 DAEMON_RPC_SHELL0(health_check, sch_health)
 DAEMON_RPC_SHELL(checkpoint_save, sch_ckpt_save)
+DAEMON_RPC_SHELL(feedback, sch_feedback)
 
 /* 短名别名：submit ≡ schedule_task，query ≡ get_task（历史契约保留） */
 DAEMON_RPC_SHELL(submit, sch_sched_task)
@@ -369,4 +371,27 @@ static void sch_ckpt_save(cJSON *params, int id,
     }
 
     reply_json(client_fd, json_out, id, "Invalid checkpoint data");
+}
+
+static void sch_feedback(cJSON *params, int id, airy_sock_t client_fd)
+{
+    cJSON *aid = params ? cJSON_GetObjectItem(params, "agent_id") : NULL;
+    cJSON *okj = params ? cJSON_GetObjectItem(params, "ok") : NULL;
+    JSONRPC_REQUIRE(cJSON_IsString(aid) && aid->valuestring && *aid->valuestring, client_fd,
+                    "Missing agent_id", id);
+    JSONRPC_REQUIRE(okj && cJSON_IsBool(okj), client_fd, "Missing boolean ok", id);
+    double lat = get_double_field(params, "latency_ms", 0.0);
+    uint64_t latency = lat > 0.0 ? (uint64_t)lat : 0;
+    int ret = sched_feedback(g_service, aid->valuestring, cJSON_IsTrue(okj), latency);
+    if (ret != AIRY_SUCCESS) {
+        JSONRPC_SEND_ERROR(client_fd,
+                           ret == AIRY_ERR_NOT_FOUND ? JSONRPC_INVALID_PARAMS :
+                                                       JSONRPC_INTERNAL_ERROR,
+                           ret == AIRY_ERR_NOT_FOUND ? "Agent not found" : "Feedback failed", id);
+        return;
+    }
+    cJSON *result = cJSON_CreateObject();
+    cJSON_AddStringToObject(result, "agent_id", aid->valuestring);
+    cJSON_AddBoolToObject(result, "ok", cJSON_IsTrue(okj));
+    JSONRPC_SEND_SUCCESS(client_fd, result, id);
 }

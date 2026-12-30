@@ -181,7 +181,12 @@ int sched_feedback(sched_service_t *service, const char *agent_id, bool ok, uint
                   "avg_ms=%u load=%.2f",
                   agent->agent_id, ok ? 1 : 0, latency, (double)agent->success_rate,
                   agent->avg_response_time_ms, (double)agent->load_factor);
+    float weight_out = agent->weight;
+    float success_out = agent->success_rate;
+    uint32_t avg_out = agent->avg_response_time_ms;
+    uint32_t samples_out = service->agent_samples[idx];
     airy_mtx_unlock(&service->lock);
+    (void)sched_state_store(agent_id, weight_out, success_out, avg_out, samples_out);
     return 0;
 }
 
@@ -243,6 +248,17 @@ int sched_service_register_agent(sched_service_t *service, const agent_info_t *a
     service->agents[service->agent_count] = new_agent;
     service->agent_inflight[service->agent_count] = 0;
     service->agent_samples[service->agent_count] = 0;
+    {
+        float sw = 0.0f, ss = 0.0f;
+        uint32_t sa = 0, sn = 0;
+        if (!agent_info->reports_stats &&
+            sched_state_lookup(new_agent->agent_id, &sw, &ss, &sa, &sn) == 0) {
+            new_agent->weight = sched_weight(sw);
+            new_agent->success_rate = ss;
+            new_agent->avg_response_time_ms = sa;
+            service->agent_samples[service->agent_count] = sn;
+        }
+    }
     service->agent_count++;
     SVC_LOG_INFO("sched: agent registered: id=%s name=%s avail=%d weight=%.2f "
                  "success_rate=%.2f load=%.2f (total_agents=%zu)",

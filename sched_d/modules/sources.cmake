@@ -16,6 +16,7 @@ set(SCHED_D_SOURCES
     src/service/sched_service_score.c
     src/service/sched_service_task.c
     src/service/sched_service_worker.c
+    src/service/sched_service_state.c
     src/dag/sched_dag_impl.c
     src/dag/sched_dag_engine.c
     src/dag/sched_dag_worker.c
