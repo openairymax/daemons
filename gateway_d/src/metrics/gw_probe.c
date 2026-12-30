@@ -10,8 +10,8 @@
 
 #include <stdio.h>
 
-/* /health 探针：复用 gateway_service_healthcheck 的真实判定（状态 + 协议
- * 连接健康），把结果如实交给传输层；/health 仍保持 200 liveness 契约。 */
+/* /health 探针：复用 gateway_service_healthcheck 的真实判定（状态 + 已配置
+ * 传输后端存活），把结果如实交给传输层；/health 仍保持 200 liveness 契约。 */
 int gw_health_probe(void *data, char *detail, size_t cap)
 {
     gateway_service_t svc = (gateway_service_t)data;

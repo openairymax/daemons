@@ -30,9 +30,6 @@
 #endif
 
 #include "stdio_gateway.h"
-#ifdef AIRY_HAS_PROTOCOLS
-#include "protocol_registry.h"
-#endif
 #ifdef GATEWAY_HAS_HTTP2
 #include "http2_gateway.h"
 #endif
@@ -475,18 +472,16 @@ airy_err_t gateway_service_healthcheck(gateway_service_t service)
         return AIRY_EINVAL;
     if (service->state != GW_STATE_RUNNING)
         return AIRY_EALREADY;
-#ifdef AIRY_HAS_PROTOCOLS
-    {
-        /* O-50：协议健康检查真实调用 adapter->is_connected；有降级条目即上报 EIO。 */
-        protocol_registry_t *registry = proto_registry_get();
-        size_t degraded = 0;
-
-        if (registry &&
-            proto_registry_health_check(registry, NULL, &degraded) == 0 && degraded > 0) {
-            AIRY_LOG_WARN("gateway healthcheck: %zu protocol(s) degraded", degraded);
-            return AIRY_EIO;
-        }
+    /* 健康判定只看本服务已绑定的传输后端：协议注册表是能力目录，其 A2A/MCP
+     * 条目使用按需建立的外部连接适配器，未建立出站连接并不代表网关退化，
+     * 不能用目录连接态否决真实在监听的服务。 */
+    if (gw_transport_req(&service->config) && !gw_backend_live(service)) {
+        AIRY_LOG_WARN("gateway healthcheck: no configured transport backend is live");
+        return AIRY_EIO;
     }
+#ifdef GATEWAY_HAS_HTTP
+    if (service->config.http.enabled && !service->http_gateway)
+        return AIRY_EIO;
 #endif
     return AIRY_SUCCESS;
 }

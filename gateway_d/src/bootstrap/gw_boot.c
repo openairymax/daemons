@@ -381,11 +381,10 @@ void gw_health_tick(gateway_service_t service)
     } else {
         SVC_LOG_WARN("Health check failed: unable to retrieve service stats");
     }
-    /* O-69：协议健康探测进入生产周期——所有已挂载传输均退化时
-     * healthcheck 报 EIO，此处显式告警；EALREADY 仅表示非 RUNNING
-     * （启动前/停止中），不构成退化。 */
+    /* O-69：健康探测进入生产周期——配置的传输后端未存活时 healthcheck
+     * 报 EIO，此处显式告警；EALREADY 仅表示非 RUNNING（启动前/停止中）。 */
     if (gateway_service_healthcheck(service) == AIRY_EIO)
-        SVC_LOG_WARN("Health check: one or more protocol transports degraded");
+        SVC_LOG_WARN("Health check: configured gateway transports degraded");
 }
 
 void gw_teardown(gateway_service_t service, gw_proto_router_t *router,
