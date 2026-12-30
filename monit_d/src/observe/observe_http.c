@@ -65,6 +65,51 @@ static int obs_http_path(const char *buf, const char *want, const char *alt)
     return obs_is_get(p, len, want) || (alt && obs_is_get(p, len, alt));
 }
 
+static void obs_http_ready(airy_sock_t client)
+{
+    int ready = obs_rpc_ready();
+    char body[128];
+    int blen = snprintf(body, sizeof(body), "{\"status\":\"%s\"}",
+                        ready ? "ready" : "not_ready");
+    if (!ready)
+        obs_rpc_err();
+    obs_send_json(client, ready ? 200 : 503,
+                  ready ? "OK" : "Service Unavailable", body, (size_t)blen);
+}
+
+static void obs_http_health(airy_sock_t client)
+{
+    char msg[128];
+    int healthy = obs_rpc_health(msg, sizeof(msg));
+    obs_sync_self();
+    char body[384];
+    int blen = snprintf(body, sizeof(body),
+                        "{\"status\":\"%s\",\"healthy\":%s,\"service\":\"monit_d\","
+                        "\"message\":\"%s\",\"uptime_sec\":%llu,\"metrics_count\":%zu}",
+                        healthy ? "ok" : "unhealthy", healthy ? "true" : "false", msg,
+                        (unsigned long long)obs_rpc_uptime(), obs_rpc_metric_count());
+    if (!healthy)
+        obs_rpc_err();
+    obs_send_json(client, healthy ? 200 : 503,
+                  healthy ? "OK" : "Service Unavailable", body, (size_t)blen);
+}
+
+static void obs_http_status(airy_sock_t client, const char *req)
+{
+    char body[OBS_HTTP_BUF];
+    int blen = obs_http_path(req, "/traces", NULL)
+                   ? obs_rpc_traces(body, sizeof(body))
+                   : obs_rpc_status(body, sizeof(body));
+    if (blen > 0) {
+        obs_send_json(client, 200, "OK", body, (size_t)blen);
+    } else {
+        obs_rpc_err();
+        obs_send_json(client, 500, "Internal Server Error",
+                      "{\"error\":\"observe\"}",
+                      sizeof("{\"error\":\"observe\"}") - 1);
+    }
+}
+
 static void obs_http_reply(airy_sock_t client, const char *req, int n)
 {
     obs_rpc_record("airy_observe_http_requests_total",
@@ -76,41 +121,11 @@ static void obs_http_reply(airy_sock_t client, const char *req, int n)
         airy_sock_send_all(client, response, response_len);
         AIRY_FREE(response);
     } else if (obs_http_path(req, "/ready", "/readyz")) {
-        int ready = obs_rpc_ready();
-        char body[128];
-        int blen = snprintf(body, sizeof(body), "{\"status\":\"%s\"}",
-                            ready ? "ready" : "not_ready");
-        if (!ready)
-            obs_rpc_err();
-        obs_send_json(client, ready ? 200 : 503,
-                      ready ? "OK" : "Service Unavailable", body, (size_t)blen);
+        obs_http_ready(client);
     } else if (obs_http_path(req, "/health", "/healthz")) {
-        char msg[128];
-        int healthy = obs_rpc_health(msg, sizeof(msg));
-        obs_sync_self();
-        char body[384];
-        int blen = snprintf(body, sizeof(body),
-                            "{\"status\":\"%s\",\"healthy\":%s,\"service\":\"monit_d\","
-                            "\"message\":\"%s\",\"uptime_sec\":%llu,\"metrics_count\":%zu}",
-                            healthy ? "ok" : "unhealthy", healthy ? "true" : "false", msg,
-                            (unsigned long long)obs_rpc_uptime(), obs_rpc_metric_count());
-        if (!healthy)
-            obs_rpc_err();
-        obs_send_json(client, healthy ? 200 : 503,
-                      healthy ? "OK" : "Service Unavailable", body, (size_t)blen);
+        obs_http_health(client);
     } else if (obs_http_path(req, "/status", "/traces")) {
-        char body[OBS_HTTP_BUF];
-        int blen = obs_http_path(req, "/traces", NULL)
-                       ? obs_rpc_traces(body, sizeof(body))
-                       : obs_rpc_status(body, sizeof(body));
-        if (blen > 0) {
-            obs_send_json(client, 200, "OK", body, (size_t)blen);
-        } else {
-            obs_rpc_err();
-            obs_send_json(client, 500, "Internal Server Error",
-                          "{\"error\":\"observe\"}",
-                          sizeof("{\"error\":\"observe\"}") - 1);
-        }
+        obs_http_status(client, req);
     } else {
         obs_rpc_err();
         static const char not_found[] = "HTTP/1.1 404 Not Found\r\n"

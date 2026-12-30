@@ -195,6 +195,36 @@ static int run_tc_sub(loop_ctx_t *r, run_tc_t *c)
     return 0;
 }
 
+/* D-10：审批/策略拒绝单独留痕，失败归因可区分「工具坏了」与「人没批」。 */
+static void run_tc_revoke(loop_ctx_t *r, run_tc_t *c, int code)
+{
+    if (c->erc == 0 || code == 0)
+        return;
+    if (code == AIRY_ERR_PERMISSION_DENIED || code == AIRY_EPERM || code == AIRY_EACCES)
+        r->denied = 1;
+    run_cat_revoke(r, c->tname, code);
+}
+
+/* C-25：失败且不属策略拒绝时，按等价表换路一次；开关关闭则保持旧语义
+ * （只计数）。无替代时把原因写进 why，复盘可见。 */
+static void run_tc_fallback(loop_ctx_t *r, run_tc_t *c, int code)
+{
+    if (run_alt_deny(code) || !run_alt_enabled())
+        return;
+    run_alt_t alt;
+    if (run_alt_plan(c->tname, c->targs, &alt) && run_cat_has(r->catalog, alt.tool)) {
+        c->erc = run_alt_try(r, &alt, run_tool_exec, &c->res, &c->fbev);
+        snprintf(c->note, sizeof(c->note), "%s failed; switched to %s", c->tname, alt.tool);
+        c->why = c->note;
+    } else {
+        snprintf(c->note, sizeof(c->note),
+                 "no equivalent tool for %s; arguments must change or the user must be asked",
+                 c->tname);
+        c->why = c->note;
+    }
+    run_alt_free(&alt);
+}
+
 /* 真实执行 + 目录撤销 + C-25 等价换路；返回 1 表示已按取消终止（结果不入账）。 */
 static int run_tc_exec(loop_ctx_t *r, run_tc_t *c)
 {
@@ -219,30 +249,10 @@ static int run_tc_exec(loop_ctx_t *r, run_tc_t *c)
         c->res = NULL;
         return 1;
     }
-    /* 工具自报不可用（策略拒绝 / 无处理器）：撤销目录条目并记原因。
-     * tool_create 的新工具不必在此追加，下一轮目录采样自然可见。 */
-    if (c->erc != 0 && code != 0) {
-        /* D-10：审批/策略拒绝单独留痕，失败归因可区分「工具坏了」与「人没批」。 */
-        if (code == AIRY_ERR_PERMISSION_DENIED || code == AIRY_EPERM || code == AIRY_EACCES)
-            r->denied = 1;
-        run_cat_revoke(r, c->tname, code);
-    }
-    /* C-25：失败且不属策略拒绝时，按等价表换路一次；开关关闭则保持旧语义
-     * （只计数）。无替代时把原因写进 why，复盘可见。 */
-    if (c->erc == 0 || run_alt_deny(code) || !run_alt_enabled())
+    run_tc_revoke(r, c, code);
+    if (c->erc == 0)
         return 0;
-    run_alt_t alt;
-    if (run_alt_plan(c->tname, c->targs, &alt) && run_cat_has(r->catalog, alt.tool)) {
-        c->erc = run_alt_try(r, &alt, run_tool_exec, &c->res, &c->fbev);
-        snprintf(c->note, sizeof(c->note), "%s failed; switched to %s", c->tname, alt.tool);
-        c->why = c->note;
-    } else {
-        snprintf(c->note, sizeof(c->note),
-                 "no equivalent tool for %s; arguments must change or the user must be asked",
-                 c->tname);
-        c->why = c->note;
-    }
-    run_alt_free(&alt);
+    run_tc_fallback(r, c, code);
     return 0;
 }
 

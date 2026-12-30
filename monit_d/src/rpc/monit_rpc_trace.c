@@ -33,28 +33,33 @@ static void trace_fill(cJSON *item, const monitor_trace_info_t *t)
     cJSON_AddBoolToObject(item, "active", t->end_time == 0);
 }
 
+static int trace_cfg_mode(const cJSON *mode, loop_detection_mode_t *out)
+{
+    static const struct {
+        const char *name;
+        loop_detection_mode_t mode;
+    } k_map[] = {
+        {"time", LOOP_DETECTION_TIME_BASED},
+        {"pattern", LOOP_DETECTION_PATTERN_BASED},
+        {"resource", LOOP_DETECTION_RESOURCE_BASED},
+        {"hybrid", LOOP_DETECTION_HYBRID},
+    };
+    if (!cJSON_IsString(mode))
+        return 0;
+    for (size_t i = 0; i < sizeof(k_map) / sizeof(k_map[0]); i++) {
+        if (strcmp(mode->valuestring, k_map[i].name) == 0) {
+            *out = k_map[i].mode;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int trace_loop_cfg(const cJSON *params, loop_detection_config_t *cfg)
 {
     if (!cJSON_IsObject(params) || !cfg)
         return 0;
-    int custom = 0;
-    cJSON *mode = cJSON_GetObjectItem(params, "mode");
-    if (cJSON_IsString(mode)) {
-        const char *m = mode->valuestring;
-        if (strcmp(m, "time") == 0) {
-            cfg->mode = LOOP_DETECTION_TIME_BASED;
-            custom = 1;
-        } else if (strcmp(m, "pattern") == 0) {
-            cfg->mode = LOOP_DETECTION_PATTERN_BASED;
-            custom = 1;
-        } else if (strcmp(m, "resource") == 0) {
-            cfg->mode = LOOP_DETECTION_RESOURCE_BASED;
-            custom = 1;
-        } else if (strcmp(m, "hybrid") == 0) {
-            cfg->mode = LOOP_DETECTION_HYBRID;
-            custom = 1;
-        }
-    }
+    int custom = trace_cfg_mode(cJSON_GetObjectItem(params, "mode"), &cfg->mode);
     cJSON *max_ms = cJSON_GetObjectItem(params, "max_execution_time_ms");
     if (cJSON_IsNumber(max_ms) && max_ms->valuedouble >= 0) {
         cfg->max_execution_time_ms = (uint64_t)max_ms->valuedouble;

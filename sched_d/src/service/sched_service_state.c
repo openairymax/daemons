@@ -52,6 +52,16 @@ static int parse_u32(char *tok, uint32_t *out)
     return 0;
 }
 
+static int parse_float(const char *tok, float lo, float hi, float *out)
+{
+    char *end = NULL;
+    float v = strtof(tok, &end);
+    if (end == tok || *end || v < lo || v > hi)
+        return -1;
+    *out = v;
+    return 0;
+}
+
 static int sched_parse(const char *line, char *id, size_t id_cap, float *weight,
                              float *success, uint32_t *avg, uint32_t *samples)
 {
@@ -61,17 +71,11 @@ static int sched_parse(const char *line, char *id, size_t id_cap, float *weight,
     snprintf(buf, sizeof(buf), "%s", line);
     if (next_token(&p, id, id_cap) != 0 || !*id)
         return -1;
-    if (next_token(&p, tok, sizeof(tok)) != 0)
+    if (next_token(&p, tok, sizeof(tok)) != 0 ||
+        parse_float(tok, 0.0f, 1000.0f, weight) != 0)
         return -1;
-    char *end = NULL;
-    float w = strtof(tok, &end);
-    if (end == tok || *end)
-        return -1;
-    if (next_token(&p, tok, sizeof(tok)) != 0)
-        return -1;
-    end = NULL;
-    float s = strtof(tok, &end);
-    if (end == tok || *end)
+    if (next_token(&p, tok, sizeof(tok)) != 0 ||
+        parse_float(tok, 0.0f, 1.0f, success) != 0)
         return -1;
     if (next_token(&p, tok, sizeof(tok)) != 0 || parse_u32(tok, avg) != 0)
         return -1;
@@ -79,10 +83,6 @@ static int sched_parse(const char *line, char *id, size_t id_cap, float *weight,
         return -1;
     if (next_token(&p, tok, sizeof(tok)) == 0)
         return -1;
-    if (w < 0.0f || w > 1000.0f || s < 0.0f || s > 1.0f)
-        return -1;
-    *weight = w;
-    *success = s;
     return 0;
 }
 
