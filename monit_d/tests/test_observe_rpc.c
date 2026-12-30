@@ -309,8 +309,8 @@ static void test_probes_and_errors(void)
     g_test_healthy = 1;
     assert(obs_rpc_health(msg, sizeof(msg)) == 1);
 
-    obs_rpc_note_error();
-    obs_rpc_note_error();
+    obs_rpc_err();
+    obs_rpc_err();
     char *status = AIRY_MALLOC(4096);
     assert(status != NULL);
     assert(obs_rpc_status(status, 4096) > 0);

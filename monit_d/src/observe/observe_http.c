@@ -81,13 +81,13 @@ static void obs_http_reply(airy_sock_t client, const char *req, int n)
         int blen = snprintf(body, sizeof(body), "{\"status\":\"%s\"}",
                             ready ? "ready" : "not_ready");
         if (!ready)
-            obs_rpc_note_error();
+            obs_rpc_err();
         obs_send_json(client, ready ? 200 : 503,
                       ready ? "OK" : "Service Unavailable", body, (size_t)blen);
     } else if (obs_http_path(req, "/health", "/healthz")) {
         char msg[128];
         int healthy = obs_rpc_health(msg, sizeof(msg));
-        obs_rpc_sync_self();
+        obs_sync_self();
         char body[384];
         int blen = snprintf(body, sizeof(body),
                             "{\"status\":\"%s\",\"healthy\":%s,\"service\":\"monit_d\","
@@ -95,7 +95,7 @@ static void obs_http_reply(airy_sock_t client, const char *req, int n)
                             healthy ? "ok" : "unhealthy", healthy ? "true" : "false", msg,
                             (unsigned long long)obs_rpc_uptime(), obs_rpc_metric_count());
         if (!healthy)
-            obs_rpc_note_error();
+            obs_rpc_err();
         obs_send_json(client, healthy ? 200 : 503,
                       healthy ? "OK" : "Service Unavailable", body, (size_t)blen);
     } else if (obs_http_path(req, "/status", "/traces")) {
@@ -106,13 +106,13 @@ static void obs_http_reply(airy_sock_t client, const char *req, int n)
         if (blen > 0) {
             obs_send_json(client, 200, "OK", body, (size_t)blen);
         } else {
-            obs_rpc_note_error();
+            obs_rpc_err();
             obs_send_json(client, 500, "Internal Server Error",
                           "{\"error\":\"observe\"}",
                           sizeof("{\"error\":\"observe\"}") - 1);
         }
     } else {
-        obs_rpc_note_error();
+        obs_rpc_err();
         static const char not_found[] = "HTTP/1.1 404 Not Found\r\n"
                                         "Content-Type: text/plain\r\n"
                                         "Content-Length: 9\r\n"

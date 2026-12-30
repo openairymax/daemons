@@ -33,7 +33,7 @@ uint64_t g_service_start_time = 0;
 
 /* 观测面真实依赖探针：均以 monitor_service_health_check 的实时判据为准，
  * 未创建服务时明确不就绪/不健康，不再用进程静态标志冒充。 */
-static int monit_health_probe(char *msg, size_t cap)
+static int monit_health(char *msg, size_t cap)
 {
     if (!g_service) {
         if (msg && cap)
@@ -56,9 +56,9 @@ static int monit_health_probe(char *msg, size_t cap)
     return healthy;
 }
 
-static int monit_ready_probe(void)
+static int monit_ready(void)
 {
-    return monit_health_probe(NULL, 0);
+    return monit_health(NULL, 0);
 }
 
 static void metrics_tick(airy_event_loop_t *loop, uint64_t timer_id, void *user_data)
@@ -148,7 +148,7 @@ int svc_prepare(const char *config_path)
 
     /* observe/info 为 monit_d 内建模块：失败仅降级，不阻断启动。 */
     obs_trace_set(mon_trace_fmt);
-    obs_probe_set(monit_ready_probe, monit_health_probe);
+    obs_probe_set(monit_ready, monit_health);
     if (observe_rpc_init() != AIRY_SUCCESS) {
         SVC_LOG_ERROR("observe module init failed, observe_* methods unavailable");
     }

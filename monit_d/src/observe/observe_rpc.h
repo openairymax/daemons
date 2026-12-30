@@ -62,10 +62,10 @@ typedef int (*obs_health_t)(char *msg, size_t cap);
 void obs_probe_set(obs_probe_t ready, obs_health_t health);
 
 /* 汇总一次真实失败（HTTP 非 2xx、记录失败等）。 */
-void obs_rpc_note_error(void);
+void obs_rpc_err(void);
 
 /* 刷新自监控 uptime / metrics_count。 */
-void obs_rpc_sync_self(void);
+void obs_sync_self(void);
 
 /* 询问真实健康状态，返回 1 健康 / 0 不健康。 */
 int obs_rpc_health(char *msg, size_t cap);

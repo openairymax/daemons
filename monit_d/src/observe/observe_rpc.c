@@ -76,7 +76,7 @@ int obs_rpc_health(char *msg, size_t cap)
     return g_obs_ready;
 }
 
-void obs_rpc_note_error(void)
+void obs_rpc_err(void)
 {
     airy_mtx_lock(&g_obs_lock);
     uint64_t n = ++g_obs_errors;
@@ -101,7 +101,7 @@ int obs_rpc_status(char *buffer, size_t buffer_size)
 {
     if (!buffer || buffer_size < 128)
         return -1;
-    obs_rpc_sync_self();
+    obs_sync_self();
     airy_mtx_lock(&g_obs_lock);
     uint64_t http_reqs = g_obs_http_requests;
     uint64_t errors = g_obs_errors;
@@ -225,7 +225,7 @@ int obs_rpc_handle_http(const char *request, size_t request_len, char **response
     char *dyn = AIRY_MALLOC(OBS_HTTP_BUF);
     if (!dyn)
         return -1;
-    obs_rpc_sync_self();
+    obs_sync_self();
     int dyn_len = obs_rpc_format(dyn, OBS_HTTP_BUF);
     if (dyn_len < 0)
         dyn_len = 0;
@@ -283,7 +283,7 @@ static void obs_count(uint64_t *counter, const char *self_metric)
     obs_rpc_record(self_metric, (double)*counter, NULL, OBS_GAUGE);
 }
 
-void obs_rpc_sync_self(void)
+void obs_sync_self(void)
 {
     if (!g_obs_ready)
         return;
@@ -340,7 +340,7 @@ static void obs_h_query(cJSON *params, int id, airy_sock_t client_fd)
         if (cJSON_IsString(namej))
             filter = namej->valuestring;
     }
-    obs_rpc_sync_self();
+    obs_sync_self();
 
     cJSON *result = cJSON_CreateObject();
     cJSON *arr = cJSON_CreateArray();
