@@ -8,6 +8,7 @@ set(GATEWAY_D_SVC_SOURCES
     # 配置域（默认值 + key=value 加载），自 svc.c 拆出（G24）
     src/config/svc_config.c
     src/metrics/gw_metrics.c
+    src/metrics/gw_probe.c
 )
 
 set(GATEWAY_D_PROTOCOL_SOURCES

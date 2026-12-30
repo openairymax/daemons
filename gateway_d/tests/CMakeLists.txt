@@ -39,7 +39,8 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # 再编译 svc.c 会与之重复定义。
     set(TEST_OWN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../src/svc.c
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/config/svc_config.c
-        ${CMAKE_CURRENT_SOURCE_DIR}/../src/metrics/gw_metrics.c)
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/metrics/gw_metrics.c
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src/metrics/gw_probe.c)
     if(${TEST_NAME} STREQUAL "test_svcdispatch_e2e")
         set(TEST_OWN_SOURCES "")
     endif()
