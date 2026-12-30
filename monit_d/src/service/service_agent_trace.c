@@ -237,6 +237,19 @@ int monitor_service_update_agent_state(monitor_service_t *service, agent_executi
         break;
     }
 
+    /* 汇总环同步（调用方持 trace_lock 或单线程直调）：span_count 取真实
+     * 采样点数，state 取当前状态，使 list/traces 反映实时推进。 */
+    if (service->traces) {
+        for (size_t i = 0; i < service->trace_count; i++) {
+            if (service->traces[i].trace_id && trace->trace_id &&
+                strcmp(service->traces[i].trace_id, trace->trace_id) == 0) {
+                service->traces[i].state = (int)new_state;
+                service->traces[i].span_count = trace->trace_point_count;
+                break;
+            }
+        }
+    }
+
     return AIRY_SUCCESS;
 }
 

@@ -15,6 +15,7 @@
 #define AIRY_RT_MONIT_D_OBSERVE_RPC_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -68,6 +69,10 @@ void obs_rpc_sync_self(void);
 
 /* 询问真实健康状态，返回 1 健康 / 0 不健康。 */
 int obs_rpc_health(char *msg, size_t cap);
+
+/* 就绪状态与进程运行秒数（供 HTTP 端点与测试直接查询）。 */
+int obs_rpc_ready(void);
+uint64_t obs_rpc_uptime(void);
 
 #ifdef __cplusplus
 }
