@@ -12,9 +12,7 @@
 #include <stddef.h>
 
 #include "gateway_service.h"
-#ifdef GATEWAY_HAS_HTTP
-#include "http_gateway.h"
-#endif
+#include "gateway_internal.h"
 
 int gw_health_probe(void *data, char *detail, size_t cap);
 int gw_stats_probe(void *data, gateway_stats_snapshot_t *out);
