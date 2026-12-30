@@ -16,7 +16,7 @@
 
 #define SCHED_STATE_MAX_LINE 1024
 
-static int sched_state_path(char *buf, size_t cap)
+static int sched_path(char *buf, size_t cap)
 {
     const char *env = getenv("AIRY_SCHED_STATE_FILE");
     if (env && *env)
@@ -52,7 +52,7 @@ static int parse_u32(char *tok, uint32_t *out)
     return 0;
 }
 
-static int sched_state_parse(const char *line, char *id, size_t id_cap, float *weight,
+static int sched_parse(const char *line, char *id, size_t id_cap, float *weight,
                              float *success, uint32_t *avg, uint32_t *samples)
 {
     char buf[SCHED_STATE_MAX_LINE];
@@ -86,11 +86,11 @@ static int sched_state_parse(const char *line, char *id, size_t id_cap, float *w
     return 0;
 }
 
-int sched_state_lookup(const char *agent_id, float *weight, float *success, uint32_t *avg,
+int sched_lookup(const char *agent_id, float *weight, float *success, uint32_t *avg,
                        uint32_t *samples)
 {
     char path[512];
-    if (!agent_id || !*agent_id || sched_state_path(path, sizeof(path)) != 0)
+    if (!agent_id || !*agent_id || sched_path(path, sizeof(path)) != 0)
         return -1;
     FILE *fp = fopen(path, "r");
     if (!fp)
@@ -101,7 +101,7 @@ int sched_state_lookup(const char *agent_id, float *weight, float *success, uint
         char id[SCHED_STATE_MAX_LINE];
         float w = 0.0f, s = 0.0f;
         uint32_t a = 0, n = 0;
-        if (sched_state_parse(line, id, sizeof(id), &w, &s, &a, &n) != 0)
+        if (sched_parse(line, id, sizeof(id), &w, &s, &a, &n) != 0)
             continue;
         if (strcmp(id, agent_id) == 0) {
             if (weight)
@@ -120,11 +120,11 @@ int sched_state_lookup(const char *agent_id, float *weight, float *success, uint
     return found;
 }
 
-int sched_state_store(const char *agent_id, float weight, float success, uint32_t avg,
+int sched_store(const char *agent_id, float weight, float success, uint32_t avg,
                       uint32_t samples)
 {
     char path[512];
-    if (!agent_id || !*agent_id || sched_state_path(path, sizeof(path)) != 0)
+    if (!agent_id || !*agent_id || sched_path(path, sizeof(path)) != 0)
         return -1;
     char tmp[560];
     if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
@@ -142,7 +142,7 @@ int sched_state_store(const char *agent_id, float weight, float success, uint32_
             char id[SCHED_STATE_MAX_LINE];
             float w, s;
             uint32_t a, n;
-            if (sched_state_parse(line, id, sizeof(id), &w, &s, &a, &n) != 0)
+            if (sched_parse(line, id, sizeof(id), &w, &s, &a, &n) != 0)
                 continue;
             if (strcmp(id, agent_id) == 0)
                 continue;

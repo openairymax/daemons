@@ -232,9 +232,9 @@ int sched_busy(sched_service_t *service, const char *agent_id);
 int sched_feedback(sched_service_t *service, const char *agent_id, bool ok, uint64_t latency_ms);
 
 /** @brief 读取/写入跨重启保留的自适应 EMA 状态。 */
-int sched_state_lookup(const char *agent_id, float *weight, float *success, uint32_t *avg,
+int sched_lookup(const char *agent_id, float *weight, float *success, uint32_t *avg,
                        uint32_t *samples);
-int sched_state_store(const char *agent_id, float weight, float success, uint32_t avg,
+int sched_store(const char *agent_id, float weight, float success, uint32_t avg,
                       uint32_t samples);
 
 /**

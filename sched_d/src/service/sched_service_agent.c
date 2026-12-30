@@ -186,7 +186,7 @@ int sched_feedback(sched_service_t *service, const char *agent_id, bool ok, uint
     uint32_t avg_out = agent->avg_response_time_ms;
     uint32_t samples_out = service->agent_samples[idx];
     airy_mtx_unlock(&service->lock);
-    (void)sched_state_store(agent_id, weight_out, success_out, avg_out, samples_out);
+    (void)sched_store(agent_id, weight_out, success_out, avg_out, samples_out);
     return 0;
 }
 
@@ -252,7 +252,7 @@ int sched_service_register_agent(sched_service_t *service, const agent_info_t *a
         float sw = 0.0f, ss = 0.0f;
         uint32_t sa = 0, sn = 0;
         if (!agent_info->reports_stats &&
-            sched_state_lookup(new_agent->agent_id, &sw, &ss, &sa, &sn) == 0) {
+            sched_lookup(new_agent->agent_id, &sw, &ss, &sa, &sn) == 0) {
             new_agent->weight = sw;
             new_agent->success_rate = ss;
             new_agent->avg_response_time_ms = sa;
