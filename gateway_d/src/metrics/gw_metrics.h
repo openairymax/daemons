@@ -17,9 +17,11 @@
 #ifndef GATEWAY_D_GW_METRICS_H
 #define GATEWAY_D_GW_METRICS_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "atomic_compat.h"
+#include "gateway_internal.h"
 #include "gateway_service.h"
 
 typedef struct {
@@ -41,5 +43,11 @@ char *gw_metrics_run(gw_metrics_t *metrics, gateway_service_handler_t handler,
 
 /** @brief 把原子量折算进 airy_svc_stats_t（get_stats 的唯一数据源）。 */
 void gw_metrics_fill(gw_metrics_t *metrics, airy_svc_stats_t *stats);
+
+/** @brief HTTP /health 探针：复用服务健康判定，返回 1 健康 / 0 不健康。 */
+int gw_health_probe(void *data, char *detail, size_t cap);
+
+/** @brief HTTP 统计探针：导出服务统计快照，成功返回 0。 */
+int gw_stats_probe(void *data, gateway_stats_snapshot_t *out);
 
 #endif /* GATEWAY_D_GW_METRICS_H */

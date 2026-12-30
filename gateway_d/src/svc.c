@@ -8,7 +8,6 @@
  */
 
 #include "gateway_service.h"
-#include "svc_probe.h"
 #include "metrics/gw_metrics.h"
 #include "atomic_compat.h"
 #include "daemon_platform_ext.h"
