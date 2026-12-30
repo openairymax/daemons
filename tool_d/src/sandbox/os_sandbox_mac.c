@@ -62,14 +62,14 @@ static int mac_quote(char *buf, size_t cap, size_t *off, const char *path)
 
 static const char *const k_mac_ro[] = {
     "/usr", "/bin", "/sbin", "/System", "/Library", "/etc", "/private/etc",
-    "/opt", "/dev", "/private/var/db/dyld", NULL,
+    "/opt", "/dev", "/private/var/db/dyld", "/private/tmp",
+    "/private/var/folders", NULL,
 };
 
+/* WORKSPACE 也限制读取范围：系统只读目录 + 工作区 + 临时目录，不再全盘
+ * 只读放行；写入仍只授予工作区与临时目录。 */
 static int mac_reads(char *buf, size_t cap, size_t *off, const os_sandbox_cfg_t *cfg)
 {
-    if (cfg->mode == OS_SANDBOX_MODE_WORKSPACE) {
-        return mac_append(buf, cap, off, "(allow file-read*)\n");
-    }
     if (mac_append(buf, cap, off, "(allow file-read*") != 0) {
         return -1;
     }
@@ -134,10 +134,6 @@ int osb_apply_mac(const os_sandbox_cfg_t *cfg)
     if (osb_rl_apply(cfg, 0) != 0) {
         SVC_LOG_ERROR("os_sandbox: rlimit apply failed");
         return -1;
-    }
-    if (cfg->mem_limit_mb > 0) {
-        SVC_LOG_WARN("os_sandbox: macOS has no address-space rlimit; "
-                     "memory ceiling not enforced");
     }
 
     char profile[MAC_PROFILE_CAP];

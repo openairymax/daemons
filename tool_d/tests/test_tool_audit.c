@@ -90,7 +90,9 @@ static void test_sbox(void)
     const char *s = tool_audit_sbox();
 
     assert(s != NULL);
-    assert(strcmp(s, "landlock") == 0 || strcmp(s, "degraded") == 0 || strcmp(s, "off") == 0);
+    assert(strcmp(s, "landlock") == 0 || strcmp(s, "seatbelt") == 0 ||
+           strcmp(s, "job") == 0 || strcmp(s, "degraded") == 0 ||
+           strcmp(s, "off") == 0);
 }
 
 int main(void)

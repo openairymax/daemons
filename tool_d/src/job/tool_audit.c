@@ -207,7 +207,13 @@ const char *tool_audit_sbox(void)
 
     if (mode && audit_ieq(mode, "off"))
         return "off";
+#if defined(__APPLE__)
+    return "seatbelt";
+#elif defined(_WIN32)
+    return "job";
+#else
     if (airy_native_sandbox_landlock_available() > 0)
         return "landlock";
     return "degraded";
+#endif
 }

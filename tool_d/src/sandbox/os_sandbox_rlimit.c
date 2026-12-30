@@ -45,14 +45,22 @@ int osb_rl_apply(const os_sandbox_cfg_t *cfg, int with_as)
      * 耗尽工作区磁盘。该限值尽力而为，失败不回退（与既有行为一致）。 */
     (void)rl_set(RLIMIT_CORE, 0);
 
-    if (with_as && cfg->mem_limit_mb > 0) {
+    if (cfg->mem_limit_mb > 0) {
         uint64_t mb = cfg->mem_limit_mb;
         if (mb > (UINT64_MAX >> 20)) {
             mb = UINT64_MAX >> 20;
         }
-        if (rl_set(RLIMIT_AS, (rlim_t)(mb << 20)) != 0) {
+#if defined(__APPLE__)
+        /* macOS 无 RLIMIT_AS，用 RLIMIT_DATA 近似约束堆/数据段上限。 */
+        (void)with_as;
+        if (rl_set(RLIMIT_DATA, (rlim_t)(mb << 20)) != 0) {
             return -1;
         }
+#else
+        if (with_as && rl_set(RLIMIT_AS, (rlim_t)(mb << 20)) != 0) {
+            return -1;
+        }
+#endif
     }
     if (cfg->nofile_limit > 0 &&
         rl_set(RLIMIT_NOFILE, (rlim_t)cfg->nofile_limit) != 0) {

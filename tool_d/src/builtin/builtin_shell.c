@@ -377,9 +377,8 @@ int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
         return shell_run_privileged(cmd->valuestring,
                                     timeout_ms ? timeout_ms : BUILTIN_SHELL_TIMEOUT_MS, res);
     }
-    /* P2 OS-level sandbox: shell_run is enabled by default per environment
-     * config (Landlock/seccomp/rlimit on Linux; Windows/macOS resolve to
-     * OS_SANDBOX_MODE_OFF, keeping the identical call path). */
+    /* OS 级沙箱按平台选择机制：Linux 为 Landlock/seccomp，macOS 为
+     * seatbelt，Windows 为作业对象；策略与调用路径三端一致。 */
     char cwd_buf[1024];
     int cwd_rc = shell_cwd_ready(cwd, cwd_buf, sizeof(cwd_buf));
     if (cwd_rc == -2)

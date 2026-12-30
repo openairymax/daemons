@@ -253,24 +253,29 @@ static airy_err_t exec_sandbox_run(tool_executor_t *exec, const tool_metadata_t 
                                  .cancel_token = cancel_token,
                                  .native_sandbox = NULL,
                                  .working_dir = NULL};
-#if defined(__linux__)
+    /* 三端统一装配原生隔离：Linux 走 Landlock/seccomp，macOS 走 seatbelt，
+     * Windows 走作业对象（由 platform 进程层附加）。WORKSPACE 模式下缺少
+     * 隔离原语不再静默降级，直接 fail-closed。 */
     os_sandbox_cfg_t         sb_cfg;
     airy_native_sandbox_t    native_sb;
-    const char              *rw_paths[2] = {NULL, NULL};
+    const char              *rw_paths[4] = {NULL, NULL, NULL, NULL};
     os_sandbox_cfg_from_env(&sb_cfg);
     airy_native_sandbox_init(&native_sb);
     if (sb_cfg.mode != OS_SANDBOX_MODE_OFF && sb_cfg.workspace[0] != '\0') {
         rw_paths[0] = sb_cfg.workspace;
+#ifndef _WIN32
+        /* 外部工具普遍依赖临时目录与 /dev/null，按最小集合显式放行。 */
+        rw_paths[1] = "/tmp";
+        rw_paths[2] = "/dev/null";
+#endif
         native_sb.enabled = 1;
         native_sb.deny_network = sb_cfg.net_access ? 0 : 1;
-        native_sb.global_read = 1;
-        native_sb.allow_no_landlock =
-            (sb_cfg.mode == OS_SANDBOX_MODE_STRICT || sb_cfg.require_landlock) ? 0 : 1;
-        native_sb.rw_paths = (const char *const *)rw_paths;
+        native_sb.global_read = (sb_cfg.mode == OS_SANDBOX_MODE_STRICT) ? 0 : 1;
+        native_sb.allow_no_landlock = 0;
+        native_sb.rw_paths = rw_paths;
         targs.native_sandbox = &native_sb;
         targs.working_dir = sb_cfg.workspace;
     }
-#endif
     void *invoke_args[1] = {&targs};
     void *sb_out_result = NULL;
     airy_err_t sb_ret =
