@@ -253,7 +253,7 @@ int sched_service_register_agent(sched_service_t *service, const agent_info_t *a
         uint32_t sa = 0, sn = 0;
         if (!agent_info->reports_stats &&
             sched_state_lookup(new_agent->agent_id, &sw, &ss, &sa, &sn) == 0) {
-            new_agent->weight = sched_weight(sw);
+            new_agent->weight = sw;
             new_agent->success_rate = ss;
             new_agent->avg_response_time_ms = sa;
             service->agent_samples[service->agent_count] = sn;

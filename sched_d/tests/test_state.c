@@ -42,9 +42,8 @@ int main(void)
     a.reports_stats = true;
     assert(sched_service_register_agent(svc, &a) == 0);
     assert(sched_feedback(svc, "agent-persist", true, 100) == 0);
-    float stored_success = svc->agents[0]->success_rate;
     float stored_weight = svc->agents[0]->weight;
-    assert(stored_success > 0.99f);
+    assert(svc->agents[0]->success_rate > 0.99f);
     sched_service_destroy(svc);
 
     svc = make_svc();
