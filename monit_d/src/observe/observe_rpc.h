@@ -54,6 +54,21 @@ int obs_rpc_traces(char *buffer, size_t buffer_size);
 typedef int (*obs_trace_provider_t)(char *buffer, size_t buffer_size);
 void obs_trace_set(obs_trace_provider_t provider);
 
+/* 依赖探针：就绪探针返回 1 表示可服务；健康探针返回 1 表示健康并
+ * 把状态说明写入 msg。未注册时回退进程内静态状态。 */
+typedef int (*obs_probe_t)(void);
+typedef int (*obs_health_t)(char *msg, size_t cap);
+void obs_probe_set(obs_probe_t ready, obs_health_t health);
+
+/* 汇总一次真实失败（HTTP 非 2xx、记录失败等）。 */
+void obs_rpc_note_error(void);
+
+/* 刷新自监控 uptime / metrics_count。 */
+void obs_rpc_sync_self(void);
+
+/* 询问真实健康状态，返回 1 健康 / 0 不健康。 */
+int obs_rpc_health(char *msg, size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

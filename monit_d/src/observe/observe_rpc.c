@@ -44,6 +44,8 @@ static uint64_t g_obs_requests;
 static uint64_t g_obs_errors;
 static uint64_t g_obs_http_requests;
 static int g_obs_ready;
+static obs_probe_t g_obs_ready_probe;
+static obs_health_t g_obs_health_probe;
 
 static obs_trace_provider_t g_obs_trace_provider;
 
@@ -52,9 +54,34 @@ void obs_trace_set(obs_trace_provider_t provider)
     g_obs_trace_provider = provider;
 }
 
+void obs_probe_set(obs_probe_t ready, obs_health_t health)
+{
+    g_obs_ready_probe = ready;
+    g_obs_health_probe = health;
+}
+
 int obs_rpc_ready(void)
 {
+    if (g_obs_ready_probe)
+        return g_obs_ready_probe();
     return g_obs_ready;
+}
+
+int obs_rpc_health(char *msg, size_t cap)
+{
+    if (g_obs_health_probe)
+        return g_obs_health_probe(msg, cap);
+    if (msg && cap)
+        snprintf(msg, cap, "%s", g_obs_ready ? "ok" : "starting");
+    return g_obs_ready;
+}
+
+void obs_rpc_note_error(void)
+{
+    airy_mtx_lock(&g_obs_lock);
+    uint64_t n = ++g_obs_errors;
+    airy_mtx_unlock(&g_obs_lock);
+    obs_rpc_record("airy_observe_errors_total", (double)n, "count", OBS_GAUGE);
 }
 
 uint64_t obs_rpc_uptime(void)
@@ -74,6 +101,7 @@ int obs_rpc_status(char *buffer, size_t buffer_size)
 {
     if (!buffer || buffer_size < 128)
         return -1;
+    obs_rpc_sync_self();
     airy_mtx_lock(&g_obs_lock);
     uint64_t http_reqs = g_obs_http_requests;
     uint64_t errors = g_obs_errors;
@@ -197,6 +225,7 @@ int obs_rpc_handle_http(const char *request, size_t request_len, char **response
     char *dyn = AIRY_MALLOC(OBS_HTTP_BUF);
     if (!dyn)
         return -1;
+    obs_rpc_sync_self();
     int dyn_len = obs_rpc_format(dyn, OBS_HTTP_BUF);
     if (dyn_len < 0)
         dyn_len = 0;
@@ -254,8 +283,10 @@ static void obs_count(uint64_t *counter, const char *self_metric)
     obs_rpc_record(self_metric, (double)*counter, NULL, OBS_GAUGE);
 }
 
-static void obs_sync_self(void)
+void obs_rpc_sync_self(void)
 {
+    if (!g_obs_ready)
+        return;
     uint64_t uptime = (uint64_t)time(NULL) - g_obs_start_time;
     obs_rpc_record("airy_observe_uptime_seconds", (double)uptime, "seconds", OBS_GAUGE);
     obs_rpc_record("airy_observe_metrics_count", (double)obs_rpc_metric_count(), "count",
@@ -309,7 +340,7 @@ static void obs_h_query(cJSON *params, int id, airy_sock_t client_fd)
         if (cJSON_IsString(namej))
             filter = namej->valuestring;
     }
-    obs_sync_self();
+    obs_rpc_sync_self();
 
     cJSON *result = cJSON_CreateObject();
     cJSON *arr = cJSON_CreateArray();

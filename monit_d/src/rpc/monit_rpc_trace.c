@@ -28,8 +28,54 @@ static void trace_fill(cJSON *item, const monitor_trace_info_t *t)
     cJSON_AddNumberToObject(item, "start_time", (double)t->start_time);
     cJSON_AddNumberToObject(item, "end_time", (double)t->end_time);
     cJSON_AddNumberToObject(item, "status", (double)t->status);
+    cJSON_AddNumberToObject(item, "state", (double)t->state);
     cJSON_AddNumberToObject(item, "span_count", (double)t->span_count);
     cJSON_AddBoolToObject(item, "active", t->end_time == 0);
+}
+
+static int trace_loop_cfg(const cJSON *params, loop_detection_config_t *cfg)
+{
+    if (!cJSON_IsObject(params) || !cfg)
+        return 0;
+    int custom = 0;
+    cJSON *mode = cJSON_GetObjectItem(params, "mode");
+    if (cJSON_IsString(mode)) {
+        const char *m = mode->valuestring;
+        if (strcmp(m, "time") == 0) {
+            cfg->mode = LOOP_DETECTION_TIME_BASED;
+            custom = 1;
+        } else if (strcmp(m, "pattern") == 0) {
+            cfg->mode = LOOP_DETECTION_PATTERN_BASED;
+            custom = 1;
+        } else if (strcmp(m, "resource") == 0) {
+            cfg->mode = LOOP_DETECTION_RESOURCE_BASED;
+            custom = 1;
+        } else if (strcmp(m, "hybrid") == 0) {
+            cfg->mode = LOOP_DETECTION_HYBRID;
+            custom = 1;
+        }
+    }
+    cJSON *max_ms = cJSON_GetObjectItem(params, "max_execution_time_ms");
+    if (cJSON_IsNumber(max_ms) && max_ms->valuedouble >= 0) {
+        cfg->max_execution_time_ms = (uint64_t)max_ms->valuedouble;
+        custom = 1;
+    }
+    cJSON *max_iter = cJSON_GetObjectItem(params, "max_loop_iterations");
+    if (cJSON_IsNumber(max_iter) && max_iter->valuedouble >= 0) {
+        cfg->max_loop_iterations = (size_t)max_iter->valuedouble;
+        custom = 1;
+    }
+    cJSON *win = cJSON_GetObjectItem(params, "pattern_window_size");
+    if (cJSON_IsNumber(win) && win->valuedouble >= 0) {
+        cfg->pattern_window_size = (size_t)win->valuedouble;
+        custom = 1;
+    }
+    cJSON *alert = cJSON_GetObjectItem(params, "enable_alerting");
+    if (cJSON_IsBool(alert)) {
+        cfg->enable_alerting = cJSON_IsTrue(alert) ? true : false;
+        custom = 1;
+    }
+    return custom;
 }
 
 void trace_start_rpc(cJSON *params, int id, airy_sock_t client_fd)
@@ -38,8 +84,12 @@ void trace_start_rpc(cJSON *params, int id, airy_sock_t client_fd)
     JSONRPC_REQUIRE(agent_id, client_fd, "Missing agent_id", id);
     const char *task_id = get_string_field(params, "task_id", NULL);
 
+    loop_detection_config_t lcfg = LOOP_DETECTION_CONFIG_DEFAULT;
+    int custom = trace_loop_cfg(params, &lcfg);
+
     agent_execution_trace_t *trace = NULL;
-    int ret = monitor_service_start_agent_trace(g_service, agent_id, task_id, NULL, &trace);
+    int ret = monitor_service_start_agent_trace(g_service, agent_id, task_id,
+                                                custom ? &lcfg : NULL, &trace);
 
     if (ret == AIRY_SUCCESS) {
         ret = monit_trace_add(g_service, trace);

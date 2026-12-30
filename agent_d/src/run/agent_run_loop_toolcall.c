@@ -10,6 +10,7 @@
  */
 
 #include "agent_run_loop_internal.h"
+#include "monitor/agent_trace.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -200,6 +201,10 @@ static int run_tc_exec(loop_ctx_t *r, run_tc_t *c)
     int code = 0;
     uint64_t t0 = airy_time_ms();
 
+    /* 每个工具调用记一个 EXECUTING_TOOL 采样点（location=工具名），
+     * 使观测轨迹能还原工具链而非只有一帧 agent.run。 */
+    if (r->args->trace_id && r->args->trace_id[0])
+        agent_trace_update(r->args->trace_id, AGENT_TRACE_STATE_EXECUTING_TOOL, c->tname);
     if (sub_is_tool(c->tname))
         return run_tc_sub(r, c);
     run_appr_ui_t ui = run_appr_ui(r);

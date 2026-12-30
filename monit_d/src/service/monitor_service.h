@@ -238,9 +238,9 @@ typedef struct {
 
 /** @brief Loop-detection config.
  *
- *  resource_threshold 保留为配置项，但当前采样点不采集资源用量
- *  （agent_trace_point_t.memory_usage/cpu_usage 恒为 0），RESOURCE_BASED
- *  模式在启动轨迹时会显式告警并退化为不检测，不做伪判定。
+ *  采样点已记录真实内存/CPU 用量（agent_trace_point_t.memory_usage/cpu_usage），
+ *  但 resource_threshold 尚无绝对阈值语义可判定，RESOURCE_BASED 模式在启动
+ *  轨迹时显式告警并退化为不检测，不做伪判定。
  *  原 enable_auto_recovery 无任何恢复实现可挂接，已删除避免“配了不生效”。
  */
 typedef struct {
@@ -296,6 +296,9 @@ typedef struct {
     /** 该轨迹生效的循环检测配置（start 时从入参复制或填默认，见
      *  service_agent_trace.c）；update 路径据此逐点检测。 */
     loop_detection_config_t loop_config;
+    /** 上次资源采样基线：用于计算增量 CPU 占用率。 */
+    double last_cpu_s;
+    uint64_t last_cpu_wall_ms;
 } agent_execution_trace_t;
 
 /**
@@ -379,6 +382,7 @@ typedef struct {
     uint64_t start_time;
     uint64_t end_time;
     int status;
+    int state;
     size_t span_count;
 } monitor_trace_info_t;
 

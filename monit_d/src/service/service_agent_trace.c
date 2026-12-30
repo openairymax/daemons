@@ -16,6 +16,7 @@
 #include "daemon_platform_ext.h"
 #include "monitor_service_internal.h"
 #include "svc_logger.h"
+#include "unified_metrics.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -76,6 +77,7 @@ int monitor_service_start_agent_trace(monitor_service_t *service,
     entry->start_time = airy_time_wall_ms();
     entry->end_time = 0;
     entry->status = 0;
+    entry->state = (int)AGENT_STATE_INITIALIZING;
     entry->span_count = 0;
     service->trace_count++;
 
@@ -137,10 +139,11 @@ int monitor_service_start_agent_trace(monitor_service_t *service,
                 if (t->loop_config.mode > LOOP_DETECTION_HYBRID) {
                     t->loop_config.mode = LOOP_DETECTION_HYBRID;
                 }
-                /* 采样点不采集资源用量：RESOURCE_BASED 显式声明不生效。 */
+                /* 资源采样已记录，但 resource_threshold 无绝对阈值语义，
+                 * RESOURCE_BASED 显式声明不生效，不做伪判定。 */
                 if (t->loop_config.mode == LOOP_DETECTION_RESOURCE_BASED) {
                     SVC_LOG_WARN("trace[%s]: resource-based loop detection is inactive "
-                                 "(no resource samples collected)",
+                                 "(samples are recorded but no threshold criterion)",
                                  tid);
                 }
             }
@@ -169,6 +172,24 @@ int monitor_service_update_agent_state(monitor_service_t *service, agent_executi
     trace->current_state = new_state;
 
     uint64_t now = airy_time_wall_ms();
+    /* 采样点资源字段取真实进程采样：内存为 RSS 字节数，CPU 为相邻两次
+     * 状态推进区间的增量占用率（无基线或时间倒退时为 0）。 */
+    um_proc_sample_t ps;
+    int ps_ok = (um_sample_proc(&ps) == 0);
+    double cpu_pct = 0.0;
+    if (ps_ok) {
+        if (trace->last_cpu_wall_ms && now > trace->last_cpu_wall_ms) {
+            double dt = (double)(now - trace->last_cpu_wall_ms) / 1000.0;
+            if (dt > 0.0)
+                cpu_pct = (ps.cpu_seconds - trace->last_cpu_s) / dt * 100.0;
+            if (cpu_pct < 0.0)
+                cpu_pct = 0.0;
+            if (cpu_pct > 100.0)
+                cpu_pct = 100.0;
+        }
+        trace->last_cpu_s = ps.cpu_seconds;
+        trace->last_cpu_wall_ms = now;
+    }
     switch (new_state) {
     case AGENT_STATE_CREATED:
         trace->start_time = now;
@@ -189,8 +210,8 @@ int monitor_service_update_agent_state(monitor_service_t *service, agent_executi
             AIRY_FREE(tp->location);
             tp->location = AIRY_STRDUP(location);
             tp->loop_count = 0;
-            tp->memory_usage = 0;
-            tp->cpu_usage = 0.0;
+            tp->memory_usage = ps_ok ? (size_t)ps.rss_bytes : 0;
+            tp->cpu_usage = cpu_pct;
         }
 
         /* 迭代计数与采样点容量无关：点位缓冲满后仍累计。 */
@@ -333,6 +354,8 @@ int monitor_service_end_agent_trace(monitor_service_t *service, agent_execution_
             /* 终态必须落真实值：原先恒写 0，导致“已失败/已取消”的轨迹在
              * 汇总里被当作成功或未知。 */
             service->traces[i].status = (int)final_state;
+            service->traces[i].state = (int)final_state;
+            service->traces[i].span_count = trace->trace_point_count;
             break;
         }
     }

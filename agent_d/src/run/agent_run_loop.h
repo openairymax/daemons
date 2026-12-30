@@ -73,6 +73,8 @@ typedef struct {
      * 表现为「续跑丢步骤 / 会话错乱」。嵌套 run 必须传入独立键；缺省沿用
      * run_id（再退 session），保持父子之外的既有语义不变。 */
     const char *ckpt_key;
+    /* monit 轨迹句柄（可 NULL）：工具调用时上报 EXECUTING_TOOL 采样点。 */
+    const char *trace_id;
 } agent_run_loop_args_t;
 
 /** 工具循环产物（成功/熔断/预算耗尽时所有权移交调用方）。 */

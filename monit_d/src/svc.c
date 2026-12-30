@@ -23,12 +23,43 @@
 #include "rpc/monit_rpc_trace.h"
 #include "svc_logger.h"
 
+#include <stdio.h>
 #include <time.h>
 
 #define METRICS_REPORT_INTERVAL_MS 30000
 
 monitor_service_t *g_service = NULL;
 uint64_t g_service_start_time = 0;
+
+/* 观测面真实依赖探针：均以 monitor_service_health_check 的实时判据为准，
+ * 未创建服务时明确不就绪/不健康，不再用进程静态标志冒充。 */
+static int monit_health_probe(char *msg, size_t cap)
+{
+    if (!g_service) {
+        if (msg && cap)
+            snprintf(msg, cap, "service not created");
+        return 0;
+    }
+    health_check_result_t *hr = NULL;
+    int rc = monitor_service_health_check(g_service, "monit_d", &hr);
+    int healthy = (rc == AIRY_SUCCESS && hr && hr->is_healthy);
+    if (msg && cap) {
+        snprintf(msg, cap, "%s",
+                 (hr && hr->status_message) ? hr->status_message
+                                            : (healthy ? "Healthy" : "Unhealthy"));
+    }
+    if (hr) {
+        AIRY_FREE(hr->service_name);
+        AIRY_FREE(hr->status_message);
+        AIRY_FREE(hr);
+    }
+    return healthy;
+}
+
+static int monit_ready_probe(void)
+{
+    return monit_health_probe(NULL, 0);
+}
 
 static void metrics_tick(airy_event_loop_t *loop, uint64_t timer_id, void *user_data)
 {
@@ -117,6 +148,7 @@ int svc_prepare(const char *config_path)
 
     /* observe/info 为 monit_d 内建模块：失败仅降级，不阻断启动。 */
     obs_trace_set(mon_trace_fmt);
+    obs_probe_set(monit_ready_probe, monit_health_probe);
     if (observe_rpc_init() != AIRY_SUCCESS) {
         SVC_LOG_ERROR("observe module init failed, observe_* methods unavailable");
     }
@@ -149,6 +181,7 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
 void svc_destroy(void)
 {
     obs_trace_set(NULL);
+    obs_probe_set(NULL, NULL);
     observe_rpc_cleanup();
     info_rpc_cleanup();
     prometheus_exporter_shutdown();

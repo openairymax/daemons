@@ -292,6 +292,8 @@ static void test_trace_list(void)
     ret = monitor_service_start_agent_trace(svc, "agent_list", "task_list", NULL, &trace);
     assert(ret == 0);
     assert(trace != NULL);
+    ret = monitor_service_update_agent_state(svc, trace, AGENT_STATE_EXECUTING, "step");
+    assert(ret == 0);
 
     monitor_trace_info_t *list = NULL;
     size_t count = 0;
@@ -304,6 +306,8 @@ static void test_trace_list(void)
     assert(strcmp(list[0].service_name, "agent_list") == 0);
     assert(list[0].start_time > 0);
     assert(list[0].end_time == 0);
+    assert(list[0].state == (int)AGENT_STATE_EXECUTING);
+    assert(list[0].span_count >= 1);
     AIRY_FREE(list);
 
     monitor_service_end_agent_trace(svc, trace, AGENT_STATE_COMPLETED);
@@ -313,6 +317,8 @@ static void test_trace_list(void)
     assert(ret == 0);
     assert(count == 1);
     assert(list[0].end_time > 0);
+    assert(list[0].state == (int)AGENT_STATE_COMPLETED);
+    assert(list[0].span_count >= 1);
     AIRY_FREE(list);
 
     monitor_service_destroy(svc);

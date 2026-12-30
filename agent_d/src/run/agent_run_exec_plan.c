@@ -76,7 +76,8 @@ static void run_loop(run_ctx_t *c, const cJSON *history)
                                   .resume_token = c->resume_token,
                                   .allow_dangerous = c->task && c->task->allow_dangerous,
                                   .agent_id = subject,
-                                  .audit_id = audit_id};
+                                  .audit_id = audit_id,
+                                  .trace_id = c->trace_id};
     agent_run_loop_result_t lr = {0};
 
     c->rc = agent_run_tool_loop(&args, &lr);

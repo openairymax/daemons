@@ -279,6 +279,47 @@ static void test_metrics_http_fused(void)
 }
 #endif /* !_WIN32 */
 
+static int g_test_ready = 1;
+static int g_test_healthy = 1;
+
+static int test_ready_probe(void)
+{
+    return g_test_ready;
+}
+
+static int test_health_probe(char *msg, size_t cap)
+{
+    if (msg && cap)
+        snprintf(msg, cap, "%s", g_test_healthy ? "ok" : "degraded for test");
+    return g_test_healthy;
+}
+
+static void test_probes_and_errors(void)
+{
+    printf("  test_probes_and_errors...\n");
+    obs_probe_set(test_ready_probe, test_health_probe);
+    char msg[64];
+    g_test_ready = 1;
+    assert(obs_rpc_ready() == 1);
+    g_test_ready = 0;
+    assert(obs_rpc_ready() == 0);
+    g_test_healthy = 0;
+    assert(obs_rpc_health(msg, sizeof(msg)) == 0);
+    assert(strcmp(msg, "degraded for test") == 0);
+    g_test_healthy = 1;
+    assert(obs_rpc_health(msg, sizeof(msg)) == 1);
+
+    obs_rpc_note_error();
+    obs_rpc_note_error();
+    char *status = AIRY_MALLOC(4096);
+    assert(status != NULL);
+    assert(obs_rpc_status(status, 4096) > 0);
+    assert(strstr(status, "\"errors\":2") != NULL);
+    AIRY_FREE(status);
+    obs_probe_set(NULL, NULL);
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=========================================\n");
@@ -301,6 +342,7 @@ int main(void)
     test_gauge_overwrite();
     test_null_name_rejected();
     test_status_and_traces();
+    test_probes_and_errors();
 #ifndef _WIN32
     test_jsonrpc_record_metric();
     test_jsonrpc_record_metric_invalid();

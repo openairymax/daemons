@@ -58,6 +58,7 @@ typedef struct {
     uint64_t start_time;
     uint64_t end_time;
     int status;
+    int state;
     char *service_name;
     size_t span_count;
 } trace_entry_t;

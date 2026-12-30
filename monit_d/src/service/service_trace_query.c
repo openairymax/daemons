@@ -90,6 +90,7 @@ int monitor_traces(monitor_service_t *service, monitor_trace_info_t **out,
         snap[i].start_time = e->start_time;
         snap[i].end_time = e->end_time;
         snap[i].status = e->status;
+        snap[i].state = e->state;
         snap[i].span_count = e->span_count;
     }
 
@@ -158,6 +159,18 @@ int monit_trace_apply(monitor_service_t *service, const char *trace_id, monit_tr
     case MONIT_TRACE_OP_UPDATE:
         ret = monitor_service_update_agent_state(service, trace, (agent_execution_state_t)state,
                                                  arg);
+        if (ret == AIRY_SUCCESS) {
+            /* 汇总环同步：span_count 取真实采样点数，state 取当前状态，
+             * 使 /traces 与 list 反映实时推进而非启动时的初值。 */
+            for (size_t i = 0; i < service->trace_count; i++) {
+                if (service->traces[i].trace_id && trace->trace_id &&
+                    strcmp(service->traces[i].trace_id, trace->trace_id) == 0) {
+                    service->traces[i].state = state;
+                    service->traces[i].span_count = trace->trace_point_count;
+                    break;
+                }
+            }
+        }
         break;
     case MONIT_TRACE_OP_EXPORT:
         ret = monitor_service_export_agent_trace(service, trace, arg, data, size);
