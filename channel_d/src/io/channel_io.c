@@ -121,7 +121,7 @@ static int chan_read_frame(int fd, uint32_t max_len, int zero_rc, void **out, si
     if (hdr != 0)
         return AIRY_ERR_IO;
     uint32_t len = ntohl(net_len);
-    if (len > max_len)
+    if (len > max_len || len > CHANNEL_MAX_FRAME_SIZE)
         return AIRY_ERR_OVERFLOW;
     if (len == 0)
         return zero_rc;
@@ -283,7 +283,8 @@ int channel_service_receive(channel_service_t *svc, const char *channel_id, void
             return AIRY_ERR_OVERFLOW;
         }
         uint32_t len = *msg_len;
-        if (len == 0 || len > shm_size - header_size) {
+        if (len == 0 || len > shm_size - header_size || (size_t)len > max_msg) {
+            entry->info.frame_errors++;
             airy_mtx_unlock(&svc->lock);
             AIRY_ERROR(AIRY_ERR_OVERFLOW, "shm message length overflow");
             return AIRY_ERR_OVERFLOW;
@@ -301,6 +302,7 @@ int channel_service_receive(channel_service_t *svc, const char *channel_id, void
     }
     airy_mtx_unlock(&svc->lock);
 
+    int rc = 0;
     switch (type) {
     case CHANNEL_TYPE_SOCKET: {
         if (socket_fd < 0)
@@ -308,10 +310,8 @@ int channel_service_receive(channel_service_t *svc, const char *channel_id, void
         int client_fd = accept(socket_fd, NULL, NULL);
         if (client_fd < 0)
             return AIRY_ERR_IO;
-        int rc = chan_read_frame(client_fd, max_msg, AIRY_ERR_IO, out_data, out_len);
+        rc = chan_read_frame(client_fd, max_msg, AIRY_ERR_IO, out_data, out_len);
         close(client_fd);
-        if (rc != 0)
-            return rc;
         break;
     }
     case CHANNEL_TYPE_PIPE: {
@@ -320,18 +320,24 @@ int channel_service_receive(channel_service_t *svc, const char *channel_id, void
         int fd = open(endpoint, O_RDONLY | O_NONBLOCK);
         if (fd < 0)
             return 0;
-        int rc = chan_read_frame(fd, UINT32_MAX, 0, out_data, out_len);
+        rc = chan_read_frame(fd, max_msg, 0, out_data, out_len);
         close(fd);
-        if (rc != 0)
-            return rc;
         break;
     }
     case CHANNEL_TYPE_SHM:
-
         break;
     default:
         AIRY_ERROR(AIRY_ERR_UNKNOWN, "unknown channel type in receive");
         return AIRY_ERR_UNKNOWN;
+    }
+
+    if (rc < 0) {
+        airy_mtx_lock(&svc->lock);
+        channel_entry_t *e = find_channel(svc, channel_id);
+        if (e)
+            e->info.frame_errors++;
+        airy_mtx_unlock(&svc->lock);
+        return rc;
     }
 
     airy_mtx_lock(&svc->lock);
@@ -342,6 +348,13 @@ int channel_service_receive(channel_service_t *svc, const char *channel_id, void
     }
     airy_mtx_unlock(&svc->lock);
     return 0;
+}
+
+static void ping_touch(channel_service_t *svc, const char *id, uint64_t ms)
+{
+    channel_entry_t *e = find_channel(svc, id);
+    if (e)
+        e->info.last_activity = ms;
 }
 
 int channel_service_ping(channel_service_t *svc, const char *channel_id, int64_t *out_latency_ms)
@@ -362,12 +375,15 @@ int channel_service_ping(channel_service_t *svc, const char *channel_id, int64_t
             rc = AIRY_ERR_IO;
             break;
         }
+        char ep[sizeof(entry->info.endpoint)];
+        AIRY_STRNCPY_TERM(ep, entry->info.endpoint, sizeof(ep));
+        airy_mtx_unlock(&svc->lock);
 
         int sock_fd = -1;
-        rc = chan_connect(entry->info.endpoint, 1, &sock_fd);
-        if (rc != 0)
-            break;
-        close(sock_fd);
+        rc = chan_connect(ep, 1, &sock_fd);
+        if (rc == 0)
+            close(sock_fd);
+        airy_mtx_lock(&svc->lock);
         break;
     }
     case CHANNEL_TYPE_SHM: {
@@ -401,10 +417,8 @@ int channel_service_ping(channel_service_t *svc, const char *channel_id, int64_t
     uint64_t end_ms = airy_time_ms();
     *out_latency_ms = (int64_t)(end_ms - start_ms);
 
-    if (rc == CHANNEL_OK) {
-        entry->info.last_activity = end_ms;
-    }
-
+    if (rc == CHANNEL_OK)
+        ping_touch(svc, channel_id, end_ms);
     airy_mtx_unlock(&svc->lock);
     return rc;
 }

@@ -19,6 +19,7 @@
 #include <unistd.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <pthread.h>
 #include <arpa/inet.h>
 
 #include "airy_memory.h"
@@ -72,6 +73,7 @@ static void test_receive_truncated_frame(void **state)
     channel_config_t config = CHANNEL_CONFIG_DEFAULTS;
     AIRY_STRNCPY_TERM(config.socket_dir, TEST_SOCKET_DIR, sizeof(config.socket_dir));
     config.max_channels = 16;
+    config.default_buffer_size = 0xFFFFFFFFU;
     channel_service_t *svc = channel_service_create(&config);
     assert_non_null(svc);
     assert_int_equal(channel_service_start(svc), 0);
@@ -95,8 +97,27 @@ static void test_receive_truncated_frame(void **state)
     assert_int_equal(rc, AIRY_ERR_IO);
     assert_null(buf);
 
+    f = fopen(frame, "wb");
+    assert_non_null(f);
+    net_len = htonl(0xFFFFFFFFU);
+    assert_int_equal(fwrite(&net_len, 1, sizeof(net_len), f), sizeof(net_len));
+    assert_int_equal(fclose(f), 0);
+    rc = channel_service_receive(svc, "trunc", &buf, &len);
+    assert_int_equal(rc, AIRY_ERR_OVERFLOW);
+    assert_null(buf);
+    channel_info_t info;
+    assert_int_equal(channel_service_get_info(svc, "trunc", &info), 0);
+    assert_int_equal(info.frame_errors, 2);
+
     channel_service_destroy(svc);
     unlink(frame);
+}
+
+static void *ping_worker(void *arg)
+{
+    int64_t ms = 0;
+    (void)channel_service_ping((channel_service_t *)arg, TEST_CHANNEL_ID, &ms);
+    return NULL;
 }
 
 /* ========================================================================
@@ -181,6 +202,7 @@ static void test_channel_open_close_socket(void **state)
     channel_config_t config = CHANNEL_CONFIG_DEFAULTS;
     AIRY_STRNCPY_TERM(config.socket_dir, TEST_SOCKET_DIR, sizeof(config.socket_dir));
     config.max_channels = 16;
+    config.socket_backlog = 1;
 
     channel_service_t *svc = channel_service_create(&config);
     assert_int_equal(channel_service_start(svc), 0);
@@ -197,6 +219,14 @@ static void test_channel_open_close_socket(void **state)
     assert_int_equal(info.type, CHANNEL_TYPE_SOCKET);
     assert_int_equal(info.status, CHANNEL_STATUS_OPEN);
 
+    int f0 = (int)airy_sock_conn_unix(info.endpoint, 0);
+    int f1 = (int)airy_sock_conn_unix(info.endpoint, 0);
+    assert_true(f0 >= 0 && f1 >= 0);
+    pthread_t th;
+    assert_int_equal(pthread_create(&th, NULL, ping_worker, svc), 0);
+    usleep(100000);
+    assert_int_equal(channel_service_get_info(svc, TEST_CHANNEL_ID, &info), 0);
+
     size_t count = 0;
     channel_info_t list[16];
     rc = channel_service_list(svc, list, 16, &count);
@@ -210,6 +240,9 @@ static void test_channel_open_close_socket(void **state)
     rc = channel_service_list(svc, list, 16, &count);
     assert_int_equal(rc, 0);
     assert_int_equal(count, 0);
+    assert_int_equal(pthread_join(th, NULL), 0);
+    close(f0);
+    close(f1);
 
     channel_service_stop(svc);
     channel_service_destroy(svc);

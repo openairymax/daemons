@@ -74,6 +74,12 @@ channel_service_t *channel_service_create(const channel_config_t *config)
         svc->config = defaults;
     }
 
+    if (svc->config.default_buffer_size == 0)
+        svc->config.default_buffer_size = 65536;
+    if (svc->config.default_buffer_size > CHANNEL_MAX_FRAME_SIZE)
+        svc->config.default_buffer_size = CHANNEL_MAX_FRAME_SIZE;
+    if (svc->config.socket_backlog == 0 || svc->config.socket_backlog > 1024)
+        svc->config.socket_backlog = 128;
     if (backend_svc_init(svc) != 0) {
         AIRY_FREE(svc);
         return NULL;

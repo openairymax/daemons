@@ -51,7 +51,10 @@ typedef struct {
     size_t buffer_size;
     size_t messages_sent;
     size_t messages_received;
+    size_t frame_errors;
 } channel_info_t;
+
+#define CHANNEL_MAX_FRAME_SIZE (1024U * 1024U)
 
 typedef struct channel_service channel_service_t;
 

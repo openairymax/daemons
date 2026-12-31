@@ -88,10 +88,10 @@ void backend_entry_free(channel_entry_t *entry)
     }
 }
 
-static int create_socket_channel(channel_entry_t *entry, const char *endpoint)
+static int create_socket_channel(channel_entry_t *entry, const char *endpoint, int backlog)
 {
     /* 清理陈旧节点 → bind → listen 收敛在 commons/platform。 */
-    int fd = (int)airy_sock_bind_unix(endpoint, 128, 0);
+    int fd = (int)airy_sock_bind_unix(endpoint, backlog, 0);
     if (fd < 0) {
         if (errno == ENAMETOOLONG) {
             AIRY_ERROR(AIRY_ERR_INVALID_PARAM, "channel endpoint too long");
@@ -196,7 +196,7 @@ int channel_service_open(channel_service_t *svc, const char *channel_id, const c
     int rc = 0;
     switch (type) {
     case CHANNEL_TYPE_SOCKET:
-        rc = create_socket_channel(entry, entry->info.endpoint);
+        rc = create_socket_channel(entry, entry->info.endpoint, (int)svc->config.socket_backlog);
         break;
     case CHANNEL_TYPE_SHM:
         rc = create_shm_channel(entry, entry->info.endpoint);
