@@ -75,6 +75,7 @@ typedef struct {
     atomic_int running;
     atomic_int event_running;
     atomic_int force_stop;
+    int event_started;
     uint64_t start_time;
     uint64_t last_sse_ping;
     uint64_t notified_count;

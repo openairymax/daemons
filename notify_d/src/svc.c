@@ -153,7 +153,12 @@ int notify_d_start(notify_d_service_t *svc)
     if (hook_svc_listen_up() != AIRY_SUCCESS)
         AIRY_ERROR(AIRY_ERR_UNKNOWN, "failed to start hook face listener");
 
-    airy_thread_create(&svc->event_thread, notify_d_event_loop, svc);
+    if (airy_thread_create(&svc->event_thread, notify_d_event_loop, svc) != 0) {
+        svc->event_running = 0;
+        svc->running = 0;
+        return -1;
+    }
+    svc->event_started = 1;
 
     SVC_LOG_INFO("notify_d: service started (event_loop=active)");
     return AIRY_SUCCESS;
@@ -165,32 +170,13 @@ int notify_d_stop(notify_d_service_t *svc, int force)
         AIRY_ERROR(AIRY_EINVAL, "svc is NULL");
     }
 
-    if (!force) {
-        airy_mtx_lock(&svc->lock);
-        svc->running = 0;
-        svc->event_running = 0;
-        airy_mtx_unlock(&svc->lock);
-
-        airy_thread_join(svc->event_thread, NULL);
-
-        airy_mtx_lock(&svc->lock);
-    } else {
-        airy_mtx_lock(&svc->lock);
-        svc->running = 0;
-        svc->event_running = 0;
-        svc->force_stop = 1;
-    }
-
-    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++) {
-        if (force && svc->clients[i].active && svc->clients[i].fd != AIRY_INVALID_SOCKET) {
-            airy_sock_close(svc->clients[i].fd);
-            ntf_slot_put(&svc->clients[i]);
-        }
-    }
-
+    airy_mtx_lock(&svc->lock);
+    int had_event = svc->event_started;
+    svc->event_started = 0;
+    svc->running = 0;
+    svc->event_running = 0;
     if (force)
-        notify_d_drain(svc);
-
+        svc->force_stop = 1;
     airy_mtx_unlock(&svc->lock);
 
     if (svc->server_fd != AIRY_INVALID_SOCKET) {
@@ -198,6 +184,21 @@ int notify_d_stop(notify_d_service_t *svc, int force)
         svc->server_fd = AIRY_INVALID_SOCKET;
     }
     hook_svc_listen_down();
+
+    if (had_event)
+        airy_thread_join(svc->event_thread, NULL);
+
+    airy_mtx_lock(&svc->lock);
+    if (force) {
+        for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++) {
+            if (svc->clients[i].active && svc->clients[i].fd != AIRY_INVALID_SOCKET) {
+                airy_sock_close(svc->clients[i].fd);
+                ntf_slot_put(&svc->clients[i]);
+            }
+        }
+        notify_d_drain(svc);
+    }
+    airy_mtx_unlock(&svc->lock);
 
 #ifndef _WIN32
     if (force && g_listened) {
