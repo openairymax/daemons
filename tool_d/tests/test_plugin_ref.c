@@ -17,10 +17,11 @@
 static int g_stopped;
 static int g_destroyed;
 
-static void stop_cb(void *user_data)
+static int stop_cb(void *user_data)
 {
     (void)user_data;
     g_stopped++;
+    return 0;
 }
 
 static void destroy_cb(void *user_data)
