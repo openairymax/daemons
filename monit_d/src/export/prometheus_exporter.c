@@ -54,6 +54,8 @@ static const char *REQUIRED_METRICS[][5] = {
 
 static char g_module_name[UM_MODULE_NAME_LEN] = "monit_d";
 static int g_initialized = 0;
+static double g_req_sum[REQUIRED_METRICS_COUNT];
+static airy_mtx_t g_req_lock;
 static uint64_t g_scrape_count = 0;
 static uint64_t g_scrape_errors = 0;
 
@@ -270,9 +272,6 @@ int prom_req(const char *name)
 
 /* 直方图同步基线：obs 侧累计的是观测值总和，这里按增量喂给 um_observe，
  * 使 _sum 等于累计总和且 _count 等于观测次数。 */
-static double g_req_sum[REQUIRED_METRICS_COUNT];
-static airy_mtx_t g_req_lock;
-
 void prom_req_sync(const char *name, double value)
 {
     const char *type = NULL;
