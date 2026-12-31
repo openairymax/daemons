@@ -332,9 +332,14 @@ static void apply_ready_line(sup_ctx_t *ctx, const char *key, const char *val)
     int i = sup_proc_find(ctx, key + pl);
     if (i < 0)
         return; /* 未登记的 ready 声明拒绝（fail-closed） */
-    long sec = env_long(val, 0);
-    if (sec > 0)
-        ctx->procs[i].ready_ms = (long long)sec * 1000;
+    char *end = NULL;
+    long sec = (val && *val) ? strtol(val, &end, 10) : 0;
+    if (!val || !*val || end == val || (end && *end != '\0') || sec <= 0) {
+        sup_log("WARN", "%s ready declaration invalid: '%s'", key + pl,
+                val ? val : "(null)");
+        return;
+    }
+    ctx->procs[i].ready_ms = (long long)sec * 1000;
 }
 
 /* 内置缺省表：仅 profile.env 无 launch 段时兜底（升级兼容） */

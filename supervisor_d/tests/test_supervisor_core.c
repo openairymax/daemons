@@ -337,6 +337,8 @@ static int t_decl_overrides(void)
     fputs("AIRYRT_LAUNCH_MEM_llama_server=3G\n", f);
     fputs("AIRYRT_LAUNCH_MEM_gateway_d=640K\n", f);
     fputs("AIRYRT_LAUNCH_MEM_ghost_d=1G\n", f);
+    fputs("AIRYRT_LAUNCH_READY_llama_server=600\n", f);
+    fputs("AIRYRT_LAUNCH_READY_gateway_d=abc\n", f);
     fclose(f);
 
     setenv("AIRY_HOME", g_dir, 1);
@@ -359,6 +361,8 @@ static int t_decl_overrides(void)
     TEST_ASSERT(strcmp(ctx.procs[gi].bin, defbin) == 0, "default bin kept");
     TEST_ASSERT(ctx.procs[li].need == 3LL * 1024 * 1024 * 1024, "mem G");
     TEST_ASSERT(ctx.procs[gi].need == 640LL * 1024, "mem K");
+    TEST_ASSERT(ctx.procs[li].ready_ms == 600000LL, "ready seconds");
+    TEST_ASSERT(ctx.procs[gi].ready_ms == 0, "invalid ready kept default");
     TEST_ASSERT(sup_proc_find(&ctx, "ghost_d") == -1, "ghost mem registered");
 
     env_clear();
