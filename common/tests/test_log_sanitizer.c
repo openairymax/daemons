@@ -69,7 +69,7 @@ static void test_sanitize_api_key(void)
     printf("  [05] sanitize api_key in message\n");
     log_sanitizer_init(16);
     char buffer[256];
-    const char *msg = "Request with api_key=sk-abc123def456";
+    const char *msg = "Request with api_key=sk-abc123def456"; // gitleaks:allow
     int len = log_sanitize(msg, buffer, sizeof(buffer));
     TEST_ASSERT(len > 0, "sanitize should succeed");
     TEST_ASSERT(strstr(buffer, "sk-abc123def456") == NULL, "api_key value should be masked");
