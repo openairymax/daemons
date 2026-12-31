@@ -253,19 +253,27 @@ int sched_service_get_task(sched_service_t *service, const char *task_id, char *
     return *out_json ? AIRY_SUCCESS : AIRY_ERR_OUT_OF_MEMORY;
 }
 
+static int sched_hook_ready(const sched_service_t *service, int has_hook)
+{
+    if (!service || !has_hook || !service->initialized)
+        return AIRY_ERR_INVALID_PARAM;
+    return AIRY_SUCCESS;
+}
+
 int sched_service_set_executor(sched_service_t *service, sched_task_executor_t executor)
 {
-    if (!service || !executor || !service->initialized)
-        return AIRY_ERR_INVALID_PARAM;
-
+    int rc = sched_hook_ready(service, executor != NULL);
+    if (rc != AIRY_SUCCESS)
+        return rc;
     service->executor = executor;
     return AIRY_SUCCESS;
 }
 
-int sched_service_set_cancel_hook(sched_service_t *service, sched_cancel_hook_t hook)
+int sched_cancel_cb(sched_service_t *service, sched_cancel_hook_t hook)
 {
-    if (!service || !hook || !service->initialized)
-        return AIRY_ERR_INVALID_PARAM;
+    int rc = sched_hook_ready(service, hook != NULL);
+    if (rc != AIRY_SUCCESS)
+        return rc;
     service->cancel_hook = hook;
     return AIRY_SUCCESS;
 }

@@ -126,20 +126,23 @@ static int disp_call_str(const char *sock, const char *method, const char *param
  * 用短固定上限，避免一个僵死 agent 把 worker 拖到传输默认超时。 */
 #define SCHED_DISP_KILL_MS 2000
 
-static void disp_terminate(const char *sock, const char *agent_id)
+static void disp_notify(const char *sock, const char *method, const char *key,
+                        const char *val, uint32_t wait_ms)
 {
     cJSON *params = cJSON_CreateObject();
-    cJSON_AddStringToObject(params, "agent_id", agent_id);
+    if (!params)
+        return;
+    cJSON_AddStringToObject(params, key, val);
     char *text = cJSON_PrintUnformatted(params);
     cJSON_Delete(params);
     if (!text)
         return;
     char *res = NULL;
-    int rc = daemon_rpc_call(sock, "terminate", text, &res, SCHED_DISP_KILL_MS);
+    int rc = daemon_rpc_call(sock, method, text, &res, wait_ms);
     AIRY_FREE(text);
     AIRY_FREE(res);
     if (rc != AIRY_SUCCESS)
-        SVC_LOG_WARN("sched dispatch: agent.terminate failed (agent=%s, rc=%d)", agent_id, rc);
+        SVC_LOG_WARN("sched dispatch: agent.%s failed (%s=%s, rc=%d)", method, key, val, rc);
 }
 
 static int sched_dispatch_task(const char *role, const char *task_description,
@@ -166,8 +169,9 @@ static int sched_dispatch_task(const char *role, const char *task_description,
     cJSON_Delete(spawn);
     AIRY_FREE(spec_str);
 
+    const int oom_rc = AIRY_ERR_OUT_OF_MEMORY;
     char *agent_id = NULL;
-    int rc = AIRY_ERR_OUT_OF_MEMORY;
+    int rc = oom_rc;
     if (spawn_str) {
         uint32_t wait = sched_disp_left(budget_ms, t0);
         rc = wait > 0 ? disp_call_str(sock, "spawn", spawn_str, "agent_id", wait, &agent_id) :
@@ -194,7 +198,7 @@ static int sched_dispatch_task(const char *role, const char *task_description,
     cJSON_Delete(invoke);
 
     char *output = NULL;
-    rc = AIRY_ERR_OUT_OF_MEMORY;
+    rc = oom_rc;
     if (invoke_str) {
         uint32_t wait = sched_disp_left(budget_ms, t0);
         rc = wait > 0 ? disp_call_str(sock, "invoke", invoke_str, "output", wait, &output) :
@@ -203,12 +207,12 @@ static int sched_dispatch_task(const char *role, const char *task_description,
     AIRY_FREE(invoke_str);
     if (rc != AIRY_SUCCESS) {
         /* invoke 失败/超时同样回收 agent 进程，否则超时路径会留下孤儿进程。 */
-        disp_terminate(sock, agent_id);
+        disp_notify(sock, "terminate", "agent_id", agent_id, SCHED_DISP_KILL_MS);
         AIRY_FREE(agent_id);
         return rc;
     }
 
-    disp_terminate(sock, agent_id);
+    disp_notify(sock, "terminate", "agent_id", agent_id, SCHED_DISP_KILL_MS);
     out_result->agent_id = agent_id;
     out_result->output = output;
     SVC_LOG_INFO("sched dispatch: role=%s agent=%s dispatched (output_len=%zu)", role, agent_id,
@@ -253,17 +257,6 @@ int sched_dispatch_cancel(const char *request_id)
         return AIRY_ERR_INVALID_PARAM;
     char sock[AIRY_PATH_MAX];
     agent_socket(sock, sizeof(sock));
-    cJSON *params = cJSON_CreateObject();
-    if (!params)
-        return AIRY_ERR_OUT_OF_MEMORY;
-    cJSON_AddStringToObject(params, "request_id", request_id);
-    char *text = cJSON_PrintUnformatted(params);
-    cJSON_Delete(params);
-    if (!text)
-        return AIRY_ERR_OUT_OF_MEMORY;
-    char *res = NULL;
-    int rc = daemon_rpc_call(sock, "cancel", text, &res, SCHED_DISP_KILL_MS);
-    AIRY_FREE(text);
-    AIRY_FREE(res);
-    return rc;
+    disp_notify(sock, "cancel", "request_id", request_id, SCHED_DISP_KILL_MS);
+    return AIRY_SUCCESS;
 }

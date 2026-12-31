@@ -272,7 +272,7 @@ int sched_service_set_executor(sched_service_t *service, sched_task_executor_t e
 
 /* Inject the cancellation down-probe callback (required for DAG cancel to
  * reach in-flight agents). */
-int sched_service_set_cancel_hook(sched_service_t *service, sched_cancel_hook_t hook);
+int sched_cancel_cb(sched_service_t *service, sched_cancel_hook_t hook);
 
 /**
  * @brief Start the task-queue worker threads (consume the pending queue and execute).

@@ -80,7 +80,7 @@ int test_dag_cancel(void)
     g_cancel_count = 0;
     g_fail_goal = NULL;
     g_block = 1;
-    sched_service_set_cancel_hook(svc, test_cancel_hook);
+    sched_cancel_cb(svc, test_cancel_hook);
 
     const char *dag_json = "{\"name\":\"cancel\",\"nodes\":["
                            "{\"id\":\"A\",\"goal\":\"block-A\",\"depends\":[]},"
