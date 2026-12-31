@@ -78,6 +78,21 @@ static void test_null_name_rejected(void)
     printf("    PASSED\n");
 }
 
+static void test_format_truncates_safely(void)
+{
+    printf("  test_format_truncates_safely...\n");
+    char long_name[300];
+    memset(long_name, 'a', sizeof(long_name) - 1);
+    long_name[sizeof(long_name) - 1] = '\0';
+    assert(obs_rpc_record(long_name, 1.0, NULL, OBS_GAUGE) == 0);
+    char small[128];
+    int rc = obs_rpc_format(small, sizeof(small));
+    assert(rc == -2);
+    assert(small[sizeof(small) - 1] == '\0');
+    assert(strlen(small) < sizeof(small));
+    printf("    PASSED\n");
+}
+
 static int fake_trace_cb(char *buffer, size_t buffer_size)
 {
     int n = snprintf(buffer, buffer_size,
@@ -341,6 +356,7 @@ int main(void)
     test_counter_accumulate();
     test_gauge_overwrite();
     test_null_name_rejected();
+    test_format_truncates_safely();
     test_status_and_traces();
     test_probes_and_errors();
 #ifndef _WIN32

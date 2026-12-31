@@ -186,24 +186,36 @@ int obs_rpc_format(char *buffer, size_t buffer_size)
     if (!buffer || buffer_size < 128)
         return AIRY_EINVAL;
 
-    int off = 0;
+    size_t off = 0;
+    int rc = 0;
+    buffer[0] = '\0';
     airy_mtx_lock(&g_obs_lock);
-    for (size_t i = 0; i < g_obs_metric_count && off < (int)(buffer_size - 256); i++) {
+    for (size_t i = 0; i < g_obs_metric_count; i++) {
         obs_metric_t *m = &g_obs_metrics[i];
         if (!m->name || prom_req(m->name))
             continue;
         const char *type_str = m->type == OBS_COUNTER ? "counter" : "gauge";
-        int added = snprintf(buffer + off, buffer_size - (size_t)off,
+        size_t remain = buffer_size - off;
+        int added = snprintf(buffer + off, remain,
                              "# HELP %s %s\n"
                              "# TYPE %s %s\n"
                              "%s %.6f %llu\n",
                              m->name, m->help ? m->help : m->name, m->name, type_str, m->name,
                              m->value, (unsigned long long)(m->updated_at * 1000));
-        if (added > 0)
-            off += added;
+        if (added < 0) {
+            buffer[off] = '\0';
+            rc = -1;
+            break;
+        }
+        if ((size_t)added >= remain) {
+            buffer[buffer_size - 1] = '\0';
+            rc = -2;
+            break;
+        }
+        off += (size_t)added;
     }
     airy_mtx_unlock(&g_obs_lock);
-    return off;
+    return rc < 0 ? rc : (int)off;
 }
 
 size_t obs_rpc_metric_count(void)
@@ -228,7 +240,7 @@ int obs_rpc_handle_http(const char *request, size_t request_len, char **response
     obs_sync_self();
     int dyn_len = obs_rpc_format(dyn, OBS_HTTP_BUF);
     if (dyn_len < 0)
-        dyn_len = 0;
+        dyn_len = (int)strnlen(dyn, OBS_HTTP_BUF);
 
     /* unified-metrics 注册表文本经 exporter 渲染（保留其 scrape 统计）。 */
     char *um_resp = NULL;
