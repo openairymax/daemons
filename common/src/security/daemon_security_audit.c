@@ -32,6 +32,30 @@
 #include <unistd.h>
 #endif
 
+static void aud_esc(const char *src, char *dst, size_t cap)
+{
+    size_t j = 0;
+    if (!src || cap == 0)
+        return;
+    for (size_t i = 0; src[i] && j + 2 < cap; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '\n' || c == '\r' || c == '\t') {
+            if (j + 3 >= cap)
+                break;
+            dst[j++] = '\\';
+            dst[j++] = c == '\n' ? 'n' : (c == '\r' ? 'r' : 't');
+        } else if (c == '"' || c == '\\') {
+            if (j + 3 >= cap)
+                break;
+            dst[j++] = '\\';
+            dst[j++] = (char)c;
+        } else if (c >= 0x20) {
+            dst[j++] = (char)c;
+        }
+    }
+    dst[j] = '\0';
+}
+
 int daemon_audit_log_event(const char *service_name, const char *operation, const char *resource,
                            int result, const char *agent_id)
 {
@@ -56,11 +80,15 @@ int daemon_audit_log_event(const char *service_name, const char *operation, cons
 
     const char *result_str = (result == 0) ? "SUCCESS" : "FAILED";
     char log_msg[MAX_AUDIT_LOG_SIZE];
+    char e_svc[128], e_op[128], e_res[256], e_agent[128];
+    aud_esc(service_name, e_svc, sizeof(e_svc));
+    aud_esc(operation, e_op, sizeof(e_op));
+    aud_esc(resource ? resource : "N/A", e_res, sizeof(e_res));
+    aud_esc(agent_id ? agent_id : "system", e_agent, sizeof(e_agent));
 
     snprintf(log_msg, sizeof(log_msg),
              "[%s] [%s] service=%s operation=%s resource=%s agent=%s result=%s\n", timestamp,
-             result_str, service_name, operation, resource ? resource : "N/A",
-             agent_id ? agent_id : "system", result_str);
+             result_str, e_svc, e_op, e_res, e_agent, result_str);
 
     if (g_security_ctx.audit_fp) {
         /* A-3：写前按「当前字节 + 本条字节」判限，超限先轮转再写，
@@ -95,12 +123,9 @@ int daemon_audit_log_event(const char *service_name, const char *operation, cons
         }
         return AIRY_OK;
     }
-    /* audit_fp 打开失败时按既有设计降级到 SVC_LOG（非静默）。 */
+    /* 审计流未打开时不得静默返回成功，否则合规事件丢失无感知。 */
     airy_mtx_unlock(&g_security_mutex);
-    if (result == 0) {
-        SVC_LOG_INFO("[AUDIT] %s", log_msg);
-    } else {
-        SVC_LOG_WARN("[AUDIT] %s", log_msg);
-    }
-    return AIRY_OK;
+    SVC_LOG_ERROR("[AUDIT] stream unavailable service=%s operation=%s result=%s", e_svc, e_op,
+                  result_str);
+    return AIRY_ERR_IO;
 }

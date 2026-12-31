@@ -254,6 +254,9 @@ static void test_audit_log_event(void)
     ret = daemon_audit_log_event("llm_d", "query_failed", "/llm/gpt-4", -1, "agent_002");
     ASSERT(ret == 0, "audit failure event should succeed");
 
+    ret = daemon_audit_log_event("svc", "inj\nop", "/r", 0, "a\nb");
+    ASSERT(ret == 0, "audit event with control chars should succeed");
+
     daemon_security_shutdown();
 
     /* 审计事件必须真实落盘到隔离安装根，而不是只返回成功码 */
@@ -261,6 +264,8 @@ static void test_audit_log_event(void)
     t_audit_path(audit, sizeof(audit));
     ASSERT(t_file_has(audit, "operation=query_failed"),
            "audit log must contain the failure event on disk");
+    ASSERT(t_file_has(audit, "operation=inj\\nop") && t_file_has(audit, "agent=a\\nb"),
+           "audit fields must escape line breaks");
     PASS();
 }
 
