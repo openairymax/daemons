@@ -354,9 +354,7 @@ static int shell_cwd_ready(const char *cwd, char *buf, size_t cap)
 
 int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
-    CJSON_PARSE_GUARD(root, params_json, {
-        return btool_fail(res, AIRY_ERR_PARSE_ERROR, "Invalid params JSON");
-    });
+    BT_JSON_GUARD(root, params_json, res);
     cJSON *cmd = cJSON_GetObjectItem(root, "command");
     if (!cJSON_IsString(cmd) || !cmd->valuestring || !cmd->valuestring[0])
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing string parameter: command");

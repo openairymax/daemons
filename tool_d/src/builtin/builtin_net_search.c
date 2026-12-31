@@ -238,9 +238,7 @@ static int search_run(const char *query, int max_results, uint64_t deadline, cha
 
 int web_search_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
-    CJSON_PARSE_GUARD(root, params_json, {
-        return btool_fail(res, AIRY_ERR_PARSE_ERROR, "Invalid params JSON");
-    });
+    BT_JSON_GUARD(root, params_json, res);
     cJSON *q = cJSON_GetObjectItem(root, "query");
     if (!cJSON_IsString(q) || !q->valuestring || !q->valuestring[0])
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing string parameter: query");

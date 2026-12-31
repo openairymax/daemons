@@ -113,9 +113,7 @@ static int git_args_valid(const cJSON *args, int n)
 
 int git_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
-    CJSON_PARSE_GUARD(root, params_json, {
-        return btool_fail(res, AIRY_ERR_PARSE_ERROR, "Invalid params JSON");
-    });
+    BT_JSON_GUARD(root, params_json, res);
     cJSON *args = cJSON_GetObjectItem(root, "command_args");
     if (!cJSON_IsArray(args) || cJSON_GetArraySize(args) < 1)
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing array parameter: command_args");
@@ -165,9 +163,7 @@ int git_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *r
 
 int git_diff_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
-    CJSON_PARSE_GUARD(root, params_json, {
-        return btool_fail(res, AIRY_ERR_PARSE_ERROR, "Invalid params JSON");
-    });
+    BT_JSON_GUARD(root, params_json, res);
     cJSON *staged = cJSON_GetObjectItem(root, "staged");
     const char *path_str = builtin_str_opt(root, "path", NULL);
     int use_staged = cJSON_IsTrue(staged) ? 1 : 0;
@@ -199,9 +195,7 @@ int git_diff_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *r
 
 int git_apply_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
-    CJSON_PARSE_GUARD(root, params_json, {
-        return btool_fail(res, AIRY_ERR_PARSE_ERROR, "Invalid params JSON");
-    });
+    BT_JSON_GUARD(root, params_json, res);
     cJSON *patch = cJSON_GetObjectItem(root, "patch");
     if (!cJSON_IsString(patch) || !patch->valuestring)
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing string parameter: patch");

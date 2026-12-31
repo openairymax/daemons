@@ -190,9 +190,7 @@ static int glob_split_pattern(const char *pattern, const char *segs[64], tool_re
 
 int fs_glob_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
-    CJSON_PARSE_GUARD(root, params_json, {
-        return btool_fail(res, AIRY_ERR_PARSE_ERROR, "Invalid params JSON");
-    });
+    BT_JSON_GUARD(root, params_json, res);
     const char *pattern = NULL;
     if (builtin_str_param(root, "pattern", &pattern, res) != AIRY_OK)
         return AIRY_ERR_INVALID_PARAM;
