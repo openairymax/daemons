@@ -37,6 +37,9 @@ extern _Atomic int g_block;
 extern _Atomic int g_concurrent_now;
 extern _Atomic int g_concurrent_max;
 extern _Atomic unsigned g_last_timeout_ms;
+extern _Atomic int g_cancel_count;
+extern char g_cancel_ids[4][64];
+int test_cancel_hook(const char *request_id);
 
 /* ---- 共享辅助函数（定义于 test_dag.c） ---- */
 void exec_log_reset(void);

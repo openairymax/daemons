@@ -70,31 +70,56 @@ int test_dag_cancel(void)
 {
     printf("=== test_dag_cancel ===\n");
 
-    sched_service_t *svc = make_service();
+    sched_service_t *svc = make_service_graded(true, 2);
     if (!svc) {
         printf("  FAILED: service create\n");
         return 1;
     }
     exec_log_reset();
+    g_cancel_count = 0;
     g_fail_goal = NULL;
     g_block = 1;
+    sched_service_set_cancel_hook(svc, test_cancel_hook);
 
     const char *dag_json = "{\"name\":\"cancel\",\"nodes\":["
                            "{\"id\":\"A\",\"goal\":\"block-A\",\"depends\":[]},"
-                           "{\"id\":\"B\",\"goal\":\"never-B\",\"depends\":[\"A\"]}"
+                           "{\"id\":\"B\",\"goal\":\"block-B\",\"depends\":[]}"
                            "]}";
     char *dag_id = NULL;
     int ret = sched_service_submit_dag(svc, dag_json, &dag_id);
     if (ret != AIRY_SUCCESS || !dag_id) {
         printf("  FAILED: submit rc=%d\n", ret);
+        g_block = 0;
         sched_service_destroy(svc);
         return 1;
     }
 
-    TEST_SLEEP_MS(200);
+    /* Both dependency-free nodes must be RUNNING before cancel so the test
+     * covers propagation to in-flight agents (B6-08), not just pending ones. */
+    int waited = 0;
+    while (g_exec_count < 2 && waited < 2000) {
+        TEST_SLEEP_MS(20);
+        waited += 20;
+    }
+    if (g_exec_count < 2) {
+        printf("  FAILED: only %zu nodes started (expect 2 RUNNING)\n", g_exec_count);
+        g_block = 0;
+        AIRY_FREE(dag_id);
+        sched_service_destroy(svc);
+        return 1;
+    }
     ret = sched_service_cancel_dag(svc, dag_id);
     if (ret != AIRY_SUCCESS) {
         printf("  FAILED: cancel_dag rc=%d\n", ret);
+        g_block = 0;
+        AIRY_FREE(dag_id);
+        sched_service_destroy(svc);
+        return 1;
+    }
+    if (g_cancel_count != 2 || !strstr(g_cancel_ids[0], "/A") ||
+        !strstr(g_cancel_ids[1], "/B")) {
+        printf("  FAILED: cancel probe count=%d ids=[%s][%s] (expect 2: /A,/B)\n",
+               (int)g_cancel_count, g_cancel_ids[0], g_cancel_ids[1]);
         g_block = 0;
         AIRY_FREE(dag_id);
         sched_service_destroy(svc);
@@ -122,15 +147,17 @@ int test_dag_cancel(void)
         return 1;
     }
     const char *a_node = strstr(json, "\"goal\":\"block-A\"");
-    if (a_node == NULL || strstr(a_node, "\"status\":\"canceled\"") == NULL) {
-        printf("  FAILED: running node A not normalized to canceled\n");
+    const char *b_node = strstr(json, "\"goal\":\"block-B\"");
+    if (a_node == NULL || strstr(a_node, "\"status\":\"canceled\"") == NULL ||
+        b_node == NULL || strstr(b_node, "\"status\":\"canceled\"") == NULL) {
+        printf("  FAILED: running nodes A/B not normalized to canceled\n");
         AIRY_FREE(json);
         AIRY_FREE(dag_id);
         sched_service_destroy(svc);
         return 1;
     }
-    if (strstr(json, "done[block-A]") != NULL) {
-        printf("  FAILED: canceled node A output not discarded\n");
+    if (strstr(json, "done[block-") != NULL) {
+        printf("  FAILED: canceled node output not discarded\n");
         AIRY_FREE(json);
         AIRY_FREE(dag_id);
         sched_service_destroy(svc);
@@ -138,7 +165,7 @@ int test_dag_cancel(void)
     }
     AIRY_FREE(json);
 
-    printf("  PASSED (dag canceled while node running; node A normalized to canceled)\n\n");
+    printf("  PASSED (dag canceled with 2 RUNNING nodes; both canceled, cancel probes sent)\n\n");
     AIRY_FREE(dag_id);
     sched_service_destroy(svc);
     return 0;

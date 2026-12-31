@@ -36,6 +36,16 @@ _Atomic int g_block;
 _Atomic int g_concurrent_now;
 _Atomic int g_concurrent_max;
 _Atomic unsigned g_last_timeout_ms;
+_Atomic int g_cancel_count;
+char g_cancel_ids[4][64];
+
+int test_cancel_hook(const char *request_id)
+{
+    int i = atomic_fetch_add(&g_cancel_count, 1);
+    if (i >= 0 && i < 4)
+        snprintf(g_cancel_ids[i], sizeof(g_cancel_ids[0]), "%s", request_id ? request_id : "");
+    return 0;
+}
 
 static void exec_log_push(const char *role, const char *goal)
 {

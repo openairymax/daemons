@@ -255,22 +255,29 @@ int sched_service_cancel_dag(sched_service_t *service, const char *dag_id)
     dag->status = SCHED_DAG_STATUS_CANCELED;
     dag->finished_at_ms = airy_time_wall_ms();
     size_t canceled_nodes = 0, running_nodes = 0;
+    char reqs[SCHED_DAG_MAX_NODES][SCHED_DAG_REQ_MAX];
     for (size_t j = 0; j < dag->node_count; j++) {
         sched_dag_node_t *node = dag->nodes[j];
-        if (node->status == SCHED_DAG_NODE_PENDING || node->status == SCHED_DAG_NODE_READY) {
-            node->status = SCHED_DAG_NODE_CANCELED;
-            node->finished_at_ms = airy_time_wall_ms();
-            node->error = AIRY_STRDUP("canceled by user");
-            canceled_nodes++;
-        } else if (node->status == SCHED_DAG_NODE_RUNNING) {
-            running_nodes++;
-        }
+        if (node->status != SCHED_DAG_NODE_PENDING && node->status != SCHED_DAG_NODE_READY &&
+            node->status != SCHED_DAG_NODE_RUNNING)
+            continue;
+        if (node->status == SCHED_DAG_NODE_RUNNING)
+            sched_dag_req_id(dag, node, reqs[running_nodes++], SCHED_DAG_REQ_MAX);
+        node->status = SCHED_DAG_NODE_CANCELED;
+        node->finished_at_ms = airy_time_wall_ms();
+        AIRY_FREE(node->error);
+        node->error = AIRY_STRDUP("canceled by user");
+        canceled_nodes++;
     }
+    sched_cancel_hook_t hook = service->cancel_hook;
     airy_cond_broadcast(&service->dag_cond);
     airy_mtx_unlock(&service->lock);
 
-    SVC_LOG_INFO("DAG canceled: %s (%zu nodes canceled, %zu still running — "
-                 "outputs will be discarded on completion)",
+    /* Down-probe outside the lock: propagates cancel to each in-flight agent
+     * (bounded agent.cancel, child SIGTERM->SIGKILL on deadline). */
+    for (size_t i = 0; hook && i < running_nodes; i++)
+        (void)hook(reqs[i]);
+    SVC_LOG_INFO("DAG canceled: %s (%zu nodes canceled, %zu running aborted)",
                  dag_id, canceled_nodes, running_nodes);
     return AIRY_SUCCESS;
 }
