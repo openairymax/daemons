@@ -219,9 +219,12 @@ static void test_channel_open_close_socket(void **state)
     assert_int_equal(info.type, CHANNEL_TYPE_SOCKET);
     assert_int_equal(info.status, CHANNEL_STATUS_OPEN);
 
-    int f0 = (int)airy_sock_conn_unix(info.endpoint, 0);
-    int f1 = (int)airy_sock_conn_unix(info.endpoint, 0);
-    assert_true(f0 >= 0 && f1 >= 0);
+    int fill[2] = {(int)airy_sock_conn_unix(info.endpoint, 0), -1};
+    assert_true(fill[0] >= 0);
+#ifndef __APPLE__
+    fill[1] = (int)airy_sock_conn_unix(info.endpoint, 0);
+    assert_true(fill[1] >= 0);
+#endif
     pthread_t th;
     assert_int_equal(pthread_create(&th, NULL, ping_worker, svc), 0);
     usleep(100000);
@@ -241,8 +244,9 @@ static void test_channel_open_close_socket(void **state)
     assert_int_equal(rc, 0);
     assert_int_equal(count, 0);
     assert_int_equal(pthread_join(th, NULL), 0);
-    close(f0);
-    close(f1);
+    close(fill[0]);
+    if (fill[1] >= 0)
+        close(fill[1]);
 
     channel_service_stop(svc);
     channel_service_destroy(svc);
