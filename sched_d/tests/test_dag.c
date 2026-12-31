@@ -54,9 +54,10 @@ void exec_log_reset(void)
 }
 
 int fake_executor(const char *agent_id, const char *task_description, const char *workspace_dir,
-                  uint32_t timeout_ms, char **out_output)
+                  const char *request_id, uint32_t timeout_ms, char **out_output)
 {
     (void)workspace_dir;
+    (void)request_id;
     g_last_timeout_ms = timeout_ms;
     exec_log_push(agent_id ? agent_id : "?", task_description ? task_description : "");
 
@@ -248,9 +249,11 @@ int get_dag_status_str(sched_service_t *svc, const char *dag_id, char *out, size
  *     concurrently via the thread pool)
  */
 int parallel_executor(const char *agent_id, const char *task_description,
-                      const char *workspace_dir, uint32_t timeout_ms, char **out_output)
+                      const char *workspace_dir, const char *request_id, uint32_t timeout_ms,
+                      char **out_output)
 {
     (void)workspace_dir;
+    (void)request_id;
     (void)timeout_ms;
     exec_log_push(agent_id ? agent_id : "?", task_description ? task_description : "");
     int now = ++g_concurrent_now;

@@ -34,8 +34,8 @@ typedef struct {
 } sched_dispatch_result_t;
 static int sched_dispatch_enabled(void);
 static int sched_dispatch_task(const char *role, const char *task_description,
-                               const char *workspace_dir, uint32_t budget_ms,
-                               sched_dispatch_result_t *out_result);
+                               const char *workspace_dir, const char *request_id,
+                               uint32_t budget_ms, sched_dispatch_result_t *out_result);
 
 static int sched_dispatch_enabled(void)
 {
@@ -143,8 +143,8 @@ static void disp_terminate(const char *sock, const char *agent_id)
 }
 
 static int sched_dispatch_task(const char *role, const char *task_description,
-                               const char *workspace_dir, uint32_t budget_ms,
-                               sched_dispatch_result_t *out_result)
+                               const char *workspace_dir, const char *request_id,
+                               uint32_t budget_ms, sched_dispatch_result_t *out_result)
 {
     if (!role || !out_result)
         return AIRY_ERR_INVALID_PARAM;
@@ -187,6 +187,9 @@ static int sched_dispatch_task(const char *role, const char *task_description,
     cJSON_AddStringToObject(invoke, "input", task_description ? task_description : "");
     if (workspace_dir && workspace_dir[0])
         cJSON_AddStringToObject(invoke, "workspace_dir", workspace_dir);
+    /* Register the invoke under the scheduler's request id for agent.cancel. */
+    if (request_id && request_id[0])
+        cJSON_AddStringToObject(invoke, "request_id", request_id);
     char *invoke_str = cJSON_PrintUnformatted(invoke);
     cJSON_Delete(invoke);
 
@@ -220,7 +223,8 @@ static int sched_dispatch_task(const char *role, const char *task_description,
  * selected role).
  */
 int sched_dispatch_executor(const char *agent_id, const char *task_description,
-                            const char *workspace_dir, uint32_t timeout_ms, char **out_output)
+                            const char *workspace_dir, const char *request_id,
+                            uint32_t timeout_ms, char **out_output)
 {
 
     if (!sched_dispatch_enabled()) {
@@ -229,8 +233,8 @@ int sched_dispatch_executor(const char *agent_id, const char *task_description,
     }
 
     sched_dispatch_result_t dispatch = {0};
-    int dret = sched_dispatch_task(agent_id, task_description, workspace_dir, timeout_ms,
-                                   &dispatch);
+    int dret = sched_dispatch_task(agent_id, task_description, workspace_dir, request_id,
+                                   timeout_ms, &dispatch);
     if (dret != AIRY_SUCCESS || !dispatch.output || !dispatch.agent_id) {
         AIRY_FREE(dispatch.agent_id);
         AIRY_FREE(dispatch.output);
@@ -239,4 +243,27 @@ int sched_dispatch_executor(const char *agent_id, const char *task_description,
     *out_output = dispatch.output;
     AIRY_FREE(dispatch.agent_id);
     return AIRY_SUCCESS;
+}
+
+/* Cancellation down-probe (B6-08): forward DAG cancel to agent.cancel, which
+ * kills the child (SIGTERM group, SIGKILL on deadline). */
+int sched_dispatch_cancel(const char *request_id)
+{
+    if (!request_id || !request_id[0])
+        return AIRY_ERR_INVALID_PARAM;
+    char sock[AIRY_PATH_MAX];
+    agent_socket(sock, sizeof(sock));
+    cJSON *params = cJSON_CreateObject();
+    if (!params)
+        return AIRY_ERR_OUT_OF_MEMORY;
+    cJSON_AddStringToObject(params, "request_id", request_id);
+    char *text = cJSON_PrintUnformatted(params);
+    cJSON_Delete(params);
+    if (!text)
+        return AIRY_ERR_OUT_OF_MEMORY;
+    char *res = NULL;
+    int rc = daemon_rpc_call(sock, "cancel", text, &res, SCHED_DISP_KILL_MS);
+    AIRY_FREE(text);
+    AIRY_FREE(res);
+    return rc;
 }

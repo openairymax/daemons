@@ -117,6 +117,7 @@ int svc_activate(daemon_event_driver_t *driver, daemon_bootstrap_sd_t *bsd)
 {
     (void)bsd;
     sched_service_set_executor(g_service, sched_dispatch_executor);
+    sched_service_set_cancel_hook(g_service, sched_dispatch_cancel);
     if (sched_service_start_workers(g_service) != AIRY_SUCCESS) {
         SVC_LOG_ERROR("Failed to start scheduler worker thread");
         return -1;

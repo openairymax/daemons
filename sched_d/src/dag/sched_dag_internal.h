@@ -18,6 +18,14 @@
 
 #include "service/sched_service_types.h"
 #include <cjson/cJSON.h>
+#include <stdio.h>
+/* Node invoke id, graph-namespaced (fits agent_d request_id[64]); B6-08. */
+#define SCHED_DAG_REQ_MAX 64
+static inline void sched_dag_req_id(const sched_dag_t *dag, const sched_dag_node_t *node,
+                                    char *buf, size_t cap)
+{
+    snprintf(buf, cap, "%s/%s", dag->dag_id, node->id);
+}
 
 /* Total bytes of upstream product a downstream node may receive in addition
  * to its own goal. Split equally across its direct dependencies, so one huge

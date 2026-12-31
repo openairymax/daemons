@@ -73,8 +73,10 @@ static void sched_dag_batch_worker(void *arg)
     const uint64_t t0 = airy_time_wall_ms();
     if (item->agent_id && svc->executor)
         (void)sched_busy(svc, item->agent_id);
+    char req_id[SCHED_DAG_REQ_MAX];
+    sched_dag_req_id(item->dag, node, req_id, sizeof(req_id));
     int dret = svc->executor ?
-                   svc->executor(exec_role, goal, item->dag->workspace_dir,
+                   svc->executor(exec_role, goal, item->dag->workspace_dir, req_id,
                                  dag_node_budget(item->dag, node), &output) :
                    AIRY_ERR_SVC_NOT_READY;
     if (item->agent_id && svc->executor) {
@@ -276,7 +278,9 @@ static void sched_dag_run_one(sched_service_t *svc)
     const uint64_t t0 = airy_time_wall_ms();
     if (svc->executor)
         (void)sched_busy(svc, role);
-    int dret = svc->executor ? svc->executor(role, goal, dag->workspace_dir,
+    char req_id[SCHED_DAG_REQ_MAX];
+    sched_dag_req_id(dag, node, req_id, sizeof(req_id));
+    int dret = svc->executor ? svc->executor(role, goal, dag->workspace_dir, req_id,
                                              dag_node_budget(dag, node), &output) :
                                AIRY_ERR_SVC_NOT_READY;
     if (svc->executor)

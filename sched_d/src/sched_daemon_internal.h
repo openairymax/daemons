@@ -24,7 +24,11 @@ extern sched_service_t *g_service;
 /* Task-execution callback (defined in sched_dispatch.c, injected by
  * svc.c via sched_service_set_executor) */
 int sched_dispatch_executor(const char *agent_id, const char *task_description,
-                            const char *workspace_dir, uint32_t timeout_ms, char **out_output);
+                            const char *workspace_dir, const char *request_id,
+                            uint32_t timeout_ms, char **out_output);
+
+/* Cancellation down-probe (sched_dispatch.c, injected via set_cancel_hook). */
+int sched_dispatch_cancel(const char *request_id);
 
 /* 单次派发的剩余预算（ms）。仅 sched_dispatch.c 生产路径与 P1-14 白盒用例
  * 使用；用例通过 --wrap 注入墙钟跳变，验证预算只认单调时钟。 */

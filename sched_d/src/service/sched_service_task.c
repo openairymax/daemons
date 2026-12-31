@@ -262,6 +262,14 @@ int sched_service_set_executor(sched_service_t *service, sched_task_executor_t e
     return AIRY_SUCCESS;
 }
 
+int sched_service_set_cancel_hook(sched_service_t *service, sched_cancel_hook_t hook)
+{
+    if (!service || !hook || !service->initialized)
+        return AIRY_ERR_INVALID_PARAM;
+    service->cancel_hook = hook;
+    return AIRY_SUCCESS;
+}
+
 int sched_service_cancel_task(sched_service_t *service, const char *task_id)
 {
     if (!service || !task_id || !service->initialized) {

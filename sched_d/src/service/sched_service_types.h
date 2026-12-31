@@ -105,6 +105,7 @@ struct sched_service {
     airy_mtx_t lock;
     airy_cond_t queue_cond;
     sched_task_executor_t executor;
+    sched_cancel_hook_t cancel_hook;
     volatile int worker_run;
     airy_thread_t worker_thread;
 

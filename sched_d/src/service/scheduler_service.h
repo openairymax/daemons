@@ -78,6 +78,7 @@ typedef struct {
  * @param task_description Task description (used as invoke's input)
  * @param workspace_dir Optional task workspace (runner chdir's into it; NULL
  *                      means the daemon's cwd is used)
+ * @param request_id Invoke identity ("dag_id/node_id"; NULL for plain tasks)
  * @param timeout_ms Execution budget in milliseconds (0 = transport default);
  *                   the callback must bound its dispatch by it and return
  *                   AIRY_ERR_TIMEOUT when the budget is exhausted
@@ -85,8 +86,12 @@ typedef struct {
  * @return 0 on success, non-zero on failure
  */
 typedef int (*sched_task_executor_t)(const char *agent_id, const char *task_description,
-                                     const char *workspace_dir, uint32_t timeout_ms,
-                                     char **out_output);
+                                     const char *workspace_dir, const char *request_id,
+                                     uint32_t timeout_ms, char **out_output);
+
+/* Cancellation down-probe: aborts the in-flight invoke for request_id; called
+ * without the service lock held after a DAG cancel. */
+typedef int (*sched_cancel_hook_t)(const char *request_id);
 
 
 #define AIRY_CAP_MAX_TASKS 256
@@ -264,6 +269,10 @@ int sched_service_get_task(sched_service_t *service, const char *task_id, char *
  * @return 0 on success, non-zero error code
  */
 int sched_service_set_executor(sched_service_t *service, sched_task_executor_t executor);
+
+/* Inject the cancellation down-probe callback (required for DAG cancel to
+ * reach in-flight agents). */
+int sched_service_set_cancel_hook(sched_service_t *service, sched_cancel_hook_t hook);
 
 /**
  * @brief Start the task-queue worker threads (consume the pending queue and execute).

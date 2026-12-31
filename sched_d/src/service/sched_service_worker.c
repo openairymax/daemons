@@ -136,7 +136,7 @@ static void *sched_worker_thread(void *arg)
                  * duration of the executor call; the terminal path below
                  * releases it together with the outcome feedback. */
                 (void)sched_busy(svc, selected);
-                sret = svc->executor(sel->selected_agent_id, rec->task_description, NULL,
+                sret = svc->executor(sel->selected_agent_id, rec->task_description, NULL, NULL,
                                      rec->timeout_ms, &output);
                 if (sret != AIRY_SUCCESS || !output) {
                     SVC_LOG_ERROR("sched: executor returned failure for task %s "
