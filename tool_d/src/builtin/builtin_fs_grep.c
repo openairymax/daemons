@@ -164,11 +164,23 @@ static void grep_walk(const char *base, grep_ctx_t *g, int depth)
         if (grep_skip(nm)) continue;
         char full[AIRY_PATH_MAX];
         snprintf(full, sizeof(full), "%s/%s", base, nm);
-        /* Classify via stat only: portable (MSVC dirent has no d_type) and
-         * also covers DT_UNKNOWN mounts; the same syscall applies the
-         * per-file size cap. */
+        /* Classify without following links: a symlink inside the workspace
+         * may target any host file outside the confined root, and stat()
+         * would report the target's regular-file mode so the content would
+         * be read and matched. lstat keeps symlinks out of both traversal
+         * and content reads. */
         struct stat st;
+#ifdef _WIN32
         if (stat(full, &st) != 0) continue;
+#else
+        if (lstat(full, &st) != 0) continue;
+        if (S_ISLNK(st.st_mode)) {
+            if (g->glob && !builtin_glob_seg_match(g->glob, nm)) continue;
+            if (g->count >= g->max) break;
+            (void)grep_emit(g, full, 0, "[symlink not followed]", 23);
+            continue;
+        }
+#endif
         if (S_ISDIR(st.st_mode)) {
             grep_walk(full, g, depth + 1);
             continue;

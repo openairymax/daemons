@@ -607,6 +607,43 @@ static void test_e2e_oversize_edit(tool_service_t *svc)
     remove(big);
 }
 
+/* B4-07：工作区内指向区外的符号链接不得被 fs_grep 跟随读取。 */
+static void test_e2e_grep_symlink(tool_service_t *svc)
+{
+#ifndef _WIN32
+    printf("\n[阶段 6] fs_grep 不跟随符号链接\n");
+    char secret[256];
+    char link[320];
+    snprintf(secret, sizeof(secret), "/tmp/airy_e2e_grep_secret_%d", (int)getpid());
+    FILE *f = fopen(secret, "wb");
+    TEST(f != NULL, "创建工作区外目标文件");
+    if (f) {
+        fputs("SYMLINK_SECRET_MARKER\n", f);
+        fclose(f);
+    }
+    snprintf(link, sizeof(link), "%s/passwd_link", E2E_DIR);
+    unlink(link);
+    TEST(symlink(secret, link) == 0, "创建指向工作区外的符号链接");
+
+    cJSON *p = cJSON_CreateObject();
+    int ret = -999;
+    CHECK(p != NULL);
+    cJSON_AddStringToObject(p, "pattern", "SYMLINK_SECRET_MARKER");
+    cJSON_AddStringToObject(p, "path", E2E_DIR);
+    tool_result_t *res = run_tool(svc, "fs_grep", "tool_d", p, &ret);
+    cJSON_Delete(p);
+    TEST(ret == 0 && res && res->output &&
+             strstr(res->output, "SYMLINK_SECRET_MARKER") == NULL,
+         "fs_grep 不读取符号链接目标正文");
+    if (res)
+        tool_result_free(res);
+    unlink(link);
+    unlink(secret);
+#else
+    (void)svc;
+#endif
+}
+
 int main(void)
 {
     printf("=== t9/2.4.4: 认知层→执行层端到端（tool_service_execute 完整链路）===\n\n");
@@ -640,6 +677,7 @@ int main(void)
     CHECK(svc != NULL);
 
     test_e2e_coding_crud(svc);
+    test_e2e_grep_symlink(svc);
     test_e2e_escape(svc);
     test_e2e_fail_closed(svc);
     test_e2e_not_found(svc);
