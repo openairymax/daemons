@@ -401,14 +401,27 @@ endif()
 # 均需注入——独立 gateway 模块的注入（gateway/CMakeLists.txt，PRIVATE）不会
 # 传递到本目录目标，缺失注入时版本回退缺省值，曾导致 gateway_d
 # /health 报告的版本与实际包版本不一致。
-file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../../VERSION" GATEWAY_VERSION_RAW LIMIT_COUNT 1)
-string(STRIP "${GATEWAY_VERSION_RAW}" GATEWAY_VERSION_RAW)
-if(GATEWAY_VERSION_RAW)
-    target_compile_definitions(airy_gateway_service PRIVATE GATEWAY_VERSION="${GATEWAY_VERSION_RAW}")
-    if(TARGET gateway_lib_obj)
-        target_compile_definitions(gateway_lib_obj PUBLIC GATEWAY_VERSION="${GATEWAY_VERSION_RAW}")
+# 伞仓布局为 ../../VERSION，CI 独立检出的物化布局为 ../../agent-workload/VERSION。
+set(GATEWAY_D_VERSION_FILE "")
+foreach(_gw_d_ver_cand
+        "${AIRY_VERSION_FILE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../VERSION"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../agent-workload/VERSION")
+    if("${GATEWAY_D_VERSION_FILE}" STREQUAL "" AND NOT "${_gw_d_ver_cand}" STREQUAL ""
+       AND EXISTS "${_gw_d_ver_cand}")
+        set(GATEWAY_D_VERSION_FILE "${_gw_d_ver_cand}")
     endif()
-    target_compile_definitions(gateway_d PRIVATE GATEWAY_VERSION="${GATEWAY_VERSION_RAW}")
+endforeach()
+if(NOT "${GATEWAY_D_VERSION_FILE}" STREQUAL "")
+    file(STRINGS "${GATEWAY_D_VERSION_FILE}" GATEWAY_VERSION_RAW LIMIT_COUNT 1)
+    string(STRIP "${GATEWAY_VERSION_RAW}" GATEWAY_VERSION_RAW)
+    if(GATEWAY_VERSION_RAW)
+        target_compile_definitions(airy_gateway_service PRIVATE GATEWAY_VERSION="${GATEWAY_VERSION_RAW}")
+        if(TARGET gateway_lib_obj)
+            target_compile_definitions(gateway_lib_obj PUBLIC GATEWAY_VERSION="${GATEWAY_VERSION_RAW}")
+        endif()
+        target_compile_definitions(gateway_d PRIVATE GATEWAY_VERSION="${GATEWAY_VERSION_RAW}")
+    endif()
 endif()
 
 if(AIRY_ENABLE_PROTOCOLS)
