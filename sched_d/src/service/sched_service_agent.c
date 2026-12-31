@@ -115,6 +115,7 @@ static bool sched_refresh(sched_service_t *service, const agent_info_t *agent_in
             }
             service->agents[i]->is_available = agent_info->is_available;
             service->agents[i]->weight = sched_weight(agent_info->weight);
+            service->agent_last_seen[i] = airy_time_ms();
             sched_mac_sync_agent(service, service->agents[i]);
             return true;
         }
@@ -201,16 +202,15 @@ int sched_service_register_agent(sched_service_t *service, const agent_info_t *a
     }
 
     airy_mtx_lock(&service->lock);
+    if (sched_refresh(service, agent_info)) {
+        airy_mtx_unlock(&service->lock);
+        return 0;
+    }
     if (service->agent_count >= AIRY_CAP_MAX_AGENTS) {
         SVC_LOG_ERROR("sched_service_register_agent: max agents exceeded (count=%zu, max=%d)",
                       service->agent_count, AIRY_CAP_MAX_AGENTS);
         airy_mtx_unlock(&service->lock);
         return AIRY_ERR_OVERFLOW;
-    }
-
-    if (sched_refresh(service, agent_info)) {
-        airy_mtx_unlock(&service->lock);
-        return 0;
     }
 
     agent_info_t *new_agent = (agent_info_t *)AIRY_CALLOC(1, sizeof(agent_info_t));
@@ -248,6 +248,7 @@ int sched_service_register_agent(sched_service_t *service, const agent_info_t *a
     service->agents[service->agent_count] = new_agent;
     service->agent_inflight[service->agent_count] = 0;
     service->agent_samples[service->agent_count] = 0;
+    service->agent_last_seen[service->agent_count] = airy_time_ms();
     {
         float sw = 0.0f, ss = 0.0f;
         uint32_t sa = 0, sn = 0;
@@ -295,6 +296,7 @@ int sched_service_unregister_agent(sched_service_t *service, const char *agent_i
                 service->agents[j] = service->agents[j + 1];
                 service->agent_inflight[j] = service->agent_inflight[j + 1];
                 service->agent_samples[j] = service->agent_samples[j + 1];
+                service->agent_last_seen[j] = service->agent_last_seen[j + 1];
             }
             service->agent_count--;
             airy_mtx_unlock(&service->lock);
@@ -425,15 +427,22 @@ int sched_service_health_check(sched_service_t *service, bool *health_status)
         return AIRY_ERR_INVALID_PARAM;
     }
 
-    bool all_healthy = true;
+    airy_mtx_lock(&service->lock);
+    const uint32_t iv = service->config.health_check_interval_ms;
+    const uint64_t window = iv ? (uint64_t)iv * 3 : 15000ULL;
+    const uint64_t now = airy_time_ms();
+    bool healthy = false;
     for (size_t i = 0; i < service->agent_count; i++) {
-        if (service->agents[i]->load_factor > 0.95f) {
-            all_healthy = false;
+        const uint64_t last = service->agent_last_seen[i];
+        if (service->agents[i]->is_available && service->agents[i]->load_factor <= 0.95f &&
+            now >= last && now - last <= window) {
+            healthy = true;
             break;
         }
     }
+    airy_mtx_unlock(&service->lock);
 
-    *health_status = all_healthy && service->initialized;
+    *health_status = healthy;
     return 0;
 }
 

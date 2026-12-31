@@ -87,6 +87,7 @@ struct sched_service {
      * feedback samples that seed the exponential moving averages. */
     uint32_t agent_inflight[AIRY_CAP_MAX_AGENTS];
     uint32_t agent_samples[AIRY_CAP_MAX_AGENTS];
+    uint64_t agent_last_seen[AIRY_CAP_MAX_AGENTS];
     /* One-shot warning latch: ML_BASED requested without a wired planner
      * model degrades to WEIGHTED and logs the reason exactly once. */
     bool ml_warned;

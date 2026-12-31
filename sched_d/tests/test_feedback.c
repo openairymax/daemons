@@ -203,6 +203,60 @@ static void test_lat_select(void)
     printf("latency selection test passed\n\n");
 }
 
+static void test_hb_full(void)
+{
+    printf("=== Testing heartbeat refresh when full ===\n");
+    sched_service_t *svc = make_svc(SCHED_STRATEGY_WEIGHTED);
+    char ids[AIRY_CAP_MAX_AGENTS][16];
+    for (size_t i = 0; i < AIRY_CAP_MAX_AGENTS; i++) {
+        snprintf(ids[i], sizeof(ids[i]), "a%zu", i);
+        reg(svc, ids[i], 0.5f, 1.0f);
+    }
+    assert(svc->agent_count == AIRY_CAP_MAX_AGENTS);
+    agent_info_t again = {0};
+    again.agent_id = ids[0];
+    again.agent_name = ids[0];
+    again.is_available = true;
+    again.weight = 3.0f;
+    assert(sched_service_register_agent(svc, &again) == 0);
+    assert(svc->agent_count == AIRY_CAP_MAX_AGENTS);
+    assert(near(svc->agents[0]->weight, 3.0f));
+    agent_info_t extra = {0};
+    extra.agent_id = (char *)"overflow";
+    extra.is_available = true;
+    assert(sched_service_register_agent(svc, &extra) == AIRY_ERR_OVERFLOW);
+    sched_service_destroy(svc);
+    printf("full heartbeat test passed\n\n");
+}
+
+static void test_health_fresh(void)
+{
+    printf("=== Testing heartbeat-based health ===\n");
+    sched_service_t *svc = make_svc(SCHED_STRATEGY_WEIGHTED);
+    bool ok = true;
+    assert(sched_service_health_check(svc, &ok) == 0);
+    assert(!ok);
+    agent_info_t a = {0};
+    a.agent_id = (char *)"off";
+    a.agent_name = (char *)"off";
+    a.is_available = false;
+    a.weight = 1.0f;
+    assert(sched_service_register_agent(svc, &a) == 0);
+    assert(sched_service_health_check(svc, &ok) == 0);
+    assert(!ok);
+    a.agent_id = (char *)"on";
+    a.agent_name = (char *)"on";
+    a.is_available = true;
+    assert(sched_service_register_agent(svc, &a) == 0);
+    assert(sched_service_health_check(svc, &ok) == 0);
+    assert(ok);
+    svc->agent_last_seen[1] = 0;
+    assert(sched_service_health_check(svc, &ok) == 0);
+    assert(!ok);
+    sched_service_destroy(svc);
+    printf("health freshness test passed\n\n");
+}
+
 int main(void)
 {
     int ret = 0;
@@ -213,6 +267,8 @@ int main(void)
     test_rereg_preserves();
     test_overload_report();
     test_lat_select();
+    test_hb_full();
+    test_health_fresh();
     printf("All feedback tests passed!\n");
     return ret;
 }
