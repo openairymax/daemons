@@ -29,6 +29,7 @@
 #include <cjson/cJSON.h>
 
 #ifndef _WIN32
+#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -510,6 +511,34 @@ static void test_broadcast_long_sse_payload(void)
     notify_d_service_destroy(&g_svc);
     printf("    PASSED\n");
 }
+static void *unsub_worker(void *arg)
+{
+    (void)arg;
+    for (int i = 0; i < 5000; i++) {
+        assert(notify_d_subscribe(&g_svc, "race-topic", "agent-race") == AIRY_SUCCESS);
+        assert(notify_d_unsubscribe(&g_svc, "race-topic", "agent-race") == AIRY_SUCCESS);
+    }
+    return NULL;
+}
+
+static void test_list_unsubscribe_race(void)
+{
+    printf("  test_list_unsubscribe_race...\n");
+    assert(notify_d_service_init(&g_svc) == AIRY_SUCCESS);
+    pthread_t th;
+    assert(pthread_create(&th, NULL, unsub_worker, NULL) == 0);
+    char resp[8192];
+    for (int i = 0; i < 5000; i++) {
+        int rc = notify_d_dispatch_jsonrpc(
+            &g_svc, "{\"jsonrpc\":\"2.0\",\"method\":\"list\",\"id\":1}", resp, sizeof(resp));
+        assert(rc == NOTIFY_D_METHOD_HANDLED);
+        assert(strstr(resp, "\"topics\"") != NULL);
+    }
+    assert(pthread_join(th, NULL) == 0);
+    notify_d_service_destroy(&g_svc);
+    printf("    PASSED\n");
+}
+
 #endif
 
 int main(void)
@@ -525,6 +554,7 @@ int main(void)
     test_broadcast_long_escaped_payload();
     test_broadcast_long_ws_payload();
     test_broadcast_long_sse_payload();
+    test_list_unsubscribe_race();
 #endif
     printf("=== All tests PASSED ===\n");
     return 0;

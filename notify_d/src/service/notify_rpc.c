@@ -33,7 +33,7 @@ typedef struct {
 } ntf_method_t;
 
 typedef struct {
-    const char *names[NOTIFY_D_MAX_SUBSCRIPTIONS + NOTIFY_D_MAX_CLIENTS];
+    char *names[NOTIFY_D_MAX_SUBSCRIPTIONS + NOTIFY_D_MAX_CLIENTS];
     size_t count;
 } ntf_topics_t;
 
@@ -111,8 +111,20 @@ static void ntf_take(ntf_topics_t *t, const char *topic)
         if (strcmp(t->names[i], topic) == 0)
             return;
     }
-    if (t->count < sizeof(t->names) / sizeof(t->names[0]))
-        t->names[t->count++] = topic;
+    if (t->count < sizeof(t->names) / sizeof(t->names[0])) {
+        char *copy = AIRY_STRDUP(topic);
+        if (copy)
+            t->names[t->count++] = copy;
+    }
+}
+
+static void ntf_topics_free(ntf_topics_t *t)
+{
+    for (size_t i = 0; i < t->count; i++) {
+        AIRY_FREE(t->names[i]);
+        t->names[i] = NULL;
+    }
+    t->count = 0;
 }
 
 static void ntf_list(ntf_call_t *c)
@@ -160,6 +172,7 @@ static void ntf_list(ntf_call_t *c)
         cJSON_AddItemToArray(arr, item);
     }
     cJSON_AddItemToObject(c->result, "topics", arr);
+    ntf_topics_free(&topics);
 }
 
 static void ntf_health(ntf_call_t *c)
