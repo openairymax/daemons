@@ -19,6 +19,8 @@
 #include "multi_agent_collaboration.h"
 #include <linux/airymax/sched.h>
 
+#define SCHED_TASK_RETAIN 64
+
 /* ============================================================================
  * DAG task-graph internal structures (work-hall mechanism: node deps ->
  * topological dispatch -> status board)
@@ -91,6 +93,7 @@ struct sched_service {
 
     task_record_t *tasks[AIRY_CAP_MAX_TASKS];
     size_t task_count;
+    int worker_post;
     task_record_t *queue[AIRY_CAP_MAX_TASKS];
     size_t queue_head;
     size_t queue_tail;

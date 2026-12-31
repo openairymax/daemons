@@ -29,6 +29,7 @@ void *sched_dag_worker_thread(void *arg);
 void sched_hall_progress(const char *task_id, const char *event, int priority);
 void sched_hall_result(const char *task_id, const char *agent, const char *status,
                        uint64_t elapsed_ms, const char *output, const char *error);
+void sched_task_gc(sched_service_t *service);
 
 /* 策略评分域（sched_service_score.c）：按配置策略返回候选评分函数。 */
 typedef float (*sched_score_fn)(const sched_service_t *service,

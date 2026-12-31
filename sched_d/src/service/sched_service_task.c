@@ -73,6 +73,40 @@ void sched_hall_result(const char *task_id, const char *agent, const char *statu
     cJSON_Delete(evt);
 }
 
+void sched_task_gc(sched_service_t *service)
+{
+    if (service->worker_post)
+        return;
+    for (;;) {
+        size_t terminal = 0, oldest = service->task_count;
+        uint64_t oldest_ms = UINT64_MAX;
+        for (size_t i = 0; i < service->task_count; i++) {
+            task_record_t *r = service->tasks[i];
+            if (r->status < SCHED_TASK_STATUS_COMPLETED ||
+                r->status > SCHED_TASK_STATUS_CANCELED)
+                continue;
+            terminal++;
+            if (r->finished_at_ms < oldest_ms) {
+                oldest = i;
+                oldest_ms = r->finished_at_ms;
+            }
+        }
+        if (oldest == service->task_count ||
+            (terminal <= SCHED_TASK_RETAIN && service->task_count < AIRY_CAP_MAX_TASKS))
+            return;
+        task_record_t *old = service->tasks[oldest];
+        AIRY_FREE(old->task_id);
+        AIRY_FREE(old->task_description);
+        AIRY_FREE(old->selected_agent_id);
+        AIRY_FREE(old->output);
+        AIRY_FREE(old->error);
+        AIRY_FREE(old);
+        memmove(&service->tasks[oldest], &service->tasks[oldest + 1],
+                (service->task_count - oldest - 1) * sizeof(service->tasks[0]));
+        service->task_count--;
+    }
+}
+
 int sched_service_submit_task(sched_service_t *service, const sched_task_info_t *task_info,
                               char **out_task_id)
 {
@@ -94,6 +128,7 @@ int sched_service_submit_task(sched_service_t *service, const sched_task_info_t 
     const int use_generated = !(task_info->task_id && task_info->task_id[0]);
 
     airy_mtx_lock(&service->lock);
+    sched_task_gc(service);
     if (use_generated) {
         snprintf(id_buf, sizeof(id_buf), "task_%llu_%zu", (unsigned long long)time(NULL),
                  service->task_seq++);
@@ -111,9 +146,9 @@ int sched_service_submit_task(sched_service_t *service, const sched_task_info_t 
         (service->queue_tail + AIRY_CAP_MAX_TASKS - service->queue_head) % AIRY_CAP_MAX_TASKS;
     if (qlen >= AIRY_CAP_MAX_TASKS - 1 || service->task_count >= AIRY_CAP_MAX_TASKS) {
         airy_mtx_unlock(&service->lock);
-        SVC_LOG_ERROR("sched_service_submit_task: task queue full (task_count=%zu)",
-                      service->task_count);
-        return AIRY_ERR_OVERFLOW;
+        SVC_LOG_WARN("sched_service_submit_task: task slots full (task_count=%zu)",
+                     service->task_count);
+        return AIRY_ERR_BUSY;
     }
 
     task_record_t *rec = (task_record_t *)AIRY_CALLOC(1, sizeof(task_record_t));
@@ -277,6 +312,7 @@ int sched_service_cancel_task(sched_service_t *service, const char *task_id)
                      (int)removed,
                      (service->queue_tail + AIRY_CAP_MAX_TASKS - service->queue_head) %
                          AIRY_CAP_MAX_TASKS);
+        sched_task_gc(service);
         break;
     }
     airy_mtx_unlock(&service->lock);

@@ -8,6 +8,7 @@
  */
 
 #include "service/scheduler_service.h"
+#include "airy_memory.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -99,6 +100,38 @@ int test_register_unregister_agent()
     return 0;
 }
 
+static int test_task_gc(void)
+{
+    sched_config_t cfg = {.strategy = SCHED_STRATEGY_ROUND_ROBIN,
+                          .health_check_interval_ms = 5000,
+                          .stats_report_interval_ms = 10000};
+    sched_service_t *svc = NULL;
+    if (sched_service_create(&cfg, &svc) != 0 || !svc)
+        return 1;
+    int fail = 0;
+    for (int i = 0; i < 1000 && !fail; i++) {
+        char id[32], *out = NULL;
+        snprintf(id, sizeof(id), "slot_%d", i);
+        sched_task_info_t ti = {.task_id = id, .task_description = "recycle",
+                                .priority = TASK_PRIORITY_NORMAL};
+        fail = sched_service_submit_task(svc, &ti, &out) != AIRY_SUCCESS ||
+               sched_service_cancel_task(svc, id) != AIRY_SUCCESS;
+        AIRY_FREE(out);
+    }
+    char *json = NULL;
+    fail |= sched_service_get_task(svc, "slot_0", &json) != AIRY_ERR_NOT_FOUND;
+    AIRY_FREE(json);
+    for (int i = 936; i < 1000 && !fail; i++) {
+        char id[32];
+        json = NULL;
+        snprintf(id, sizeof(id), "slot_%d", i);
+        fail = sched_service_get_task(svc, id, &json) != AIRY_SUCCESS || !json;
+        AIRY_FREE(json);
+    }
+    sched_service_destroy(svc);
+    return fail;
+}
+
 /**
  * @brief 主测试函数
  */
@@ -108,6 +141,7 @@ int main()
 
     ret |= test_create_destroy();
     ret |= test_register_unregister_agent();
+    ret |= test_task_gc();
 
     if (ret == 0) {
         printf("All tests passed!\n");

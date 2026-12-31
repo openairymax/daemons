@@ -157,6 +157,7 @@ static void *sched_worker_thread(void *arg)
         const uint64_t exec_elapsed_ms = airy_time_wall_ms() - exec_t0;
 
         airy_mtx_lock(&svc->lock);
+        svc->worker_post = 1;
         rec->selected_agent_id = selected;
         selected = NULL;
         rec->finished_at_ms = airy_time_wall_ms();
@@ -209,6 +210,10 @@ static void *sched_worker_thread(void *arg)
         sched_hall_result(rec->task_id, rec->selected_agent_id, sname2, exec_elapsed_ms,
                           rec->output, rec->error);
 
+        airy_mtx_lock(&svc->lock);
+        svc->worker_post = 0;
+        sched_task_gc(svc);
+        airy_mtx_unlock(&svc->lock);
         AIRY_FREE(selected);
         AIRY_FREE(output);
         AIRY_FREE(error);
