@@ -34,17 +34,18 @@ static gateway_dispatch_ctx_t *g_biz_ctx = NULL;
 static gateway_dispatch_entry_ctx_t g_entry_ctx;
 static gw_proto_router_t *g_proto_router = NULL;
 
-/* 主循环：服务意外停止即退出；否则按秒心跳。 */
-static void gw_wait_loop(void)
+/* 主循环：服务意外停止即失败退出；信号正常关停返回成功。 */
+static int gw_wait_loop(void)
 {
     while (atomic_load_explicit(&g_running, memory_order_acquire)) {
         if (!gateway_service_is_running(g_service)) {
             SVC_LOG_WARN("Gateway service stopped unexpectedly");
-            break;
+            return EXIT_FAILURE;
         }
         airy_sleep_ms(1000);
         gw_health_tick(g_service);
     }
+    return EXIT_SUCCESS;
 }
 
 int main(int argc, char *argv[])
@@ -52,6 +53,7 @@ int main(int argc, char *argv[])
     gateway_service_config_t config;
     bool daemonize = false;
     bool started = false;
+    int rc = EXIT_FAILURE;
 
     airy_sock_init();
 
@@ -92,9 +94,9 @@ int main(int argc, char *argv[])
         goto fail;
 
     gw_sd_announce(g_service);
-    gw_wait_loop();
+    rc = gw_wait_loop();
 
 fail: /* early-start failures fall through with started=false */
     gw_teardown(g_service, g_proto_router, g_biz_ctx, started);
-    return 0;
+    return rc;
 }
