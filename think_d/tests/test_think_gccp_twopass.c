@@ -29,6 +29,7 @@
  */
 
 #include "service/think_service.h"
+#include "airy_orch_ops.h"
 #include "airy_memory.h"
 #include "daemon_ipc_ops_bootstrap.h"
 
@@ -261,6 +262,27 @@ static void test_gccp_twopass(void)
     think_service_destroy(svc);
 }
 
+static void test_orch_slots(void)
+{
+    think_service_config_t cfg = {.process_timeout_ms = 500, .max_feedback_events = 64};
+    think_service_t *svc = think_service_create(&cfg);
+    const airy_orch_ops_t *ops = are_ops_get_orch();
+    if (!svc || !ops || !ops->schedule_task || !ops->wait) {
+        TEST_FAIL("orch_slots", "service or ops unavailable");
+        think_service_destroy(svc);
+        return;
+    }
+    for (int i = 0; i < 20; i++) {
+        int id = ops->schedule_task("slot lifecycle", 0), rc = 0;
+        if (id <= 0) { TEST_FAIL("orch_slots", "schedule failed"); break; }
+        ops->cancel_task(id);
+        (void)ops->wait(id, 1000, &rc);
+    }
+    int id = ops->schedule_task("destroy race", 0); if (id > 0) ops->cancel_task(id);
+    think_service_destroy(svc);
+    TEST_PASS("orch_slots");
+}
+
 /* 策略挂载（M5-4，与 think_d svc_prepare 同构）：本测试扮演 daemon
  * 角色——daemon_ipc_ops_init 装 IPC 面，此处装 GCCP 与 TC/MC/plan
  * 策略注表面（engine create 按契约 fail-fast 要求 TC/MC 载荷在场，
@@ -295,6 +317,7 @@ int main(void)
 #endif
 
     test_gccp_twopass();
+    test_orch_slots();
 
 #ifdef AIRY_HAS_COGNITION_STRATEGY
     are_ops_set_gccp(NULL);

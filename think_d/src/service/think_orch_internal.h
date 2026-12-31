@@ -74,6 +74,8 @@ typedef struct {
     orch_result_t *results;
     size_t result_count;
     int exit_code;
+    int done;
+    think_service_t *owner;
     airy_thread_t thread;
 } think_orch_run_t;
 

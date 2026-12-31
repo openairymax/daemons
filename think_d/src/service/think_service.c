@@ -274,10 +274,16 @@ void think_service_destroy(think_service_t *svc)
 {
     if (!svc)
         return;
+    think_orch_ops_inject(NULL);
     /* 编排器运行槽清理：释放未完成 run 的输入与结果 */
     for (uint32_t i = 0; i < THINK_ORCH_MAX_RUNS; i++) {
         think_orch_run_t *r = &svc->runs[i];
         if (r->run_id > 0) {
+            airy_mtx_lock(&svc->orch_lock);
+            if (r->state == 1)
+                r->state = 4;
+            airy_mtx_unlock(&svc->orch_lock);
+            (void)airy_platform_thread_join(r->thread, NULL);
             AIRY_FREE(r->input);
             r->input = NULL;
             if (r->results) {

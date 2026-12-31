@@ -121,13 +121,18 @@ static int think_orch_find_run(think_service_t *svc, int run_id)
 static void *think_orch_run_thread(void *arg)
 {
     think_orch_run_t *r = (think_orch_run_t *)arg;
-    think_service_t *svc = g_think_svc;
-    if (!svc || !svc->orch || !r->input) {
+    think_service_t *svc = r ? r->owner : NULL;
+    if (!r || !svc || !svc->orch || !r->input) {
         if (r)
             r->state = 3;
         return NULL;
     }
-    r->exit_code = orchestrator_execute(svc->orch, r->input, &r->results, &r->result_count);
+    char *input = r->input;
+    r->input = NULL;
+    int rc = orchestrator_execute(svc->orch, input, &r->results, &r->result_count);
+    AIRY_FREE(input);
+    airy_mtx_lock(&svc->orch_lock);
+    r->exit_code = rc;
     if (r->state == 4) {
         /* 已取消：丢弃结果 */
         if (r->results) {
@@ -138,8 +143,10 @@ static void *think_orch_run_thread(void *arg)
             r->result_count = 0;
         }
     } else {
-        r->state = (r->exit_code == 0) ? 2 : 3;
+        r->state = (rc == 0) ? 2 : 3;
     }
+    r->done = 1;
+    airy_mtx_unlock(&svc->orch_lock);
     return NULL;
 }
 
@@ -162,26 +169,37 @@ static int think_orch_ops_schedule(const char *task_def, int priority)
         }
     }
     if (slot < 0) {
+        for (uint32_t i = 0; i < THINK_ORCH_MAX_RUNS; i++)
+            if (svc->runs[i].done) { slot = (int)i; break; }
+    }
+    if (slot < 0) {
         airy_mtx_unlock(&svc->orch_lock);
         SVC_LOG_WARN("orch.schedule: run table full (%u)", THINK_ORCH_MAX_RUNS);
         return -1;
     }
     think_orch_run_t *r = &svc->runs[slot];
+    if (r->run_id != 0) {
+        (void)airy_platform_thread_join(r->thread, NULL);
+        if (r->results) {
+            for (size_t j = 0; j < r->result_count; j++)
+                orchestrator_result_free(&r->results[j]);
+            AIRY_FREE(r->results);
+        }
+    }
     __builtin_memset(r, 0, sizeof(*r));
     r->run_id = svc->next_run_id++;
     if (svc->next_run_id <= 0)
         svc->next_run_id = 1;
     r->state = 1; /* running */
+    r->owner = svc;
     r->input = AIRY_STRDUP(task_def);
-    airy_mtx_unlock(&svc->orch_lock);
-
     if (!r->input) {
         r->run_id = 0;
+        airy_mtx_unlock(&svc->orch_lock);
         SVC_LOG_ERROR("orch.schedule: input strdup failed");
         return -1;
     }
     if (airy_platform_thread_create(&r->thread, think_orch_run_thread, r) != 0) {
-        airy_mtx_lock(&svc->orch_lock);
         r->run_id = 0;
         AIRY_FREE(r->input);
         r->input = NULL;
@@ -189,8 +207,10 @@ static int think_orch_ops_schedule(const char *task_def, int priority)
         SVC_LOG_ERROR("orch.schedule: thread create failed");
         return -1;
     }
-    SVC_LOG_INFO("orch.schedule: run_id=%d submitted", r->run_id);
-    return r->run_id;
+    int run_id = r->run_id;
+    airy_mtx_unlock(&svc->orch_lock);
+    SVC_LOG_INFO("orch.schedule: run_id=%d submitted", run_id);
+    return run_id;
 }
 
 static int think_orch_ops_cancel(int task_id)
@@ -209,8 +229,6 @@ static int think_orch_ops_cancel(int task_id)
     think_orch_run_t *r = &svc->runs[idx];
     if (r->state == 1)
         r->state = 4; /* cancelled */
-    if (svc->orch)
-        orchestrator_cancel_all(svc->orch);
     airy_mtx_unlock(&svc->orch_lock);
     SVC_LOG_INFO("orch.cancel: run_id=%d cancelled", task_id);
     return 0;
@@ -287,16 +305,27 @@ static int think_orch_ops_wait(int task_id, int timeout_ms, int *result)
     }
 
     int waited = 0;
-    while (svc->runs[idx].state == 1 && (timeout_ms <= 0 || waited < timeout_ms)) {
-        airy_sleep_ms(10);
-        waited += 10;
+    int state = 1;
+    int exit_code = -1;
+    while (state == 1 && (timeout_ms <= 0 || waited < timeout_ms)) {
+        int rc = ops_get_status(task_id, &state);
+        if (rc != 0) { *result = -1; return rc; }
+        if (state == 1) {
+            airy_sleep_ms(10);
+            waited += 10;
+        }
     }
-    if (svc->runs[idx].state == 1) {
+    airy_mtx_lock(&svc->orch_lock);
+    int ridx = think_orch_find_run(svc, task_id);
+    if (ridx >= 0)
+        exit_code = svc->runs[ridx].exit_code;
+    airy_mtx_unlock(&svc->orch_lock);
+    if (state == 1) {
         *result = -1;
         return AIRY_ERR_TIMEOUT;
     }
-    *result = svc->runs[idx].exit_code;
-    return svc->runs[idx].state == 2 ? 0 : svc->runs[idx].exit_code;
+    *result = exit_code;
+    return state == 2 ? 0 : exit_code;
 }
 
 static const airy_orch_ops_t g_think_orch_ops = {
@@ -311,6 +340,8 @@ static const airy_orch_ops_t g_think_orch_ops = {
 void think_orch_ops_inject(think_service_t *svc)
 {
     g_think_svc = svc;
-    are_ops_set_orch(&g_think_orch_ops);
+    are_ops_set_orch(svc ? &g_think_orch_ops : NULL);
+    if (!svc)
+        return;
     SVC_LOG_INFO("ThinkDual: orchestrator ops table injected (schedule/cancel/status/wait)");
 }
