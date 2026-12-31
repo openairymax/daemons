@@ -245,7 +245,7 @@ if(_airy_daemon_inst)
 endif()
 
 # ==================== 0.1.9 §5.1 链接白名单门禁：14 daemon 节点登记 ====================
-# 每个 daemon 目标的允许链接库集登记于根 link-whitelist.txt（SSoT）；
+# 每个 daemon 目标的允许链接库集登记于 cmake/link-whitelist.txt（SSoT）；
 # 此处统一收集实际链接供 airy_depgraph 构建期校验。架构约束：
 # daemon 之间禁进程内符号引用（跨界调用必须走 svc_common 总线）——
 # 未来新增未登记的跨 daemon/模块链接即 fail-closed。

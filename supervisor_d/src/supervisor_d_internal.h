@@ -22,7 +22,7 @@
  * CORE 死而自动复活（指数退避，超限 failed 显式告警），AUX 仅经
  * supervisor.activate 按需拉起。收摊经 supervisor.shutdown 统一收割。
  *
- * V13.5 硬约束：本 target 零项目内库链接（link-whitelist.txt 中允许集为
+ * V13.5 硬约束：本 target 零项目内库链接（cmake/link-whitelist.txt 中允许集为
  * 空，linkgate 构建期 fail-closed）——UDS/TCP、进程原语、JSON 字段提取、
  * 日志全部自持，禁止引入 airy_common/svc_common/atoms/commons。
  * 函数名 ≤ 20 字节（工程规范）。

@@ -48,7 +48,7 @@ main.c 主循环 ── 每 tick ──▶ src/proc/ sup_reconcile
 `decl`/`admit`/`proc`/`ctrl`/`net` → 契约，全户共享契约与 net 对外接口经
 `src/supervisor_d_internal.h` 单点消费。
 
-**V13.5 硬约束**：零项目内库链接（`link-whitelist.txt` 允许集为空，linkgate 构建期
+**V13.5 硬约束**：零项目内库链接（`cmake/link-whitelist.txt` 允许集为空，linkgate 构建期
 fail-closed 检验）。UDS/TCP、进程原语、JSON 字段提取、日志全部自持，仅链接系统库
 （POSIX 纯 libc；Windows `ws2_32`）——保证监管者自身不随任何业务库劣化而失效。
 

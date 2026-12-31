@@ -1,7 +1,7 @@
 # Copyright (c) 2026 SPHARX. All Rights Reserved.
 # supervisor_d 构建文件（0.1.18 §12.13 B13；0.1.19 五件套化，codegen=false）
 
-# V13.5 硬约束：零项目内库链接（link-whitelist.txt 允许集为空，linkgate
+# V13.5 硬约束：零项目内库链接（cmake/link-whitelist.txt 允许集为空，linkgate
 # 构建期 fail-closed）——UDS/TCP、进程原语、JSON、日志全部自持，仅链接
 # 系统库：POSIX libc + Threads（A-5 输出泵线程，系统库非项目内库），
 # Windows ws2_32。
