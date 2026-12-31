@@ -72,6 +72,7 @@ int test_dag_transient_retry(void);
 int test_dag_transient_retry_exhausted(void);
 int test_dag_semantic_failed(void);
 int test_dag_timeout(void);
+int test_dag_recycle_and_namespace(void);
 /* test_dag_parallel.c */
 int test_dag_parallel_delegation(void);
 int test_dag_upstream_inject_par(void);

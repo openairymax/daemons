@@ -75,6 +75,8 @@ static void sched_dag_batch_worker(void *arg)
         (void)sched_busy(svc, item->agent_id);
     char req_id[SCHED_DAG_REQ_MAX];
     sched_dag_req_id(item->dag, node, req_id, sizeof(req_id));
+    /* MAC task id is graph-namespaced too: two DAGs may reuse a node id
+     * without colliding in the shared MAC task table (B6-09). */
     int dret = svc->executor ?
                    svc->executor(exec_role, goal, item->dag->workspace_dir, req_id,
                                  dag_node_budget(item->dag, node), &output) :
@@ -85,7 +87,7 @@ static void sched_dag_batch_worker(void *arg)
     }
 
     if (svc->mac && node->id) {
-        mac_framework_complete_task(svc->mac, node->id,
+        mac_framework_complete_task(svc->mac, req_id,
                                     (dret == AIRY_SUCCESS && sched_dag_has_output(output)) ? output
                                                                                           : NULL);
     }
@@ -214,7 +216,9 @@ static void sched_dag_run_batch(sched_service_t *svc)
     AIRY_MEMSET(assigned, 0, sizeof(assigned));
     AIRY_MEMSET(inputs, 0, sizeof(inputs));
     for (size_t i = 0; i < batch_n; i++) {
-        AIRY_STRNCPY_TERM(tasks[i].id, batch[i]->id, sizeof(tasks[i].id));
+        char mid[SCHED_DAG_REQ_MAX];
+        sched_dag_req_id(batch_dags[i], batch[i], mid, sizeof(mid));
+        AIRY_STRNCPY_TERM(tasks[i].id, mid, sizeof(tasks[i].id));
         tasks[i].id[sizeof(tasks[i].id) - 1] = '\0';
         /* Composed under the lock: upstream outputs are stable once their node
          * completed, and this node only became ready after that.

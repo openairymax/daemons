@@ -99,11 +99,25 @@ int sched_service_submit_dag(sched_service_t *service, const char *dag_json, cha
 
     airy_mtx_lock(&service->lock);
     if (service->dag_count >= SCHED_DAG_MAX_DAGS) {
-        airy_mtx_unlock(&service->lock);
-
-        sched_dag_free(dag);
-        cJSON_Delete(root);
-        return AIRY_ERR_OVERFLOW;
+        /* Bounded retention: recycle the oldest terminal graph slot so long
+         * runs do not exhaust the table while recent results stay queryable. */
+        size_t victim = SCHED_DAG_MAX_DAGS;
+        for (size_t i = 0; i < service->dag_count; i++) {
+            if (service->dags[i]->status != SCHED_DAG_STATUS_ACTIVE) {
+                victim = i;
+                break;
+            }
+        }
+        if (victim == SCHED_DAG_MAX_DAGS) {
+            airy_mtx_unlock(&service->lock);
+            sched_dag_free(dag);
+            cJSON_Delete(root);
+            return AIRY_ERR_OVERFLOW;
+        }
+        sched_dag_free(service->dags[victim]);
+        memmove(&service->dags[victim], &service->dags[victim + 1],
+                (service->dag_count - victim - 1) * sizeof(service->dags[0]));
+        service->dag_count--;
     }
 
     char id_buf[64];

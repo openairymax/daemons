@@ -7,6 +7,7 @@
  */
 
 #include "test_dag_internal.h"
+#include "service/sched_service_types.h"
 
 int test_dag_failure_cascade(void)
 {
@@ -691,5 +692,68 @@ int test_dag_timeout(void)
     g_slow_goal = NULL;
 
     printf("  PASSED (graph budget inherited, node budget overrides; terminal timeout)\n\n");
+    return 0;
+}
+
+int test_dag_recycle_and_namespace(void)
+{
+    printf("=== test_dag_recycle_and_namespace ===\n");
+
+    sched_service_t *svc = make_service_graded(true, 2);
+    if (!svc) {
+        printf("  FAILED: service create\n");
+        return 1;
+    }
+    exec_log_reset();
+    g_fail_goal = NULL;
+    g_block = 0;
+
+    const char *same = "{\"name\":\"ns\",\"nodes\":["
+                       "{\"id\":\"A\",\"goal\":\"ns-goal\",\"depends\":[]}]}";
+    char *d1 = NULL, *d2 = NULL;
+    if (sched_service_submit_dag(svc, same, &d1) != AIRY_SUCCESS ||
+        sched_service_submit_dag(svc, same, &d2) != AIRY_SUCCESS ||
+        wait_dag_terminal(svc, d1, 5000) != 0 || wait_dag_terminal(svc, d2, 5000) != 0) {
+        printf("  FAILED: two same-node-name dags did not finish\n");
+        AIRY_FREE(d1);
+        AIRY_FREE(d2);
+        sched_service_destroy(svc);
+        return 1;
+    }
+    char **results = NULL;
+    size_t count = 0;
+    int crc = mac_framework_collect_results(svc->mac, NULL, NULL, &results, &count);
+    for (size_t i = 0; i < count; i++)
+        AIRY_FREE(results[i]);
+    AIRY_FREE(results);
+    if (crc != AIRY_SUCCESS || count != 2) {
+        printf("  FAILED: mac results=%zu (expect 2 namespaced tasks)\n", count);
+        AIRY_FREE(d1);
+        AIRY_FREE(d2);
+        sched_service_destroy(svc);
+        return 1;
+    }
+    AIRY_FREE(d1);
+    AIRY_FREE(d2);
+
+    /* More graphs than SCHED_DAG_MAX_DAGS: completed slots must recycle. */
+    for (int i = 0; i < 100; i++) {
+        char *id = NULL;
+        if (sched_service_submit_dag(svc, same, &id) != AIRY_SUCCESS || !id) {
+            printf("  FAILED: submit #%d failed (slots not recycled)\n", i);
+            AIRY_FREE(id);
+            sched_service_destroy(svc);
+            return 1;
+        }
+        int wrc = wait_dag_terminal(svc, id, 5000);
+        AIRY_FREE(id);
+        if (wrc != 0) {
+            printf("  FAILED: dag #%d did not reach terminal\n", i);
+            sched_service_destroy(svc);
+            return 1;
+        }
+    }
+    sched_service_destroy(svc);
+    printf("  PASSED (same node id across dags isolated; 100 dags recycled)\n\n");
     return 0;
 }
