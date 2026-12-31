@@ -4,20 +4,7 @@
 /**
  * @file agent_run_ledger.c
  * @brief Agent run 上下文台账接线（记账 + 预算 + 压缩闭环）。
- *
- * 实现 13-semantic-cache-context-ledger.md 的调用方语义：
- *  - 记账：入口 user / 每轮 assistant（显式 token_out）/ 每个工具结果，
- *    逐条 mem.ledger_append；text 驱动 token_standard 估算；以返回的
- *    ledger_id（批次首条 entry_id）建立 entry_id ↔ 消息指针映射。
- *  - 适配：每轮 LLM 调用前 mem.ledger_window 预算校验；warn 时按 ReAct
- *    轮次成组（assistant(tool_calls) + tool 原子组，防孤儿 tool 消息）
- *    提交 mem.compress，用返回的压缩上下文替换本地消息组；mem_d 侧
- *    自动完成 ledger.mark 与压缩块追加。
- *  - 降级：sess 为空或 mem_d 不可达时静默跳过，任何台账/压缩失败不阻断
- *    主对话（渐进式降级）。
- *
- * 压缩作用域为本 run 的 ReAct 循环（工具结果膨胀主场景）；跨 run 历史
- * 的窗口装配由客户端 history 演进，见 0.1.17 收敛清单 W-2 v2。
+ * mem_d 不可达或任一 RPC 失败时静默降级，不阻断主对话。
  */
 
 #include "agent_run_internal.h"
@@ -36,21 +23,20 @@
 #define LG_TIMEOUT_MS 5000
 #define LG_PREFIX "[compressed context]\n"
 
-/* 用量载荷的唯一构建点。provider 未报 token 时按 4 字节/token 折算并标
- * estimated，客户端据此决定是否展示为估算值；实报时 source 为 provider。
- * 只报 total 不报分量时把 total 记到 prompt，保证三者之和恒等于 total。 */
 static void usage_norm(const agent_usage_in_t *in, uint64_t *pin, uint64_t *pout,
                        uint64_t *total, const char **src)
 {
     *total = in->total;
     *pin = in->prompt;
     *pout = in->completion;
-    *src = AIRY_RS_USAGE_PROVIDER;
+    if (src)
+        *src = AIRY_RS_USAGE_PROVIDER;
     if (*total == 0) {
         *pin = (uint64_t)(in->prompt_bytes / 4);
         *pout = (uint64_t)(in->text_bytes / 4);
         *total = *pin + *pout;
-        *src = AIRY_RS_USAGE_ESTIMATE;
+        if (src)
+            *src = AIRY_RS_USAGE_ESTIMATE;
     } else if (*pin + *pout == 0) {
         *pin = *total;
     }
@@ -72,14 +58,12 @@ cJSON *agent_usage_obj(const agent_usage_in_t *in)
     return u;
 }
 
-cJSON *agent_tokens_obj(const agent_usage_in_t *in)
+cJSON *agent_tok_obj(const agent_usage_in_t *in)
 {
     if (!in)
         return NULL;
     uint64_t total, pin, pout;
-    const char *src;
-    usage_norm(in, &pin, &pout, &total, &src);
-    (void)src;
+    usage_norm(in, &pin, &pout, &total, NULL);
     cJSON *t = cJSON_CreateObject();
     if (!t)
         return NULL;
@@ -110,7 +94,6 @@ void agent_ledger_free(agent_ledger_t *lg)
     lg->count = lg->cap = 0;
 }
 
-/* mem_d RPC 泛型：params 对象序列化后调用，返回堆上 result JSON。 */
 static char *lg_call(const agent_ledger_t *lg, const char *method, cJSON *params)
 {
     char *params_str = cJSON_PrintUnformatted(params);
@@ -126,7 +109,6 @@ static char *lg_call(const agent_ledger_t *lg, const char *method, cJSON *params
     return resp;
 }
 
-/* 映射追加（amortized O(1)；分配失败仅丢映射，不影响记账）。 */
 static void lg_item_push(agent_ledger_t *lg, const char *entry_id, const char *type, cJSON *msg)
 {
     if (lg->count == lg->cap) {
@@ -181,8 +163,7 @@ void agent_ledger_add(agent_ledger_t *lg, const char *type, const char *text, si
     cJSON_Delete(root);
 }
 
-/* 候选起点：最后一个 assistant 映射项（其后的 tool 链与正在构造的下一
- * 轮请求受保护）；无 assistant 时返回 count（无候选）。 */
+/* 候选起点为最后 assistant 映射项；无 assistant 时返回 count（无候选）。 */
 static size_t lg_protect_start(const agent_ledger_t *lg)
 {
     for (size_t i = lg->count; i > 0; --i) {
@@ -192,8 +173,7 @@ static size_t lg_protect_start(const agent_ledger_t *lg)
     return lg->count;
 }
 
-/* 压缩候选条目 [1, protect)：入口 user 保留原文；entry_id 为空（压缩
- * 过的摘要块）或消息已失联的条目不再候选。返回 NULL 表示无候选。 */
+/* 压缩候选 [1, protect)：保留入口 user，跳过摘要占位与失联消息。 */
 static cJSON *lg_cand_entries(const agent_ledger_t *lg, size_t protect)
 {
     cJSON *arr = cJSON_CreateArray();
@@ -231,9 +211,7 @@ static int lg_is_candidate(const agent_ledger_t *lg, size_t protect, const cJSON
     return 0;
 }
 
-/* 本地替换：删除候选映射的消息，原位插入压缩摘要 user 消息；映射重建
- * 保证任何路径下不残留悬空 msg 指针。n_entries 仅为日志条数（entries
- * 所有权已随 compress RPC params 释放，此处不得再引用）。 */
+/* 删除候选消息并原位插入摘要；重建映射避免悬空 msg，n_entries 仅供日志。 */
 static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const char *context,
                      int n_entries)
 {

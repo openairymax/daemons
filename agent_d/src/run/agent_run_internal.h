@@ -96,13 +96,8 @@ typedef struct {
  */
 cJSON *agent_usage_obj(const agent_usage_in_t *in);
 
-/**
- * @brief 构建统一 tokens 对象（input/output/total，缺省 0 且恒为三键数字）。
- *
- * result、run_end 与 task_state 共用本函数，与 agent_usage_obj() 同源
- * 归一化，客户端无需做空值兜底；调用方取得所有权（cJSON_Delete）。
- */
-cJSON *agent_tokens_obj(const agent_usage_in_t *in);
+/* tokens 对象三键数字（input/output/total），result/run_end/task_state 共用。 */
+cJSON *agent_tok_obj(const agent_usage_in_t *in);
 
 /* ---- 流式域（agent_run_stream.c） ---- */
 

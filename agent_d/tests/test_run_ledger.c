@@ -202,7 +202,7 @@ static void test_usage_obj(void)
 static void test_tokens_obj(void)
 {
     agent_usage_in_t in = {120, 100, 20, 400, 80, 0.0015};
-    cJSON *t = agent_tokens_obj(&in);
+    cJSON *t = agent_tok_obj(&in);
     CHECK(t != NULL, "tokens: built");
     if (!t)
         return;
@@ -217,7 +217,7 @@ static void test_tokens_obj(void)
     cJSON_Delete(t);
 
     agent_usage_in_t zero = {0, 0, 0, 0, 0, 0};
-    t = agent_tokens_obj(&zero);
+    t = agent_tok_obj(&zero);
     pin = t ? cJSON_GetObjectItem(t, "input") : NULL;
     pout = t ? cJSON_GetObjectItem(t, "output") : NULL;
     tot = t ? cJSON_GetObjectItem(t, "total") : NULL;
@@ -227,7 +227,7 @@ static void test_tokens_obj(void)
     cJSON_Delete(t);
 
     agent_usage_in_t est = {0, 0, 0, 400, 40, 0};
-    t = agent_tokens_obj(&est);
+    t = agent_tok_obj(&est);
     pin = t ? cJSON_GetObjectItem(t, "input") : NULL;
     pout = t ? cJSON_GetObjectItem(t, "output") : NULL;
     tot = t ? cJSON_GetObjectItem(t, "total") : NULL;
@@ -236,7 +236,7 @@ static void test_tokens_obj(void)
           "tokens: estimated split matches usage");
     cJSON_Delete(t);
 
-    CHECK(agent_tokens_obj(NULL) == NULL, "tokens: null input rejected");
+    CHECK(agent_tok_obj(NULL) == NULL, "tokens: null input rejected");
 }
 
 int main(void)

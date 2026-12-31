@@ -29,8 +29,7 @@
 
 /* ---- run 阶段编排 ---- */
 
-/* 记忆召回：在既有 messages 前追加一条 system 上下文；无命中时原样返回
- * 复制体（工具循环内部仍会再复制一次，此处只负责注入边界）。 */
+/* 记忆召回：在 messages 前注入 system 上下文；无命中时返回原样复制体。 */
 static cJSON *run_msgs_mem(run_ctx_t *c, const cJSON *history)
 {
     cJSON *msgs = (history && cJSON_IsArray(history)) ? cJSON_Duplicate(history, 1)
@@ -53,11 +52,8 @@ static cJSON *run_msgs_mem(run_ctx_t *c, const cJSON *history)
 static void run_loop(run_ctx_t *c, const cJSON *history)
 {
     cJSON *msgs = run_msgs_mem(c, history);
-    /* 身份两分账（V-05）：agent_id 是授权主体，取代理档案自报 id；未署名时
-     * 使用归一化执行主体 coding_v1（permission_rules.yaml v1.1.0：reactive-agent
-     * 归一化到 coding_v1），不再留空依赖 tool_d 回落内部主体。audit_id 才是
-     * 留痕主体：命名优先，缺省回退会话 id，tool_d 台账五字段的 agent 位不再
-     * 缺位。 */
+    /* 身份两分账（V-05）：agent_id 取档案自报 id，缺省归一化 coding_v1；
+     * audit_id 为留痕主体，命名优先、缺省回退会话 id。 */
     cJSON *spec_id = cJSON_IsObject(c->agent_spec) ? cJSON_GetObjectItem(c->agent_spec, "id")
                                                    : NULL;
     const char *named = (cJSON_IsString(spec_id) && spec_id->valuestring[0])
@@ -118,8 +114,7 @@ static const char *plan_step_text(const cJSON *step)
     return NULL;
 }
 
-/* step 帧：计划一经确认即逐条下发（step_status=planned）。客户端据此在
- * 第一个工具调用之前就能渲染步骤清单，而不是等执行完才拿到事后计划。 */
+/* step 帧：计划确认即逐条下发 planned，客户端可在首个工具调用前渲染步骤。 */
 static void run_plan_steps(run_ctx_t *c, const cJSON *plan)
 {
     const cJSON *steps = atk_plan_steps(plan);
@@ -145,8 +140,7 @@ static void run_plan_steps(run_ctx_t *c, const cJSON *plan)
     }
 }
 
-/* 计划宣告：决策链事件 + plan 帧。计划帧先于任何工具执行：旧顺序在
- * run_loop 之后才发 plan，客户端只能做事后回显，无法支撑「执行中」的步骤进度。 */
+/* 计划宣告：决策链事件 + plan 帧，且先于任何工具执行以支撑执行中进度。 */
 static void run_plan_out(run_ctx_t *c, const cJSON *plan, const char *plan_str)
 {
     cJSON *evt = cJSON_CreateObject();
@@ -206,10 +200,7 @@ static void run_plan_msgs(run_ctx_t *c, const char *plan_str)
             cJSON_AddStringToObject(sys, "content", k_pre);
         }
         cJSON_AddStringToObject(sys, "role", "system");
-        /* 0.1.21 r49：system 必须落在序列首段。旧实现追加在历史之后，
-         * 形成 [历史…, system, user] 的中段 system——多数云端端点会忽略，
-         * 严格的本地模板（llama.cpp --jinja / vLLM）直接 400，且模型会把
-         * 计划当作用户最后一轮的一部分，表现为「答非所问」。 */
+        /* 0.1.21 r49：system 必须位于序列首段，中段 system 会被忽略或 400。 */
         cJSON_InsertItemInArray(messages, 0, sys);
     }
     cJSON *usr = cJSON_CreateObject();
@@ -223,16 +214,14 @@ static void run_plan_msgs(run_ctx_t *c, const char *plan_str)
     cJSON_Delete(messages);
 }
 
-/* 双思考 DAG 计划：先宣告计划与步骤再执行（C-15 顺序修复）；计划注入
- * system 首部，并以轮次边界约束防止模型延续历史主题作答。 */
+/* 双思考 DAG 计划：先宣告再执行（C-15），system 首部注入并约束轮次边界。 */
 static void run_plan(run_ctx_t *c, const cJSON *plan)
 {
     char *plan_str = cJSON_PrintUnformatted(plan);
     if (!plan_str)
         return;
 
-    /* C-17：计划到手即确定生效判据（请求自带或节点 postcondition 派生），
-     * 使执行阶段与收尾阶段看到同一份判据。 */
+    /* C-17：计划到手即固定生效判据（请求自带或节点 postcondition 派生）。 */
     run_crit_prep(c, plan);
     run_plan_out(c, plan, plan_str);
     run_plan_steps(c, plan);
@@ -241,8 +230,7 @@ static void run_plan(run_ctx_t *c, const cJSON *plan)
     AIRY_FREE(plan_str);
 }
 
-/* 计划不可用：task 模式必须显式告知「规划失败」并降级直跑，而不是伪装成
- * 一次本来就不需要计划的任务。客户端据此区分两种情形并决定是否重试规划。 */
+/* 计划不可用：task 模式显式告知规划失败后降级直跑，供客户端决定是否重试。 */
 static void run_plan_none(run_ctx_t *c, const char *reason)
 {
     if (!c->task)
@@ -263,26 +251,20 @@ static void run_plan_none(run_ctx_t *c, const char *reason)
 void run_think(run_ctx_t *c)
 {
     uint64_t t0;
-    /* C-14：续跑令牌已携带步骤摘要与待续目标，必须直接进入工具循环；
-     * 再走 think/GCCP/GRAD 会重放整轮规划并覆盖令牌种子，使续跑 token
-     * 与首次全量持平。 */
+    /* C-14：续跑令牌已带步骤摘要与待续目标，直接进入工具循环避免重放覆盖。 */
     if (c->resume_token && c->resume_token[0] &&
         ckpt_tok_active(c->resume_token, c->sess) == 1) {
         run_plan_none(c, "resume_token");
         run_loop(c, c->history);
         return;
     }
-    /* chat 轮是纯对话文本生成：不得进入 think_d 的 GCCP/GRAD 规划门禁。
-     * 客户端 GCCP 提问与 GRAD 流程图生成显式声明 mode=chat，若同会话残留
-     * 未确认的 GCCP 状态，服务端探测器会回 gccp_need_interaction，本轮正文
-     * 为空，GRAD 永远为空并在确认后重复生成。 */
+    /* chat 轮不进入 think_d 的 GCCP/GRAD 门禁，避免残留状态导致正文为空。 */
     if (c->task && strcmp(c->task->mode, AGENT_TASK_MODE_CHAT) == 0) {
         run_loop(c, c->history);
         return;
     }
     t0 = airy_time_ms();
-    /* L-8（0.1.21）：task 模式能走到这里必然已过 GCCP 门禁（confirmed
-     * 为真），把确认状态贯通给 think_d，执行轮不再被交互挂起截停。 */
+    /* L-8（0.1.21）：task 模式已过 GCCP 门禁，贯通 confirmed 避免交互挂起。 */
     int think_rc = agent_think(c->sess, c->prompt, c->gccp_answers,
                                c->task && c->task->gccp_confirmed, &c->think);
     c->think_ms += airy_time_ms() - t0;
@@ -309,9 +291,7 @@ void run_think(run_ctx_t *c)
         run_loop(c, c->history);
         return;
     }
-    /* 预算耗尽已是终态（trace/正文完整移交），不得当作「计划段未执行」
-     * 再降级重跑一遍——那会把已消耗的轮次与产物整体作废。task 模式下
-     * 计划段失败也不重放：第二次 run_loop 会掩盖首次失败的真实原因。 */
+    /* 预算耗尽为终态；计划段失败不重放，避免作废产物或掩盖真实原因。 */
     if (c->rc < 0 && c->rc != AIRY_EBUDGET && !c->task)
         run_loop(c, c->history);
 }
@@ -350,9 +330,7 @@ void run_tools_evt(run_ctx_t *c)
     cJSON_Delete(evt);
 }
 
-/* D-11：usage 结构化。provider 实报优先；无实报按字符数估算并标注来源，
- * 避免客户端把缺失计量误读成零消耗。形状的唯一实现在 agent_run_ledger.c，
- * 此处只做字段搬运，result/run_end/run_result 三处共用同一键名。 */
+/* usage 形状唯一实现在 agent_run_ledger.c，此处只做字段装配。 */
 static void ctx_usage_in(const run_ctx_t *c, agent_usage_in_t *in)
 {
     *in = (agent_usage_in_t){
@@ -380,5 +358,5 @@ cJSON *run_tokens_obj(const run_ctx_t *c)
         return NULL;
     agent_usage_in_t in;
     ctx_usage_in(c, &in);
-    return agent_tokens_obj(&in);
+    return agent_tok_obj(&in);
 }
