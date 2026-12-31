@@ -8,6 +8,7 @@
 
 #include "test_dag_internal.h"
 #include "service/sched_service_types.h"
+#include <assert.h>
 
 int test_dag_failure_cascade(void)
 {
@@ -702,6 +703,48 @@ int test_dag_timeout(void)
     g_slow_goal = NULL;
 
     printf("  PASSED (graph budget inherited, node budget overrides; terminal timeout)\n\n");
+    return 0;
+}
+
+int test_dag_stats(void)
+{
+    printf("=== test_dag_stats ===\n");
+    sched_service_t *svc = make_service();
+    assert(svc != NULL);
+    exec_log_reset();
+    g_fail_goal = NULL;
+    g_block = 1;
+    const char *json = "{\"name\":\"stats\",\"nodes\":["
+                       "{\"id\":\"A\",\"goal\":\"s-A\",\"depends\":[]},"
+                       "{\"id\":\"B\",\"goal\":\"s-B\",\"depends\":[\"A\"]}]}";
+    char *dag_id = NULL;
+    assert(sched_service_submit_dag(svc, json, &dag_id) == AIRY_SUCCESS);
+    int waited = 0;
+    while (g_exec_count < 1 && waited < 2000) {
+        TEST_SLEEP_MS(20);
+        waited += 20;
+    }
+    void *stats = NULL;
+    int saw_running = 0;
+    for (int i = 0; i < 100 && !saw_running; i++) {
+        assert(sched_service_get_stats(svc, &stats) == AIRY_SUCCESS);
+        saw_running = strstr((char *)stats, "\"running\":1") != NULL &&
+                      strstr((char *)stats, "\"pending\":1") != NULL;
+        AIRY_FREE(stats);
+        stats = NULL;
+        if (!saw_running)
+            TEST_SLEEP_MS(10);
+    }
+    assert(saw_running);
+    g_block = 0;
+    assert(wait_dag_terminal(svc, dag_id, 5000) == 0);
+    assert(sched_service_get_stats(svc, &stats) == AIRY_SUCCESS);
+    assert(strstr((char *)stats, "\"total_tasks\":2") != NULL);
+    assert(strstr((char *)stats, "\"success_rate\":\"1.00\"") != NULL);
+    AIRY_FREE(stats);
+    AIRY_FREE(dag_id);
+    sched_service_destroy(svc);
+    printf("  PASSED (DAG nodes included in stats)\n\n");
     return 0;
 }
 

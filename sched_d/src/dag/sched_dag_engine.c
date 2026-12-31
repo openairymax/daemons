@@ -391,8 +391,12 @@ int sched_dag_write_back_node(sched_service_t *svc, sched_dag_t *dag, sched_dag_
         dag->status == SCHED_DAG_STATUS_FAILED)
         return node_discard(dag, node, output);
 
-    if (dret == AIRY_SUCCESS)
-        return node_succeed(dag, node, output);
+    if (dret == AIRY_SUCCESS) {
+        int ok = node_succeed(dag, node, output);
+        if (ok)
+            svc->total_success++;
+        return ok;
+    }
 
     node->finished_at_ms = airy_time_wall_ms();
     node_err_set(node, NULL);

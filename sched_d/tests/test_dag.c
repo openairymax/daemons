@@ -310,6 +310,7 @@ int main(void)
     failed += test_dag_transient_retry_exhausted();
     failed += test_dag_semantic_failed();
     failed += test_dag_timeout();
+    failed += test_dag_stats();
     failed += test_dag_recycle_and_namespace();
 
     if (failed) {

@@ -401,6 +401,16 @@ int sched_service_get_stats(sched_service_t *service, void **stats)
         else if (service->tasks[i]->status == SCHED_TASK_STATUS_RUNNING)
             running++;
     }
+    for (size_t i = 0; i < service->dag_count; i++) {
+        const sched_dag_t *dag = service->dags[i];
+        for (size_t j = 0; j < dag->node_count; j++) {
+            sched_dag_node_status_t st = dag->nodes[j]->status;
+            if (st == SCHED_DAG_NODE_PENDING || st == SCHED_DAG_NODE_READY)
+                pending++;
+            else if (st == SCHED_DAG_NODE_RUNNING)
+                running++;
+        }
+    }
 
     snprintf(json_stats, 512,
              "{\"agent_count\":%zu,\"total_tasks\":%llu,\"pending\":%zu,\"running\":%zu,"

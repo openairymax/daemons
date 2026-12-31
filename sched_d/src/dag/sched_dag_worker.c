@@ -118,6 +118,8 @@ static size_t sched_dag_collect_ready_batch(sched_service_t *svc, sched_dag_node
             if (r > 0) {
                 sched_dag_node_t *node = dag->nodes[j];
                 node->status = SCHED_DAG_NODE_RUNNING;
+                if (node->started_at_ms == 0)
+                    svc->total_tasks_scheduled++;
                 node->started_at_ms = airy_time_wall_ms();
                 out_nodes[n] = node;
                 out_dags[n] = dag;
@@ -264,6 +266,8 @@ static void sched_dag_run_one(sched_service_t *svc)
     }
     sched_dag_t *dag = svc->dags[dag_idx];
     node->status = SCHED_DAG_NODE_RUNNING;
+    if (node->started_at_ms == 0)
+        svc->total_tasks_scheduled++;
     node->started_at_ms = airy_time_wall_ms();
 
     const char *role = node->role ? node->role : AGENT_VOCAB_FALLBACK;
