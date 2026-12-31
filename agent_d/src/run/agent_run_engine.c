@@ -81,7 +81,6 @@ void agent_run_emit_event(const agent_run_event_sink_t *sink, uint64_t *seq,
 static agent_run_session_t *g_run_sessions = NULL;
 static airy_mtx_t g_run_lock;
 static airy_once_t g_run_once = AIRY_ONCE_INIT;
-
 static void run_lock_once(void)
 {
     airy_mtx_init(&g_run_lock);
