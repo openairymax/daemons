@@ -152,14 +152,35 @@ static obs_metric_t *obs_find(const char *name)
     return m;
 }
 
+static int obs_valid_name(const char *name)
+{
+    if (!name || !(name[0] == '_' || (name[0] >= 'A' && name[0] <= 'Z') ||
+                   (name[0] >= 'a' && name[0] <= 'z')))
+        return 0;
+    size_t len = 0;
+    for (; name[len]; len++) {
+        char c = name[len];
+        if (!(c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+              (c >= '0' && c <= '9')))
+            return 0;
+    }
+    return len <= 128;
+}
+
 int obs_rpc_record(const char *name, double value, const char *unit, obs_metric_type_t type)
 {
-    if (!name)
+    if (!obs_valid_name(name))
+        return AIRY_EINVAL;
+    if (type != OBS_GAUGE && type != OBS_COUNTER)
         return AIRY_EINVAL;
 
     airy_mtx_lock(&g_obs_lock);
     obs_metric_t *m = obs_find(name);
     if (!m) {
+        airy_mtx_unlock(&g_obs_lock);
+        return AIRY_EOVERFLOW;
+    }
+    if (!m->name || !m->help || !m->unit) {
         airy_mtx_unlock(&g_obs_lock);
         return AIRY_ENOMEM;
     }

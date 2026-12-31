@@ -120,6 +120,7 @@ int prometheus_exporter_init(const char *service_name)
         return AIRY_ERR_GENERIC_FAIL;
     }
 
+    airy_mtx_init(&g_req_lock);
     g_initialized = 1;
     SVC_LOG_INFO("C-L10: Prometheus exporter initialized for '%s'", g_module_name);
     return 0;
@@ -132,6 +133,7 @@ void prometheus_exporter_shutdown(void)
 
     um_unregister_module(g_module_name);
     um_shutdown();
+    airy_mtx_destroy(&g_req_lock);
     g_initialized = 0;
     SVC_LOG_INFO("C-L10: Prometheus exporter shutdown");
 }
@@ -269,6 +271,7 @@ int prom_req(const char *name)
 /* 直方图同步基线：obs 侧累计的是观测值总和，这里按增量喂给 um_observe，
  * 使 _sum 等于累计总和且 _count 等于观测次数。 */
 static double g_req_sum[REQUIRED_METRICS_COUNT];
+static airy_mtx_t g_req_lock;
 
 void prom_req_sync(const char *name, double value)
 {
@@ -286,11 +289,13 @@ void prom_req_sync(const char *name, double value)
         return;
     /* 直方图导出只读 sum/count，gauge_set 只写 value 会让 _sum/_count 恒 0。 */
     if (strcmp(type, "histogram") == 0 || strcmp(type, "summary") == 0) {
+        airy_mtx_lock(&g_req_lock);
         double delta = value - g_req_sum[idx];
         if (delta < 0)
             delta = value;
         g_req_sum[idx] = value;
         um_observe(g_module_name, name, delta);
+        airy_mtx_unlock(&g_req_lock);
     } else {
         um_gauge_set(g_module_name, name, value);
     }

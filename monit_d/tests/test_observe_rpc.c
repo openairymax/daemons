@@ -75,6 +75,9 @@ static void test_null_name_rejected(void)
 {
     printf("  test_null_name_rejected...\n");
     assert(obs_rpc_record(NULL, 1.0, NULL, OBS_GAUGE) != 0);
+    assert(obs_rpc_record("bad name", 1.0, NULL, OBS_GAUGE) != 0);
+    assert(obs_rpc_record("bad\"name", 1.0, NULL, OBS_GAUGE) != 0);
+    assert(obs_rpc_record("ok_name", 1.0, NULL, (obs_metric_type_t)99) != 0);
     printf("    PASSED\n");
 }
 
