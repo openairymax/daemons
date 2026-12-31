@@ -31,6 +31,39 @@
 
 static daemon_bootstrap_sd_t *s_bsd = NULL;
 
+typedef struct {
+    airy_thread_t th;
+    atomic_int state;
+} nf_conn_slot_t;
+
+static nf_conn_slot_t s_slots[NOTIFY_D_MAX_CONN];
+
+void nf_conn_done(void *slot)
+{
+    if (slot)
+        atomic_store_explicit(&((nf_conn_slot_t *)slot)->state, 2, memory_order_release);
+}
+
+static void nf_conn_reap(void)
+{
+    for (size_t i = 0; i < NOTIFY_D_MAX_CONN; i++) {
+        if (atomic_load_explicit(&s_slots[i].state, memory_order_acquire) == 2) {
+            airy_platform_thread_join(s_slots[i].th, NULL);
+            atomic_store_explicit(&s_slots[i].state, 0, memory_order_release);
+        }
+    }
+}
+
+void nf_conn_wait_all(void)
+{
+    for (size_t i = 0; i < NOTIFY_D_MAX_CONN; i++) {
+        if (atomic_load_explicit(&s_slots[i].state, memory_order_acquire) != 0) {
+            airy_platform_thread_join(s_slots[i].th, NULL);
+            atomic_store_explicit(&s_slots[i].state, 0, memory_order_release);
+        }
+    }
+}
+
 static void nf_on_signal(int sig)
 {
     (void)sig;
@@ -88,31 +121,29 @@ void nf_conn_admit(airy_sock_t hook_fd)
 #endif
     if (client == AIRY_INVALID_SOCKET)
         return;
-    if (atomic_load_explicit(&g_conns, memory_order_relaxed) >= NOTIFY_D_MAX_CONN) {
-        airy_sock_close(client); /* 过载：拒绝新连接 */
+    nf_conn_reap();
+    size_t idx = 0;
+    while (idx < NOTIFY_D_MAX_CONN &&
+           atomic_load_explicit(&s_slots[idx].state, memory_order_acquire) != 0)
+        idx++;
+    if (idx == NOTIFY_D_MAX_CONN) {
+        airy_sock_close(client);
         return;
     }
-    atomic_fetch_add_explicit(&g_conns, 1, memory_order_relaxed);
     notify_conn_arg_t *carg = AIRY_MALLOC(sizeof(*carg));
     if (!carg) {
         airy_sock_close(client);
-        atomic_fetch_sub_explicit(&g_conns, 1, memory_order_relaxed);
         return;
     }
     carg->fd = client;
     carg->face = face;
-    airy_thread_t th;
-    /* fire-and-forget conn thread: platform primitives on purpose.
-     * Under AIRY_USE_SCHEDULER_THREAD_IMPL the scheduler owns
-     * airy_thread_create/join (join-oriented, no detach API); a
-     * per-conn blocking handler must not occupy the task table. */
-    if (airy_platform_thread_create(&th, notify_d_conn_thread, carg) == 0)
-        airy_platform_thread_detach(th);
-    else {
-        AIRY_FREE(carg);
-        atomic_fetch_sub_explicit(&g_conns, 1, memory_order_relaxed);
-        airy_sock_close(client);
-    }
+    carg->slot = &s_slots[idx];
+    atomic_store_explicit(&s_slots[idx].state, 1, memory_order_release);
+    if (airy_platform_thread_create(&s_slots[idx].th, notify_d_conn_thread, carg) == 0)
+        return;
+    atomic_store_explicit(&s_slots[idx].state, 0, memory_order_release);
+    AIRY_FREE(carg);
+    airy_sock_close(client);
 }
 
 void nf_sd_announce(notify_d_service_t *svc)
@@ -125,6 +156,7 @@ void nf_teardown(void)
 {
     daemon_bootstrap_sd_stop(s_bsd);
     notify_d_stop(&g_service, g_shutdown ? 1 : 0);
+    nf_conn_wait_all();
     notify_d_destroy(&g_service);
     daemon_ipc_ops_cleanup();
     daemon_dome_cleanup();

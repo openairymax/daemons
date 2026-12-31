@@ -33,7 +33,7 @@
 
 #define NOTIFY_D_WS_GUID "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
-atomic_int g_conns = 0;
+
 
 /* SHA1 摘要（WS 握手专用精简实现，combined 已含 GUID）。 */
 static int notify_ws_sha1(const char *combined, unsigned char sha1[20])
@@ -361,8 +361,10 @@ void *notify_d_conn_thread(void *arg)
         hook_svc_serve_conn(carg->fd);
     else
         notify_d_handle_request(svc, carg->fd);
+    void *slot = carg->slot;
     AIRY_FREE(carg);
-    atomic_fetch_sub_explicit(&g_conns, 1, memory_order_relaxed);
+    if (slot)
+        nf_conn_done(slot);
     return NULL;
 }
 

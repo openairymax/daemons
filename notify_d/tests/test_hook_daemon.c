@@ -346,6 +346,15 @@ int main(void)
 
     stop_daemon();
 
+    for (int round = 0; round < 4; round++) {
+        if (spawn_daemon() != 0) {
+            printf("FAILED: restart %d failed\n", round + 1);
+            return 1;
+        }
+        test_health();
+        stop_daemon();
+    }
+
     printf("ALL PASSED\n");
     return 0;
 }

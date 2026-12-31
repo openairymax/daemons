@@ -43,7 +43,6 @@ AIRY_ABI_BEGIN
 /* 进程级状态：svc.c 拥有服务单例与停机标志，net.c 拥有在途连接计数 */
 extern notify_d_service_t g_service;
 extern atomic_int g_shutdown;
-extern atomic_int g_conns;
 
 /* 生命周期域（svc.c 实现，main.c 装配调用） */
 int notify_d_init(notify_d_service_t *svc, int port, const char *sock);
@@ -58,6 +57,8 @@ void *notify_d_conn_thread(void *arg);
 /* 启停策略域（nf_boot.c 实现，main.c 装配调用） */
 void nf_sig_install(void);
 void nf_conn_admit(airy_sock_t hook_fd);
+void nf_conn_done(void *slot);
+void nf_conn_wait_all(void);
 void nf_sd_announce(notify_d_service_t *svc);
 void nf_teardown(void);
 
@@ -68,6 +69,7 @@ void nf_teardown(void);
 typedef struct {
     airy_sock_t fd;
     int face;
+    void *slot;
 } notify_conn_arg_t;
 
 AIRY_ABI_END
