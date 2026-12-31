@@ -16,6 +16,7 @@
 #include "gateway_protocol_router.h"
 #include "gateway_llm_api.h"
 #include "http_gateway.h"
+#include "gateway_dispatch_reqshape.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -325,6 +326,45 @@ static void test_llm_models_list(void)
     printf("  >>> PASSED\n");
 }
 
+
+/**
+ * @brief Test scenario H: request envelope short-body rejection and magic view
+ */
+static void test_req_shape_short_body(void)
+{
+    printf("\n--- Scenario H: request envelope short body ---\n");
+
+    char empty[1] = "";
+    char one[2] = "a";
+    char two[3] = "ab";
+    char three[4] = "abc";
+    gateway_dispatch_req_view_t view;
+    assert(gateway_dispatch_req_shape(NULL, &view) == -1);
+    assert(gateway_dispatch_req_shape(one, NULL) == -1);
+    assert(gateway_dispatch_req_shape(empty, &view) == -1);
+    assert(gateway_dispatch_req_shape(one, &view) == -1);
+    assert(gateway_dispatch_req_shape(two, &view) == -1);
+    assert(gateway_dispatch_req_shape(three, &view) == -1);
+
+    char json[] = "{\"method\":\"health_check\"}";
+    assert(gateway_dispatch_req_shape(json, &view) == 0);
+    assert(view.body == json && view.path == NULL);
+
+    char body[] = "{\"model\":\"m\"}";
+    gateway_http_request_t req = {0};
+    req.magic = GATEWAY_HTTP_REQUEST_MAGIC;
+    req.method = "POST";
+    req.path = "/v1/embeddings";
+    req.body = body;
+    req.body_len = strlen(body);
+    assert(gateway_dispatch_req_shape(&req, &view) == 0);
+    assert(strcmp(view.method, "POST") == 0);
+    assert(strcmp(view.path, "/v1/embeddings") == 0);
+    assert(view.body == body);
+
+    printf("  >>> PASSED\n");
+}
+
 int main(void)
 {
     printf("\n=== Gateway Protocol Router Stats Tests ===\n");
@@ -338,6 +378,7 @@ int main(void)
     test_detect_llm_api_by_path();
     test_http_request_magic();
     test_llm_models_list();
+    test_req_shape_short_body();
 
     printf("\n=== All tests passed ===\n\n");
     return 0;
