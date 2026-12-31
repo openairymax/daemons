@@ -225,6 +225,26 @@ int main(void)
 
     llm_service_destroy(svc);
 
+    /* 5b) 退休表满且有近期待回收装载：拒绝重载，不强行释放旧注册表。 */
+    if (put_file(g_cfg, kCfgA) != 0)
+        return 1;
+    llm_service_t *full = llm_service_create(g_cfg);
+    if (!full) {
+        printf("    FAIL: full service create returned NULL\n");
+        return 1;
+    }
+    full->swap.drain_ms = 50U;
+    for (int i = 0; i < LLM_RETIRED_MAX; i++) {
+        uint32_t ig = 0;
+        check_int("full.enter", svc_swap_enter(&full->swap, &ig), 0);
+        check_int("full.reload", llm_service_reload(full), AIRY_OK);
+        check_int("full.leave", svc_swap_leave(&full->swap, ig), 0);
+    }
+    check_int("full.retired", full->retired_n, LLM_RETIRED_MAX);
+    check_int("full.busy", llm_service_reload(full), AIRY_ERR_BUSY);
+    check_int("full.retired_kept", full->retired_n, LLM_RETIRED_MAX);
+    llm_service_destroy(full);
+
     /* 6) 无配置路径的服务：重载直接返回 1，不产生副作用。 */
     llm_service_t *bare = llm_service_create(NULL);
     if (!bare) {
