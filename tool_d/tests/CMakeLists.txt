@@ -122,6 +122,8 @@ set(TOOL_TEST_SOURCES
     test_web_search.c
     # B4-01: fs_read 截断边界与 1MB 标记写界
     test_fs_bounds.c
+    # B6-04: 插件卸载延后释放句柄
+    test_plugin_ref.c
 )
 # os_sandbox 的 Linux 用例依赖 Landlock/seccomp/unshare/mount 等内核接口；
 # macOS 与 Windows 各有独立的机制验收用例（seatbelt / job object）。
