@@ -365,3 +365,29 @@ cJSON *run_usage_obj(const run_ctx_t *c)
     };
     return agent_usage_obj(&in);
 }
+
+cJSON *run_tokens_obj(const run_ctx_t *c)
+{
+    if (!c)
+        return NULL;
+    cJSON *usage = run_usage_obj(c);
+    const cJSON *pin = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_PROMPT) : NULL;
+    const cJSON *pout = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_COMP) : NULL;
+    const cJSON *tot = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_TOTAL) : NULL;
+    const cJSON *src = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_SRC) : NULL;
+    bool estimated = !usage || !cJSON_IsString(src) || !src->valuestring ||
+                     strcmp(src->valuestring, AIRY_RS_USAGE_PROVIDER) != 0;
+    cJSON *tokens = cJSON_CreateObject();
+    if (!tokens) {
+        if (usage)
+            cJSON_Delete(usage);
+        return NULL;
+    }
+    cJSON_AddNumberToObject(tokens, "input", cJSON_IsNumber(pin) ? pin->valuedouble : 0);
+    cJSON_AddNumberToObject(tokens, "output", cJSON_IsNumber(pout) ? pout->valuedouble : 0);
+    cJSON_AddNumberToObject(tokens, "total", cJSON_IsNumber(tot) ? tot->valuedouble : 0);
+    cJSON_AddBoolToObject(tokens, "estimated", estimated);
+    if (usage)
+        cJSON_Delete(usage);
+    return tokens;
+}

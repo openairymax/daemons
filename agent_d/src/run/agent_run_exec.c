@@ -93,6 +93,9 @@ static cJSON *run_task_state_data(run_ctx_t *c, const char *state, const char *r
         if (c->cancel_at_ms)
             cJSON_AddNumberToObject(d, AIRY_RS_K_CANCELLED_AT, (double)c->cancel_at_ms);
     }
+    cJSON *tokens = run_tokens_obj(c);
+    if (tokens)
+        cJSON_AddItemToObject(d, "tokens", tokens);
     return d;
 }
 

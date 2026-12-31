@@ -66,21 +66,10 @@ static void run_fill_meta(run_ctx_t *c, cJSON *result)
         cJSON_AddStringToObject(result, AIRY_RS_K_CANCELLED_BY, c->cancel_by);
     /* O-96：顶层 tokens 对象与 usage 同源（input/output/total）；usage 缺失时
      * 归零并标记 estimated，避免客户端下钻或把缺失当精确值。 */
-    cJSON *tokens = cJSON_CreateObject();
+    cJSON *tokens = run_tokens_obj(c);
     cJSON *usage = run_usage_obj(c);
-    if (tokens) {
-        const cJSON *pin = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_PROMPT) : NULL;
-        const cJSON *pout = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_COMP) : NULL;
-        const cJSON *tot = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_TOTAL) : NULL;
-        const cJSON *src = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_SRC) : NULL;
-        bool estimated = !usage || !cJSON_IsString(src) || !src->valuestring ||
-                         strcmp(src->valuestring, AIRY_RS_USAGE_PROVIDER) != 0;
-        cJSON_AddNumberToObject(tokens, "input", cJSON_IsNumber(pin) ? pin->valuedouble : 0);
-        cJSON_AddNumberToObject(tokens, "output", cJSON_IsNumber(pout) ? pout->valuedouble : 0);
-        cJSON_AddNumberToObject(tokens, "total", cJSON_IsNumber(tot) ? tot->valuedouble : 0);
-        cJSON_AddBoolToObject(tokens, "estimated", estimated);
+    if (tokens)
         cJSON_AddItemToObject(result, "tokens", tokens);
-    }
     if (usage)
         cJSON_AddItemToObject(result, AIRY_RS_K_USAGE, usage);
     cJSON_AddNumberToObject(result, AIRY_RS_K_ROUNDS_USED, c->rounds_used);
@@ -199,6 +188,9 @@ static void run_tail_end(run_ctx_t *c, const cJSON *res, const cJSON *rt, bool r
     cJSON *usage = run_usage_obj(c);
     if (usage)
         cJSON_AddItemToObject(end, AIRY_RS_K_USAGE, usage);
+    cJSON *tokens = run_tokens_obj(c);
+    if (tokens)
+        cJSON_AddItemToObject(end, "tokens", tokens);
     const cJSON *tr = res ? cJSON_GetObjectItem(res, AIRY_RS_K_TOOL_TRACE) : NULL;
     if (cJSON_IsArray(tr) && cJSON_GetArraySize(tr) > 0)
         cJSON_AddItemToObject(end, AIRY_RS_K_TOOL_TRACE, cJSON_Duplicate(tr, 1));

@@ -105,6 +105,8 @@ int agent_path_res(const char *in, char *out, size_t cap);
 void run_think(run_ctx_t *c);
 void run_tools_evt(run_ctx_t *c);
 cJSON *run_usage_obj(const run_ctx_t *c);
+/* 统一 tokens 契约对象：input/output/total/estimated，缺失时归零并标估计。 */
+cJSON *run_tokens_obj(const run_ctx_t *c);
 
 /* 决策链与裁决复核（agent_run_exec_chain.c）。 */
 void run_chain(run_ctx_t *c);
