@@ -50,6 +50,15 @@ static void test_cache_key_generation(void)
     free(key_a);
     free(key_b);
 
+    char *list_key = tool_cache_key("fs_list", "{\"path\":\".\"}", "agent_a");
+    assert(list_key != NULL);
+    int bars = 0;
+    for (const char *p = list_key; *p; p++)
+        if (*p == '|')
+            bars++;
+    assert(bars == 3);
+    free(list_key);
+
     printf("    PASSED\n");
 }
 

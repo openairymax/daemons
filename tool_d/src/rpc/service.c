@@ -5,10 +5,6 @@
 /**
  * @file service.c
  * @brief Tool service 生命周期/注册表/统计/资源释放/交互审批域。
- *
- * 2026-08-27 域拆分（原 888 行 → 3 文件）：builtin 工具注册与
- * AIRY_AGENT_ACL 预授权见 service_builtin.c，工具执行（同步/流式 + 缓存）
- * 见 service_execute.c；跨文件注册函数经 tool_service_internal.h 声明。
  */
 
 #include "daemon_defaults.h"
@@ -182,7 +178,8 @@ tool_service_t *tool_service_create(const char *config_path)
         AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "null parameter");
     }
 
-    svc->cache = cache_create_string_cache(1024, 3600);
+    const char *ttl_cfg = getenv("AIRY_TOOL_CACHE_TTL_SEC");
+    svc->cache = cache_create_string_cache(1024, ttl_cfg && atoi(ttl_cfg) > 0 ? atoi(ttl_cfg) : 30);
     if (!svc->cache) {
         SVC_LOG_WARN("Cache creation failed, continuing without cache");
     }

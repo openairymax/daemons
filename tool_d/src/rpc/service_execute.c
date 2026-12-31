@@ -3,10 +3,7 @@
 
 /**
  * @file service_execute.c
- * @brief Tool service 执行域：工具执行（同步/流式）、参数校验与结果缓存。
- *
- * 2026-08-27 域拆分（原 service.c 888 行 → 3 文件）：生命周期/注册表/统计
- * 域见 service.c，builtin 工具注册域见 service_builtin.c。
+ * @brief Tool service 执行域：工具执行、参数校验与结果缓存。
  */
 
 #include "airy_memory.h"
@@ -369,6 +366,7 @@ int tool_service_execute(tool_service_t *svc, const tool_execute_request_t *req,
         return ret;
     }
 
+    if (meta->access == TOOL_ACCESS_WRITE) cache_clear(svc->cache);
     cache_tool_result(svc, meta, req->tool_id, req->params_json, subject, res);
 
     *out_result = res;

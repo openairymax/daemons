@@ -647,6 +647,42 @@ static void test_e2e_grep_symlink(tool_service_t *svc)
 #endif
 }
 
+/* B4-09：写类工具成功后目录列表缓存必须失效，fs_list 不得返回写前快照。 */
+static void test_e2e_list_cache_inv(tool_service_t *svc)
+{
+    char name[64];
+    char full[256];
+    snprintf(name, sizeof(name), "cache_inv_%d.txt", (int)getpid());
+    snprintf(full, sizeof(full), "%s/%s", E2E_DIR, name);
+
+    cJSON *l = cJSON_CreateObject();
+    CHECK(l != NULL);
+    cJSON_AddStringToObject(l, "path", E2E_DIR);
+    int ret = -999;
+    tool_result_t *res = run_tool(svc, "fs_list", "tool_d", l, &ret);
+    TEST(ret == 0 && res && res->output && strstr(res->output, name) == NULL,
+         "fs_list 首次结果不含待创建文件");
+    if (res)
+        tool_result_free(res);
+
+    cJSON *w = cJSON_CreateObject();
+    CHECK(w != NULL);
+    cJSON_AddStringToObject(w, "path", full);
+    cJSON_AddStringToObject(w, "content", "cache invalidation");
+    res = run_tool(svc, "fs_write", "tool_d", w, &ret);
+    cJSON_Delete(w);
+    TEST(ret == 0 && res && tool_result_ok(res), "fs_write 创建缓存失效用例文件");
+    if (res)
+        tool_result_free(res);
+
+    res = run_tool(svc, "fs_list", "tool_d", l, &ret);
+    cJSON_Delete(l);
+    TEST(ret == 0 && res && res->output && strstr(res->output, name) != NULL,
+         "fs_write 后 fs_list 返回新文件而非旧缓存");
+    if (res)
+        tool_result_free(res);
+}
+
 int main(void)
 {
     printf("=== t9/2.4.4: 认知层→执行层端到端（tool_service_execute 完整链路）===\n\n");
@@ -681,6 +717,7 @@ int main(void)
 
     test_e2e_coding_crud(svc);
     test_e2e_grep_symlink(svc);
+    test_e2e_list_cache_inv(svc);
     test_e2e_escape(svc);
     test_e2e_fail_closed(svc);
     test_e2e_not_found(svc);

@@ -4,12 +4,7 @@
 #include "airy_memory.h"
 /**
  * @file cache.c
- * @brief Tool-result cache key builder and JSON (de)serialization.
- *
- * The LRU/TTL storage itself is provided by commons cache_common
- * (cache_create_string_cache / cache_get_string / cache_put_string);
- * tool_d only keeps the tool-specific key composition and the
- * tool_result_t JSON mapping.
+ * @brief Tool-result cache key and JSON (de)serialization.
  */
 
 #include "core/cache.h"
@@ -21,6 +16,17 @@
 #include <cjson_helpers.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
+
+static long long list_mtime(const char *params_json)
+{
+    cJSON *root = cJSON_Parse(params_json);
+    cJSON *p = root ? cJSON_GetObjectItemCaseSensitive(root, "path") : NULL;
+    const char *path = (p && cJSON_IsString(p) && p->valuestring[0]) ? p->valuestring : ".";
+    struct stat st; long long mt = stat(path, &st) == 0 ? (long long)st.st_mtime : 0;
+    cJSON_Delete(root);
+    return mt;
+}
 
 char *tool_cache_key(const char *tool_id, const char *params_json, const char *agent_id)
 {
@@ -33,18 +39,20 @@ char *tool_cache_key(const char *tool_id, const char *params_json, const char *a
      * approval). Empty agent_id degrades to the anonymous subject; the static
      * ACL is checked before any cache hit. */
     const char *subject = (agent_id && agent_id[0]) ? agent_id : "anonymous";
+    int is_list = strcmp(tool_id, "fs_list") == 0;
+    long long mt = is_list ? list_mtime(params_json) : 0;
 
     size_t tool_id_len = strlen(tool_id);
     size_t params_len = strlen(params_json);
     size_t subject_len = strlen(subject);
-    size_t len = subject_len + tool_id_len + params_len + 3;
+    size_t len = subject_len + tool_id_len + params_len + 3 + (is_list ? 32 : 0);
 
     char *key = memory_safe_alloc(len);
     if (!key) {
         AIRY_ERROR_NULL(AIRY_ERR_UNKNOWN, "validation failed");
     }
 
-    snprintf(key, len, "%s|%s|%s", subject, tool_id, params_json);
+    snprintf(key, len, mt ? "%s|%s|%s|%lld" : "%s|%s|%s", subject, tool_id, params_json, mt);
     return key;
 }
 
