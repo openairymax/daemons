@@ -191,7 +191,7 @@ static void run_tail_end(run_ctx_t *c, const cJSON *res, const cJSON *rt, bool r
     cJSON *tokens = run_tokens_obj(c);
     if (tokens)
         cJSON_AddItemToObject(end, "tokens", tokens);
-    const cJSON *tr = res ? cJSON_GetObjectItem(res, AIRY_RS_K_TOOL_TRACE) : NULL;
+    const cJSON *tr = cJSON_GetObjectItem(res, AIRY_RS_K_TOOL_TRACE);
     if (cJSON_IsArray(tr) && cJSON_GetArraySize(tr) > 0)
         cJSON_AddItemToObject(end, AIRY_RS_K_TOOL_TRACE, cJSON_Duplicate(tr, 1));
     /* 流式交互轮与同步 result 同源：问题集与引导标记随终态帧下发，
@@ -199,7 +199,7 @@ static void run_tail_end(run_ctx_t *c, const cJSON *res, const cJSON *rt, bool r
     if (c->gccp_round && c->rc == 0) {
         cJSON_AddBoolToObject(end, "interaction_required", 1);
         cJSON_AddBoolToObject(end, "gccp_need_interaction", 1);
-        const cJSON *q = res ? cJSON_GetObjectItem(res, "gccp_questions") : NULL;
+        const cJSON *q = cJSON_GetObjectItem(res, "gccp_questions");
         if (q)
             cJSON_AddItemToObject(end, "gccp_questions", cJSON_Duplicate(q, 1));
     }

@@ -199,10 +199,10 @@ static void test_usage_obj(void)
 }
 
 /* 0.1.21 B7-26：task_state/run_end/result 共用 tokens 三键对象，缺省归零。 */
-static void test_tokens_obj(void)
+static void check_toks(const agent_usage_in_t *in, double exp_in, double exp_out,
+                       double exp_tot, const char *label)
 {
-    agent_usage_in_t in = {120, 100, 20, 400, 80, 0.0015};
-    cJSON *t = agent_tok_obj(&in);
+    cJSON *t = agent_tok_obj(in);
     CHECK(t != NULL, "tokens: built");
     if (!t)
         return;
@@ -210,35 +210,23 @@ static void test_tokens_obj(void)
     cJSON *pin = cJSON_GetObjectItem(t, "input");
     cJSON *pout = cJSON_GetObjectItem(t, "output");
     cJSON *tot = cJSON_GetObjectItem(t, "total");
-    CHECK(cJSON_IsNumber(pin) && pin->valuedouble == 100, "tokens: input numeric");
-    CHECK(cJSON_IsNumber(pout) && pout->valuedouble == 20, "tokens: output numeric");
-    CHECK(cJSON_IsNumber(tot) && tot->valuedouble == 120, "tokens: total numeric");
+    CHECK(cJSON_IsNumber(pin) && pin->valuedouble == exp_in, label);
+    CHECK(cJSON_IsNumber(pout) && pout->valuedouble == exp_out, label);
+    CHECK(cJSON_IsNumber(tot) && tot->valuedouble == exp_tot, label);
     CHECK(cJSON_GetObjectItem(t, "estimated") == NULL, "tokens: no extra keys");
     cJSON_Delete(t);
-
-    agent_usage_in_t zero = {0, 0, 0, 0, 0, 0};
-    t = agent_tok_obj(&zero);
-    pin = t ? cJSON_GetObjectItem(t, "input") : NULL;
-    pout = t ? cJSON_GetObjectItem(t, "output") : NULL;
-    tot = t ? cJSON_GetObjectItem(t, "total") : NULL;
-    CHECK(cJSON_IsNumber(pin) && pin->valuedouble == 0 && cJSON_IsNumber(pout) &&
-              pout->valuedouble == 0 && cJSON_IsNumber(tot) && tot->valuedouble == 0,
-          "tokens: zero defaults non-null");
-    cJSON_Delete(t);
-
-    agent_usage_in_t est = {0, 0, 0, 400, 40, 0};
-    t = agent_tok_obj(&est);
-    pin = t ? cJSON_GetObjectItem(t, "input") : NULL;
-    pout = t ? cJSON_GetObjectItem(t, "output") : NULL;
-    tot = t ? cJSON_GetObjectItem(t, "total") : NULL;
-    CHECK(cJSON_IsNumber(pin) && pin->valuedouble == 100 && cJSON_IsNumber(pout) &&
-              pout->valuedouble == 10 && cJSON_IsNumber(tot) && tot->valuedouble == 110,
-          "tokens: estimated split matches usage");
-    cJSON_Delete(t);
-
-    CHECK(agent_tok_obj(NULL) == NULL, "tokens: null input rejected");
 }
 
+static void test_tokens_obj(void)
+{
+    agent_usage_in_t in = {120, 100, 20, 400, 80, 0.0015};
+    check_toks(&in, 100, 20, 120, "tokens: provider numeric");
+    agent_usage_in_t zero = {0, 0, 0, 0, 0, 0};
+    check_toks(&zero, 0, 0, 0, "tokens: zero defaults non-null");
+    agent_usage_in_t est = {0, 0, 0, 400, 40, 0};
+    check_toks(&est, 100, 10, 110, "tokens: estimated split matches usage");
+    CHECK(agent_tok_obj(NULL) == NULL, "tokens: null input rejected");
+}
 int main(void)
 {
     test_init();
