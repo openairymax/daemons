@@ -67,6 +67,20 @@ int test_dag_failure_cascade(void)
     return 0;
 }
 
+static int cancel_probe_ok(void)
+{
+    return g_cancel_count == 2 && strstr(g_cancel_ids[0], "/A") != NULL &&
+           strstr(g_cancel_ids[1], "/B") != NULL;
+}
+
+static int cancel_nodes_ok(const char *json)
+{
+    const char *a = strstr(json, "\"goal\":\"block-A\"");
+    const char *b = strstr(json, "\"goal\":\"block-B\"");
+    return a != NULL && strstr(a, "\"status\":\"canceled\"") != NULL && b != NULL &&
+           strstr(b, "\"status\":\"canceled\"") != NULL;
+}
+
 int test_dag_cancel(void)
 {
     printf("=== test_dag_cancel ===\n");
@@ -117,8 +131,7 @@ int test_dag_cancel(void)
         sched_service_destroy(svc);
         return 1;
     }
-    if (g_cancel_count != 2 || !strstr(g_cancel_ids[0], "/A") ||
-        !strstr(g_cancel_ids[1], "/B")) {
+    if (!cancel_probe_ok()) {
         printf("  FAILED: cancel probe count=%d ids=[%s][%s] (expect 2: /A,/B)\n",
                (int)g_cancel_count, g_cancel_ids[0], g_cancel_ids[1]);
         g_block = 0;
@@ -147,10 +160,7 @@ int test_dag_cancel(void)
         sched_service_destroy(svc);
         return 1;
     }
-    const char *a_node = strstr(json, "\"goal\":\"block-A\"");
-    const char *b_node = strstr(json, "\"goal\":\"block-B\"");
-    if (a_node == NULL || strstr(a_node, "\"status\":\"canceled\"") == NULL ||
-        b_node == NULL || strstr(b_node, "\"status\":\"canceled\"") == NULL) {
+    if (!cancel_nodes_ok(json)) {
         printf("  FAILED: running nodes A/B not normalized to canceled\n");
         AIRY_FREE(json);
         AIRY_FREE(dag_id);
