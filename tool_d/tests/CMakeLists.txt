@@ -120,6 +120,8 @@ set(TOOL_TEST_SOURCES
     test_net_guard.c
     # S-P1-06: 可配置 provider 配置读取与 JSON 结果解析
     test_web_search.c
+    # B4-01: fs_read 截断边界与 1MB 标记写界
+    test_fs_bounds.c
 )
 # os_sandbox 的 Linux 用例依赖 Landlock/seccomp/unshare/mount 等内核接口；
 # macOS 与 Windows 各有独立的机制验收用例（seatbelt / job object）。

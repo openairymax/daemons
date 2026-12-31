@@ -99,6 +99,7 @@ char *builtin_read_all(FILE *fp, int *out_truncated)
     char *buf = (char *)AIRY_MALLOC(cap);
     if (!buf) return NULL;
     char chunk[4096];
+    int cut = 0;
     for (;;) {
         size_t n = fread(chunk, 1, sizeof(chunk), fp);
         if (n == 0) break;
@@ -107,12 +108,16 @@ char *builtin_read_all(FILE *fp, int *out_truncated)
             if (new_cap > BUILTIN_OUTPUT_CAP)
                 new_cap = BUILTIN_OUTPUT_CAP;
             if (new_cap <= cap) {
-
-                len = cap - 1;
+                if (len >= cap)
+                    len = cap - 1;
+                cut = 1;
                 break;
             }
             char *nb = (char *)AIRY_REALLOC(buf, new_cap);
-            if (!nb) break;
+            if (!nb) {
+                cut = 1;
+                break;
+            }
             buf = nb;
             cap = new_cap;
         }
@@ -120,15 +125,15 @@ char *builtin_read_all(FILE *fp, int *out_truncated)
             n = cap - len - 1;
             __builtin_memcpy(buf + len, chunk, n);
             len += n;
+            cut = 1;
             break;
         }
         __builtin_memcpy(buf + len, chunk, n);
         len += n;
     }
     buf[len] = '\0';
-    if (out_truncated) {
-        *out_truncated = (len >= cap - 1);
-    }
+    if (out_truncated)
+        *out_truncated = cut;
     return buf;
 }
 

@@ -58,7 +58,11 @@ int fs_read_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *re
         return rc;
     if (truncated) {
         const char mark[] = "[output truncated at 1MB]";
-        __builtin_memcpy(content + BUILTIN_OUTPUT_CAP - sizeof(mark), mark, sizeof(mark));
+        size_t used = strlen(content);
+        size_t room = BUILTIN_OUTPUT_CAP - sizeof(mark);
+        if (used > room)
+            used = room;
+        __builtin_memcpy(content + used, mark, sizeof(mark));
     }
     return btool_okout(res, content);
 }
