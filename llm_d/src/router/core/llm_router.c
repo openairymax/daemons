@@ -237,6 +237,7 @@ int llm_router_route(const llm_route_request_t *request, llm_route_result_t *res
 
     AIRY_MEMSET(result, 0, sizeof(llm_route_result_t));
 
+    AIRY_MUTEX_LOCK(&ctx->mutex);
     llm_route_strategy_t strategy = request->strategy;
     if (strategy >= LLM_ROUTE_COUNT) {
         strategy = ctx->default_strategy;
@@ -250,6 +251,7 @@ int llm_router_route(const llm_route_request_t *request, llm_route_result_t *res
 
     const char *name = "UNKNOWN";
     int ret = route_dispatch(ctx, request, result, strategy, &name);
+    AIRY_MUTEX_UNLOCK(&ctx->mutex);
 
     route_account(ctx, request, result, strategy, ret, name);
     return ret;
@@ -281,6 +283,7 @@ int llm_router_pick(const llm_route_request_t *request, llm_route_result_t *out,
     if (!ctx->initialized)
         return AIRY_ERR_SYS_NOT_INIT;
 
+    AIRY_MUTEX_LOCK(&ctx->mutex);
     n = router_get_eligible(request, eps, LLM_ROUTER_MAX_ENDPOINTS);
     in_tok = router_estimate_tokens(request->prompt, request->prompt_len);
     out_tok = request->max_tokens ? request->max_tokens : LLM_ROUTE_EST_OUTPUT_TOKENS;
@@ -300,6 +303,7 @@ int llm_router_pick(const llm_route_request_t *request, llm_route_result_t *out,
     for (size_t i = 0; i < take; i++)
         router_fill_result(&out[i], eps[i], LLM_ROUTE_COST, 100, in_tok, out_tok);
     *out_count = take;
+    AIRY_MUTEX_UNLOCK(&ctx->mutex);
     return 0;
 }
 
