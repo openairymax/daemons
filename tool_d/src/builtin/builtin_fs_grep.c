@@ -150,6 +150,25 @@ static int grep_file(const char *full, grep_ctx_t *g)
     return g->done;
 }
 
+/* Classify one entry without following links: a symlink inside the workspace
+ * may target any host file outside the confined root, and stat() would report
+ * the target's regular-file mode so the content would be read and matched.
+ * lstat keeps symlinks out of both traversal and content reads. */
+static int grep_kind(grep_ctx_t *g, const char *full, const char *nm)
+{
+    struct stat st;
+#ifdef _WIN32
+    if (stat(full, &st) != 0) return 0;
+#else
+    if (lstat(full, &st) != 0 || S_ISLNK(st.st_mode)) return 0;
+#endif
+    if (g->count >= g->max) return -1;
+    if (S_ISDIR(st.st_mode)) return 1;
+    if (!S_ISREG(st.st_mode) || st.st_size > BUILTIN_SCAN_MAX_FILE_BYTES) return 0;
+    if (g->glob && !builtin_glob_seg_match(g->glob, nm)) return 0;
+    return 2;
+}
+
 static void grep_walk(const char *base, grep_ctx_t *g, int depth)
 {
     if (builtin_deadline_hit(g->deadline) || depth > BUILTIN_SCAN_MAX_DEPTH) {
@@ -164,31 +183,12 @@ static void grep_walk(const char *base, grep_ctx_t *g, int depth)
         if (grep_skip(nm)) continue;
         char full[AIRY_PATH_MAX];
         snprintf(full, sizeof(full), "%s/%s", base, nm);
-        /* Classify without following links: a symlink inside the workspace
-         * may target any host file outside the confined root, and stat()
-         * would report the target's regular-file mode so the content would
-         * be read and matched. lstat keeps symlinks out of both traversal
-         * and content reads. */
-        struct stat st;
-#ifdef _WIN32
-        if (stat(full, &st) != 0) continue;
-#else
-        if (lstat(full, &st) != 0) continue;
-        if (S_ISLNK(st.st_mode)) {
-            if (g->glob && !builtin_glob_seg_match(g->glob, nm)) continue;
-            if (g->count >= g->max) break;
-            (void)grep_emit(g, full, 0, "[symlink not followed]", 23);
-            continue;
-        }
-#endif
-        if (S_ISDIR(st.st_mode)) {
+        int kind = grep_kind(g, full, nm);
+        if (kind < 0) break;
+        if (kind == 1)
             grep_walk(full, g, depth + 1);
-            continue;
-        }
-        if (!S_ISREG(st.st_mode) || st.st_size > BUILTIN_SCAN_MAX_FILE_BYTES) continue;
-        if (g->glob && !builtin_glob_seg_match(g->glob, nm)) continue;
-        if (g->count >= g->max) break;
-        (void)grep_file(full, g);
+        else if (kind == 2)
+            (void)grep_file(full, g);
     }
     closedir(d);
 }
