@@ -14,6 +14,7 @@
 #include "error.h"
 
 #include <assert.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -257,6 +258,40 @@ static void test_health_fresh(void)
     printf("health freshness test passed\n\n");
 }
 
+static sched_service_t *g_fb_svc;
+
+static void *fb_worker(void *arg)
+{
+    const char *id = (const char *)arg;
+    for (int i = 0; i < 50; i++)
+        assert(sched_feedback(g_fb_svc, id, true, (uint64_t)(10 + i)) == 0);
+    return NULL;
+}
+
+static void test_fb_concurrent(void)
+{
+    printf("=== Testing concurrent feedback persistence ===\n");
+    sched_service_t *svc = make_svc(SCHED_STRATEGY_WEIGHTED);
+    char ids[4][16];
+    pthread_t th[4];
+    g_fb_svc = svc;
+    for (int i = 0; i < 4; i++) {
+        snprintf(ids[i], sizeof(ids[i]), "cf-%d", i);
+        reg(svc, ids[i], 0.5f, 1.0f);
+    }
+    for (int i = 0; i < 4; i++)
+        assert(pthread_create(&th[i], NULL, fb_worker, ids[i]) == 0);
+    for (int i = 0; i < 4; i++)
+        assert(pthread_join(th[i], NULL) == 0);
+    for (int i = 0; i < 4; i++) {
+        uint32_t n = 0;
+        assert(sched_lookup(ids[i], NULL, NULL, NULL, &n) == 0);
+        assert(n == 50);
+    }
+    sched_service_destroy(svc);
+    printf("concurrent feedback test passed\n\n");
+}
+
 int main(void)
 {
     int ret = 0;
@@ -269,6 +304,7 @@ int main(void)
     test_lat_select();
     test_hb_full();
     test_health_fresh();
+    test_fb_concurrent();
     printf("All feedback tests passed!\n");
     return ret;
 }

@@ -10,11 +10,20 @@
 #include "platform.h"
 #include "svc_logger.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <process.h>
+#define SCHED_PID() ((long)_getpid())
+#else
+#include <unistd.h>
+#define SCHED_PID() ((long)getpid())
+#endif
 
 #define SCHED_STATE_MAX_LINE 1024
+static _Atomic unsigned long sched_tmp_seq;
 
 static int sched_path(char *buf, size_t cap)
 {
@@ -126,8 +135,10 @@ int sched_store(const char *agent_id, float weight, float success, uint32_t avg,
     char path[512];
     if (!agent_id || !*agent_id || sched_path(path, sizeof(path)) != 0)
         return -1;
-    char tmp[560];
-    if (snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= (int)sizeof(tmp))
+    char tmp[600];
+    unsigned long seq = atomic_fetch_add(&sched_tmp_seq, 1);
+    if (snprintf(tmp, sizeof(tmp), "%s.%ld.%lu.tmp", path, SCHED_PID(), seq) >=
+        (int)sizeof(tmp))
         return -1;
     FILE *in = fopen(path, "r");
     FILE *out = fopen(tmp, "w");

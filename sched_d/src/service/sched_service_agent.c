@@ -186,8 +186,8 @@ int sched_feedback(sched_service_t *service, const char *agent_id, bool ok, uint
     float success_out = agent->success_rate;
     uint32_t avg_out = agent->avg_response_time_ms;
     uint32_t samples_out = service->agent_samples[idx];
-    airy_mtx_unlock(&service->lock);
     (void)sched_store(agent_id, weight_out, success_out, avg_out, samples_out);
+    airy_mtx_unlock(&service->lock);
     return 0;
 }
 
