@@ -143,6 +143,34 @@ int llm_rtr_reset_eps(void)
     return 0;
 }
 
+int rtr_swap_eps(const llm_endpoint_t *eps, size_t count)
+{
+    router_ctx_t *ctx = router_ctx_get();
+    if (!ctx->initialized)
+        return -1;
+    if (count > LLM_ROUTER_MAX_ENDPOINTS || (count && !eps))
+        return -1;
+
+    AIRY_MUTEX_LOCK(&ctx->mutex);
+    rtr_state_capture();
+    ctx->endpoint_count = 0;
+    ctx->round_robin_index = 0;
+    for (size_t i = 0; i < count; i++) {
+        llm_endpoint_t *slot = &ctx->endpoints[ctx->endpoint_count++];
+        AIRY_MEMCPY(slot, &eps[i], sizeof(llm_endpoint_t));
+        slot->consec_fail = 0U;
+        slot->last_fail_ms = 0U;
+        slot->open_until_ms = 0U;
+        slot->probe_until_ms = 0U;
+        slot->probe_fail = 0U;
+        slot->open_level = 0U;
+        rtr_ep_restore(slot);
+    }
+    AIRY_MUTEX_UNLOCK(&ctx->mutex);
+    AIRY_LOG_INFO("C-L02: LLMRouter: endpoint table replaced (%zu)", count);
+    return 0;
+}
+
 /* 策略分派：六个策略各一条选路规则。COST 失败回落轮询并改写展示名，
  * FALLBACK 按轮询→成本→时延次序试探；展示名随实际命中的规则回写。 */
 static int route_dispatch(router_ctx_t *ctx, const llm_route_request_t *request,

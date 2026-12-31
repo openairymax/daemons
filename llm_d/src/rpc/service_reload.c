@@ -71,7 +71,7 @@ static int retire_reserve(llm_service_t *svc)
     return full;
 }
 
-static void retire_unreserve(llm_service_t *svc)
+static void retire_drop(llm_service_t *svc)
 {
     airy_mtx_lock(&svc->lock);
     if (svc->retire_reserved > 0)
@@ -111,7 +111,7 @@ static void old_dispose(llm_service_t *svc, provider_registry_t *reg, void *rule
                      (unsigned)LLM_RETIRED_GRACE_MS);
         return;
     }
-    retire_unreserve(svc);
+    retire_drop(svc);
     provider_registry_destroy(reg);
     free_pricing_rules((pricing_rule_t *)rules, rule_n);
 }
@@ -191,7 +191,7 @@ int llm_service_reload(llm_service_t *svc)
     /* 排空段：这段时间新请求一律判忙，不排队。 */
     int forced = svc_swap_begin(&svc->swap);
     if (forced < 0) {
-        retire_unreserve(svc);
+        retire_drop(svc);
         provider_registry_destroy(nreg);
         llm_boot_drop(&b);
         return 1;
@@ -216,8 +216,7 @@ int llm_service_reload(llm_service_t *svc)
         SVC_LOG_WARN("C-L02: SVC: pricing table swap failed — cost keeps previous prices");
 
     /* 端点表按新注册表整表重建：追加式注册会把已下线模型永久留在表里。 */
-    if (llm_rtr_reset_eps() == 0)
-        register_router_endpoints(svc);
+    register_router_endpoints(svc);
     /* 探测视图同样按新注册表重建，否则 status 在重载后仍展示旧端点。 */
     if (s_health_hook)
         s_health_hook();

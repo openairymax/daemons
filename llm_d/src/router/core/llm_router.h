@@ -158,6 +158,9 @@ int llm_router_register_endpoint(const llm_endpoint_t *endpoint);
  */
 int llm_rtr_reset_eps(void);
 
+/** 原子替换端点表：构建完成后一次加锁换入，选路永不见到空表中间态。 */
+int rtr_swap_eps(const llm_endpoint_t *eps, size_t count);
+
 /** 按请求选路。@return 0 成功，非 0 失败。 */
 int llm_router_route(const llm_route_request_t *request, llm_route_result_t *result);
 
