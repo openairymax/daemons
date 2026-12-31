@@ -173,7 +173,7 @@ int notify_d_broadcast_event(notify_d_service_t *svc, const notify_event_t *even
     size_t msg_len = strlen(json_msg);
     size_t broadcast_count = 0;
 
-    for (size_t i = 0; i < svc->client_count; i++) {
+    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++) {
         notify_client_t *client = &svc->clients[i];
         if (!client->active)
             continue;
@@ -194,7 +194,7 @@ void notify_d_sse_heartbeat(notify_d_service_t *svc)
     /* SSE 注释帧（":" 开头）按规范被客户端解析器忽略，仅维持空闲计数
      * 复位（gateway epoch watch 侧 recv 到数据即清 idle）；调用方持锁，
      * 9 字节短帧发送与 accept 路径持锁发 SSE 握手头同为既有模式。 */
-    for (size_t i = 0; i < svc->client_count; i++) {
+    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++) {
         notify_client_t *client = &svc->clients[i];
         if (!client->active || client->type != NOTIFY_CLIENT_SSE ||
             !client->handshake_done)

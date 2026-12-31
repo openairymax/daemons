@@ -123,7 +123,7 @@ static void ntf_list(ntf_call_t *c)
 
     topics.count = 0;
     airy_mtx_lock(&c->svc->lock);
-    for (size_t i = 0; i < c->svc->client_count; i++) {
+    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++) {
         if (!c->svc->clients[i].active)
             continue;
         clients++;
@@ -145,7 +145,7 @@ static void ntf_list(ntf_call_t *c)
     for (size_t k = 0; k < topics.count; k++) {
         size_t active = 0;
         airy_mtx_lock(&c->svc->lock);
-        for (size_t i = 0; i < c->svc->client_count; i++) {
+        for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++) {
             if (c->svc->clients[i].active && c->svc->clients[i].topic &&
                 strcmp(c->svc->clients[i].topic, topics.names[k]) == 0)
                 active++;
@@ -173,8 +173,7 @@ static void ntf_health(ntf_call_t *c)
     int running = svc->event_running ? 1 : 0;
     uint64_t notified = svc->notified_count;
     uint64_t errors = svc->error_count;
-    for (size_t i = 0; i < svc->client_count; i++)
-        act += svc->clients[i].active ? 1 : 0;
+    act = ntf_active(svc);
     for (size_t i = 0; i < svc->subscription_count; i++)
         subs += svc->subscriptions[i].active ? 1 : 0;
     airy_mtx_unlock(&svc->lock);
@@ -209,7 +208,7 @@ static void ntf_stats(ntf_call_t *c)
 
     airy_mtx_lock(&svc->lock);
     size_t pending = svc->pending_count;
-    size_t clients = svc->client_count;
+    size_t clients = ntf_active(svc);
     uint64_t notified = svc->notified_count;
     uint64_t errors = svc->error_count;
     airy_mtx_unlock(&svc->lock);

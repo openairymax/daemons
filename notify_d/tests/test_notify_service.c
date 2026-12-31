@@ -42,7 +42,35 @@ static void test_init_destroy(void)
     assert(notify_d_service_init(&g_svc) == AIRY_SUCCESS);
     assert(g_svc.pending_count == 0);
     assert(g_svc.subscription_count == 0);
-    assert(g_svc.client_count == 0);
+    assert(ntf_active(&g_svc) == 0);
+    notify_d_service_destroy(&g_svc);
+    printf("    PASSED\n");
+}
+
+static void test_client_slots(void)
+{
+    printf("  test_client_slots...\n");
+    assert(notify_d_service_init(&g_svc) == AIRY_SUCCESS);
+    for (int i = 0; i < 1000; i++) {
+        notify_client_t *c = ntf_slot_get(&g_svc);
+        assert(c != NULL);
+        c->active = 1;
+        c->topic = AIRY_STRDUP("t");
+        assert(ntf_active(&g_svc) == 1);
+        ntf_slot_put(c);
+        assert(ntf_active(&g_svc) == 0);
+    }
+    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++) {
+        notify_client_t *c = ntf_slot_get(&g_svc);
+        assert(c != NULL);
+        c->active = 1;
+    }
+    assert(ntf_slot_get(&g_svc) == NULL);
+    assert(ntf_active(&g_svc) == NOTIFY_D_MAX_CLIENTS);
+    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i += 2)
+        ntf_slot_put(&g_svc.clients[i]);
+    assert(ntf_active(&g_svc) == NOTIFY_D_MAX_CLIENTS / 2);
+    assert(ntf_slot_get(&g_svc) == &g_svc.clients[0]);
     notify_d_service_destroy(&g_svc);
     printf("    PASSED\n");
 }
@@ -287,7 +315,6 @@ static void test_broadcast_to_subscribed_client(void)
     client->active = 1;
     client->client_id = AIRY_STRDUP("agent-1");
     client->topic = AIRY_STRDUP("none");
-    g_svc.client_count = 1;
 
     notify_event_t ev = {0};
     ev.message = "alert msg";
@@ -345,7 +372,6 @@ static void attach_one_client(int fd, int type)
     client->handshake_done = 1;
     client->client_id = AIRY_STRDUP("agent-1");
     client->topic = AIRY_STRDUP("none");
-    g_svc.client_count = 1;
 }
 
 static size_t drain_fd(int fd, char *buf, size_t cap)
@@ -490,6 +516,7 @@ int main(void)
 {
     printf("=== Notify Service Unit Tests ===\n");
     test_init_destroy();
+    test_client_slots();
     test_publish_enqueues_event();
     test_subscribe_unsubscribe();
     test_dispatch_responses_valid_json();

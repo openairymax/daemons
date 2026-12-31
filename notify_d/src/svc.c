@@ -181,11 +181,10 @@ int notify_d_stop(notify_d_service_t *svc, int force)
         svc->force_stop = 1;
     }
 
-    for (size_t i = 0; i < svc->client_count; i++) {
+    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++) {
         if (force && svc->clients[i].active && svc->clients[i].fd != AIRY_INVALID_SOCKET) {
             airy_sock_close(svc->clients[i].fd);
-            svc->clients[i].fd = AIRY_INVALID_SOCKET;
-            svc->clients[i].active = 0;
+            ntf_slot_put(&svc->clients[i]);
         }
     }
 
@@ -212,7 +211,7 @@ int notify_d_stop(notify_d_service_t *svc, int force)
 #endif
 
     SVC_LOG_INFO("notify_d: service stopped (force=%d, pending=%zu, clients=%zu)", force,
-                 svc->pending_count, svc->client_count);
+                 svc->pending_count, ntf_active(svc));
     return AIRY_SUCCESS;
 }
 
@@ -240,11 +239,7 @@ int notify_d_healthcheck(notify_d_service_t *svc)
 
     airy_mtx_lock(&svc->lock);
     int healthy = svc->running && svc->event_running ? 1 : 0;
-    size_t active_clients = 0;
-    for (size_t i = 0; i < svc->client_count; i++) {
-        if (svc->clients[i].active)
-            active_clients++;
-    }
+    size_t active_clients = ntf_active(svc);
     size_t pending = svc->pending_count;
     size_t error_count = svc->error_count;
     size_t notified_count = svc->notified_count;

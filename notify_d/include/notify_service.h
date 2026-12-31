@@ -80,7 +80,6 @@ typedef struct {
     uint64_t notified_count;
     uint64_t error_count;
     notify_client_t clients[NOTIFY_D_MAX_CLIENTS];
-    size_t client_count;
     notify_event_t *pending[NOTIFY_D_MAX_PENDING];
     size_t pending_head;
     size_t pending_tail;
@@ -98,6 +97,9 @@ typedef struct {
 
 int notify_d_service_init(notify_d_service_t *svc);
 void notify_d_service_destroy(notify_d_service_t *svc);
+size_t ntf_active(const notify_d_service_t *svc);
+notify_client_t *ntf_slot_get(notify_d_service_t *svc);
+void ntf_slot_put(notify_client_t *client);
 
 
 int notify_d_subscribe(notify_d_service_t *svc, const char *topic, const char *client_id);

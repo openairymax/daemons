@@ -90,15 +90,44 @@ void notify_d_service_destroy(notify_d_service_t *svc)
 
     notify_d_drain(svc);
 
-    for (size_t i = 0; i < svc->client_count; i++) {
-        AIRY_FREE(svc->clients[i].topic);
-        AIRY_FREE(svc->clients[i].client_id);
-        svc->clients[i].topic = NULL;
-        svc->clients[i].client_id = NULL;
-    }
-    svc->client_count = 0;
+    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++)
+        ntf_slot_put(&svc->clients[i]);
 
     airy_mtx_destroy(&svc->lock);
+}
+
+size_t ntf_active(const notify_d_service_t *svc)
+{
+    size_t n = 0;
+    if (!svc)
+        return 0;
+    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++)
+        n += svc->clients[i].active ? 1 : 0;
+    return n;
+}
+
+notify_client_t *ntf_slot_get(notify_d_service_t *svc)
+{
+    if (!svc)
+        return NULL;
+    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++) {
+        if (!svc->clients[i].active) {
+            AIRY_MEMSET(&svc->clients[i], 0, sizeof(svc->clients[i]));
+            svc->clients[i].fd = AIRY_INVALID_SOCKET;
+            return &svc->clients[i];
+        }
+    }
+    return NULL;
+}
+
+void ntf_slot_put(notify_client_t *client)
+{
+    if (!client)
+        return;
+    AIRY_FREE(client->topic);
+    AIRY_FREE(client->client_id);
+    AIRY_MEMSET(client, 0, sizeof(*client));
+    client->fd = AIRY_INVALID_SOCKET;
 }
 
 static notify_subscription_t *notify_d_find_subscription(notify_d_service_t *svc,

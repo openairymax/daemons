@@ -212,17 +212,6 @@ static int notify_d_ws_upgrade(notify_d_service_t *svc, notify_client_t *client,
     return 0;
 }
 
-static notify_client_t *notify_d_find_client_slot(notify_d_service_t *svc)
-{
-    for (size_t i = 0; i < NOTIFY_D_MAX_CLIENTS; i++) {
-        if (!svc->clients[i].active)
-            return &svc->clients[i];
-    }
-    if (svc->client_count < NOTIFY_D_MAX_CLIENTS)
-        return &svc->clients[svc->client_count];
-    AIRY_ERROR_NULL(AIRY_ERR_UNKNOWN, "max clients reached");
-}
-
 static void notify_d_handle_request(notify_d_service_t *svc, airy_sock_t client_fd);
 
 /* 取请求头字段值的堆副本；缺失、空值或超长（>= lim）返回 NULL。 */
@@ -270,7 +259,7 @@ static notify_client_t *notify_d_register(notify_d_service_t *svc, airy_sock_t f
     int is_sse = (strstr(buffer, "Accept: text/event-stream") != NULL);
 
     airy_mtx_lock(&svc->lock);
-    notify_client_t *client = notify_d_find_client_slot(svc);
+    notify_client_t *client = ntf_slot_get(svc);
     if (!client) {
         airy_mtx_unlock(&svc->lock);
         const char *busy = "{\"error\":\"max_clients_reached\"}";
@@ -279,7 +268,6 @@ static notify_client_t *notify_d_register(notify_d_service_t *svc, airy_sock_t f
         return NULL;
     }
 
-    AIRY_MEMSET(client, 0, sizeof(*client));
     client->fd = fd;
     client->connected_at = (uint64_t)time(NULL);
     client->last_activity = client->connected_at;
@@ -295,17 +283,14 @@ static notify_client_t *notify_d_register(notify_d_service_t *svc, airy_sock_t f
                                   "\r\n";
         airy_sock_send(fd, sse_headers, strlen(sse_headers));
         client->handshake_done = 1;
-        svc->client_count++;
         return client;
     }
 
     if (is_upgrade) {
         client->type = NOTIFY_CLIENT_WEBSOCKET;
-        if (notify_d_ws_upgrade(svc, client, buffer) == 0) {
-            svc->client_count++;
+        if (notify_d_ws_upgrade(svc, client, buffer) == 0)
             return client;
-        }
-        client->active = 0;
+        ntf_slot_put(client);
         airy_mtx_unlock(&svc->lock);
         airy_sock_close(fd);
         return NULL;
@@ -314,7 +299,6 @@ static notify_client_t *notify_d_register(notify_d_service_t *svc, airy_sock_t f
     client->type = NOTIFY_CLIENT_SOCKET;
     char *topic = notify_d_hdr_take(buffer, "X-Topic: ", NOTIFY_D_MAX_BUFFER);
     client->topic = topic ? topic : AIRY_STRDUP("inbound");
-    svc->client_count++;
     if (notify_d_enqueue(svc, buffer, client->topic, NULL) == 0)
         svc->notified_count++;
     else
@@ -331,11 +315,7 @@ static void notify_d_reply_stats(notify_d_service_t *svc, notify_client_t *clien
     }
 
     uint64_t uptime = (uint64_t)time(NULL) - svc->start_time;
-    size_t active_clients = 0;
-    for (size_t i = 0; i < svc->client_count; i++) {
-        if (svc->clients[i].active)
-            active_clients++;
-    }
+    size_t active_clients = ntf_active(svc);
     size_t depth = svc->pending_count;
     size_t notified = svc->notified_count;
     size_t errors = svc->error_count;
@@ -363,8 +343,7 @@ static void notify_d_reply_stats(notify_d_service_t *svc, notify_client_t *clien
     airy_sock_close(fd);
 
     airy_mtx_lock(&svc->lock);
-    client->active = 0;
-    client->fd = AIRY_INVALID_SOCKET;
+    ntf_slot_put(client);
     airy_mtx_unlock(&svc->lock);
 }
 
