@@ -103,6 +103,8 @@ typedef struct {
     /* 下游取消标记：chunk 回调返回非 0 后置位，后续 chunk 直接短路，
      * 传输层据此把 CURLE_WRITE_ERROR 判为取消而非上游故障。 */
     int cancelled;
+    /* 累积缓冲 OOM 标记：置位后拒绝继续写入，由适配层返回 OMEM。 */
+    int oom;
 } provider_stream_acc_t;
 
 /* 清零并预分配 content 缓冲（4096 起步）。 */

@@ -37,6 +37,11 @@ static const char *req_model(const provider_adapter_t *ops, const llm_request_co
     return ops->default_model ? ops->default_model : "";
 }
 
+static int req_oom(void)
+{
+    return AIRY_ERR_OUT_OF_MEMORY;
+}
+
 int prov_max_conc(const provider_t *prov, const char *model)
 {
     if (!prov || !model || !prov->models || !prov->model_max_concurrent)
@@ -276,7 +281,7 @@ int provider_driver_complete(provider_ctx_t *ctx, const provider_adapter_t *ops,
 
     char *req_body = body_build(ops, &eff, "COMPLETE", "provider_driver_complete");
     if (!req_body)
-        return AIRY_ERR_OUT_OF_MEMORY;
+        return req_oom();
 
     const char *model = req_model(ops, manager);
     SVC_LOG_INFO("C-L02: %s: COMPLETE-START model=%s msgs=%zu max_tokens=%d temp=%.2f stream=%d",
@@ -334,7 +339,7 @@ int provider_driver_complete_stream(provider_ctx_t *ctx, const provider_adapter_
 
     char *req_body = body_build(ops, &stream_cfg, "STREAM", "provider_driver_complete_stream");
     if (!req_body)
-        return AIRY_ERR_OUT_OF_MEMORY;
+        return req_oom();
 
     const char *model = req_model(ops, manager);
     SVC_LOG_INFO("C-L02: %s: STREAM-START model=%s msgs=%zu max_tokens=%d temp=%.2f", ops->tag,
@@ -373,6 +378,11 @@ int provider_driver_complete_stream(provider_ctx_t *ctx, const provider_adapter_
         if (out_response)
             *out_response = NULL;
         return AIRY_ERR_CANCELED;
+    }
+
+    if (acc.oom) {
+        provider_stream_acc_free(&acc);
+        return req_oom();
     }
 
     if (ret != AIRY_OK) {

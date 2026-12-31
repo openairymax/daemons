@@ -25,6 +25,10 @@
 
 char *prov_buf_add(char *buf, size_t *cap, size_t *len, const char *data, size_t dlen)
 {
+    if (!buf) {
+        *cap = 0;
+        *len = 0;
+    }
     if (!data || dlen == 0)
         return buf;
 

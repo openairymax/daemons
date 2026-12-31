@@ -68,6 +68,7 @@ set(LLM_TEST_SOURCES
     test_input_trim.c
     # 0.1.20 Gate 37：计费热路径两臂证据（单请求 fsync 计数 + 对照臂 p99）
     bench_cost_hotpath.c
+    test_stream_oom.c
 )
 
 set(LLM_COMMON_INCLUDES

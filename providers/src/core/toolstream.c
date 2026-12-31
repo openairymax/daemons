@@ -201,8 +201,11 @@ void provider_stream_acc_init(provider_stream_acc_t *acc, llm_stream_callback_t 
     __builtin_memset(acc, 0, sizeof(*acc));
     acc->user_cb = cb;
     acc->user_data = ud;
-    acc->acc_cap = 4096;
-    acc->acc_content = (char *)AIRY_MALLOC(acc->acc_cap);
+    acc->acc_content = (char *)AIRY_MALLOC(4096);
+    if (acc->acc_content)
+        acc->acc_cap = 4096;
+    else
+        acc->oom = 1;
 }
 
 int provider_stream_text_push(provider_stream_acc_t *acc, const char *text)
@@ -211,6 +214,10 @@ int provider_stream_text_push(provider_stream_acc_t *acc, const char *text)
         return 0;
     if (acc->cancelled)
         return 1;
+    if (acc->oom || (acc->acc_cap > 0 && !acc->acc_content)) {
+        acc->oom = 1;
+        return 1;
+    }
     if (acc->user_cb && acc->user_cb(text, acc->user_data) != 0) {
         acc->cancelled = 1;
         return 1;
@@ -218,6 +225,10 @@ int provider_stream_text_push(provider_stream_acc_t *acc, const char *text)
     char *grown = provider_buf_append(acc->acc_content, &acc->acc_cap, &acc->acc_len, text);
     if (grown)
         acc->acc_content = grown;
+    else if (text[0]) {
+        acc->oom = 1;
+        return 1;
+    }
     return 0;
 }
 
@@ -272,6 +283,10 @@ static int delta_take(provider_stream_acc_t *acc, const cJSON *delta)
                                           &acc->acc_reasoning_len, reasoning->valuestring);
         if (grown)
             acc->acc_reasoning = grown;
+        else if (reasoning->valuestring[0]) {
+            acc->oom = 1;
+            return 1;
+        }
     }
 
     provider_tool_delta(&acc->tools, delta);
