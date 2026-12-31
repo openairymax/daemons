@@ -54,7 +54,7 @@ static void nf_conn_reap(void)
     }
 }
 
-void nf_conn_wait_all(void)
+void nf_conn_join(void)
 {
     for (size_t i = 0; i < NOTIFY_D_MAX_CONN; i++) {
         if (atomic_load_explicit(&s_slots[i].state, memory_order_acquire) != 0) {
@@ -156,7 +156,7 @@ void nf_teardown(void)
 {
     daemon_bootstrap_sd_stop(s_bsd);
     notify_d_stop(&g_service, g_shutdown ? 1 : 0);
-    nf_conn_wait_all();
+    nf_conn_join();
     notify_d_destroy(&g_service);
     daemon_ipc_ops_cleanup();
     daemon_dome_cleanup();

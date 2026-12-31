@@ -90,15 +90,11 @@ int daemon_audit_log_event(const char *service_name, const char *operation, cons
              "[%s] [%s] service=%s operation=%s resource=%s agent=%s result=%s\n", timestamp,
              result_str, e_svc, e_op, e_res, e_agent, result_str);
 
-    if (g_security_ctx.audit_fp) {
-        /* A-3：写前按「当前字节 + 本条字节」判限，超限先轮转再写，
-         * 保证任何单条事件都落在阈值内文件，且不因轮转失败丢事件。 */
+    int audit_open = g_security_ctx.audit_fp != NULL;
+    int write_failed = !audit_open;
+    if (audit_open) {
         size_t msg_len = strlen(log_msg);
         (void)aud_rot_apply((unsigned long long)msg_len);
-        /* P1-4：审计是安全追踪证据（E-6），fflush 只刷到内核页缓存，
-         * 断电/崩溃会丢事件；写后 fsync 保证落盘。写盘失败必须让调用方
-         * 感知（O-62），不能把未落盘的事件当作成功。 */
-        int write_failed = 0;
         if (!g_security_ctx.audit_fp ||
             fwrite(log_msg, 1, msg_len, g_security_ctx.audit_fp) != msg_len ||
             fflush(g_security_ctx.audit_fp) != 0) {
@@ -106,26 +102,19 @@ int daemon_audit_log_event(const char *service_name, const char *operation, cons
         } else {
             g_security_ctx.audit_bytes += (unsigned long long)msg_len;
 #ifdef _WIN32
-            if (_commit(_fileno(g_security_ctx.audit_fp)) != 0) {
+            if (_commit(_fileno(g_security_ctx.audit_fp)) != 0)
                 write_failed = 1;
-            }
 #else
-            if (fsync(fileno(g_security_ctx.audit_fp)) != 0) {
+            if (fsync(fileno(g_security_ctx.audit_fp)) != 0)
                 write_failed = 1;
-            }
 #endif
         }
-        airy_mtx_unlock(&g_security_mutex);
-        if (write_failed) {
-            SVC_LOG_ERROR("[AUDIT] write failed: service=%s operation=%s", service_name,
-                          operation);
-            return AIRY_ERR_IO;
-        }
-        return AIRY_OK;
     }
-    /* 审计流未打开时不得静默返回成功，否则合规事件丢失无感知。 */
     airy_mtx_unlock(&g_security_mutex);
-    SVC_LOG_ERROR("[AUDIT] stream unavailable service=%s operation=%s result=%s", e_svc, e_op,
-                  result_str);
-    return AIRY_ERR_IO;
+    if (write_failed) {
+        SVC_LOG_ERROR("[AUDIT] write failed or stream unavailable: service=%s operation=%s",
+                      service_name, operation);
+        return AIRY_ERR_IO;
+    }
+    return AIRY_OK;
 }

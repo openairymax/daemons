@@ -58,7 +58,7 @@ void *notify_d_conn_thread(void *arg);
 void nf_sig_install(void);
 void nf_conn_admit(airy_sock_t hook_fd);
 void nf_conn_done(void *slot);
-void nf_conn_wait_all(void);
+void nf_conn_join(void);
 void nf_sd_announce(notify_d_service_t *svc);
 void nf_teardown(void);
 
