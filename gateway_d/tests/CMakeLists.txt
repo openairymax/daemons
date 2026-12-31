@@ -23,6 +23,7 @@ set(TEST_SOURCES
     test_protocol_router.c
     test_gateway_jsonpick.c
     test_gateway_hall_store.c
+    test_gateway_hall_tenant.c
     test_gateway_cap_registry.c
     test_gateway_pep_cache.c
     bench_gateway_pep.c
@@ -41,7 +42,8 @@ foreach(TEST_SRC ${TEST_SOURCES})
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/config/svc_config.c
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/metrics/gw_metrics.c
         ${CMAKE_CURRENT_SOURCE_DIR}/../src/metrics/gw_probe.c)
-    if(${TEST_NAME} STREQUAL "test_svcdispatch_e2e")
+    if(${TEST_NAME} STREQUAL "test_svcdispatch_e2e" OR
+       ${TEST_NAME} STREQUAL "test_gateway_hall_tenant")
         set(TEST_OWN_SOURCES "")
     endif()
     # 度量用例只编度量机制件，不拉起守护面。
@@ -150,6 +152,13 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # 被测面（gateway_dispatch_sys_svc_dispatch_* / gateway_dispatch_svc_call / 业务上下文）在服务库与
     # 业务面产品件内，二者均直链。
     if(${TEST_NAME} STREQUAL "test_svcdispatch_e2e")
+        target_link_libraries(${TEST_NAME} PRIVATE
+            airy_gateway_service
+            airy_gateway_dispatch
+        )
+    endif()
+
+    if(${TEST_NAME} STREQUAL "test_gateway_hall_tenant")
         target_link_libraries(${TEST_NAME} PRIVATE
             airy_gateway_service
             airy_gateway_dispatch

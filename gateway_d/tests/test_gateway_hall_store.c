@@ -411,6 +411,37 @@ static void test_watch_same_ms_no_loss(void)
     ASSERT_EQ_INT(1, count_substr(all, "s-progress"));
     ASSERT_EQ_INT(1, count_substr(all, "s-result"));
     ASSERT_EQ_INT(0, gw_hall_watch_next(&w, buf, sizeof(buf)));
+    gw_hall_wfree(&w);
+    TEST_PASS();
+}
+
+static void test_watch_page(void)
+{
+    TEST_BEGIN("watch_page_cursor");
+    char dir[1200];
+    snprintf(dir, sizeof(dir), "%s/data/agentrt/hall/big/taskBig/result", g_home);
+    mkdir_p(dir);
+    for (int i = 1; i <= 4200; i++) {
+        char name[256];
+        snprintf(name, sizeof(name), "big.taskBig.result.20260101T000000200.%04d.json", i);
+        write_watch_event(dir, name, "result", "20260101T000000200", i, 10 + i, "s-big");
+    }
+    gw_hall_watch_t w;
+    gw_hall_watch_init(&w);
+    char buf[8192];
+    int n = 0;
+    while (n < 5000 && gw_hall_watch_next(&w, buf, sizeof(buf)) == 1)
+        n++;
+    ASSERT_EQ_INT(4203, n);
+    ASSERT_EQ_INT(0, gw_hall_watch_next(&w, buf, sizeof(buf)));
+    gw_hall_wfree(&w);
+    for (int i = 1; i <= 4200; i++) {
+        char name[256], path[1200];
+        snprintf(name, sizeof(name), "big.taskBig.result.20260101T000000200.%04d.json", i);
+        snprintf(path, sizeof(path), "%s/%s", dir, name);
+        unlink(path);
+    }
+    rmdir(dir);
     TEST_PASS();
 }
 
@@ -420,6 +451,7 @@ int main(void)
     printf("test_gateway_hall_store: AIRY_HOME=%s\n", g_home);
 
     test_watch_same_ms_no_loss(); /* 先跑：此时 hall 根下只有本用例的三个事件 */
+    test_watch_page();
     test_gseq_resumption(); /* 首位写事件：须在首次 gw_hall_store_event 前预置磁盘事件 */
     test_event_write_readback();
     test_prev_file_links();
