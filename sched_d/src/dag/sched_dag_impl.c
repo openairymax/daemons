@@ -74,6 +74,26 @@ static cJSON *dag_summary_json(const sched_dag_t *dag)
     return dj;
 }
 
+/* Caller holds service->lock. Recycle the oldest terminal graph slot so long
+ * runs keep room for new submissions; -1 when every slot is still active. */
+static int sched_dag_evict(sched_service_t *service)
+{
+    size_t victim = SCHED_DAG_MAX_DAGS;
+    for (size_t i = 0; i < service->dag_count; i++) {
+        if (service->dags[i]->status != SCHED_DAG_STATUS_ACTIVE) {
+            victim = i;
+            break;
+        }
+    }
+    if (victim == SCHED_DAG_MAX_DAGS)
+        return -1;
+    sched_dag_free(service->dags[victim]);
+    memmove(&service->dags[victim], &service->dags[victim + 1],
+            (service->dag_count - victim - 1) * sizeof(service->dags[0]));
+    service->dag_count--;
+    return 0;
+}
+
 int sched_service_submit_dag(sched_service_t *service, const char *dag_json, char **out_dag_id)
 {
     if (!service || !dag_json || !out_dag_id || !service->initialized) {
@@ -98,26 +118,11 @@ int sched_service_submit_dag(sched_service_t *service, const char *dag_json, cha
     }
 
     airy_mtx_lock(&service->lock);
-    if (service->dag_count >= SCHED_DAG_MAX_DAGS) {
-        /* Bounded retention: recycle the oldest terminal graph slot so long
-         * runs do not exhaust the table while recent results stay queryable. */
-        size_t victim = SCHED_DAG_MAX_DAGS;
-        for (size_t i = 0; i < service->dag_count; i++) {
-            if (service->dags[i]->status != SCHED_DAG_STATUS_ACTIVE) {
-                victim = i;
-                break;
-            }
-        }
-        if (victim == SCHED_DAG_MAX_DAGS) {
-            airy_mtx_unlock(&service->lock);
-            sched_dag_free(dag);
-            cJSON_Delete(root);
-            return AIRY_ERR_OVERFLOW;
-        }
-        sched_dag_free(service->dags[victim]);
-        memmove(&service->dags[victim], &service->dags[victim + 1],
-                (service->dag_count - victim - 1) * sizeof(service->dags[0]));
-        service->dag_count--;
+    if (service->dag_count >= SCHED_DAG_MAX_DAGS && sched_dag_evict(service) != 0) {
+        airy_mtx_unlock(&service->lock);
+        sched_dag_free(dag);
+        cJSON_Delete(root);
+        return AIRY_ERR_OVERFLOW;
     }
 
     char id_buf[64];
