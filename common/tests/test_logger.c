@@ -68,18 +68,18 @@ static void test_logger_default_init(void)
     SVC_LOG_INFO("    PASSED");
 }
 
-/* D2-8：每条日志行必须同时携带 wall 与 mono，且同进程内 mono 单调不减。
+/* B11-01：日志行必须为单行 JSON，携带数值时间戳且同进程单调不减。
  * 以 stderr 重定向做端到端断言——只有真实写入路径才覆盖 record 构造。 */
 #ifndef _WIN32
 
-static int mono_of_line(const char *line, unsigned long long *out)
+static int ts_of_line(const char *line, unsigned long long *out)
 {
-    const char *p = strstr(line, "] [mono:");
+    const char *p = strstr(line, "\"ts\":");
     if (!p)
         return -1;
     char *end = NULL;
-    unsigned long long v = strtoull(p + 8, &end, 10);
-    if (!end || *end != ']')
+    unsigned long long v = strtoull(p + 5, &end, 10);
+    if (!end || end == p + 5)
         return -1;
     *out = v;
     return 0;
@@ -113,9 +113,10 @@ static void test_logger_mono_pair(void)
     char line[1024];
     while (fgets(line, sizeof(line), f)) {
         unsigned long long v;
-        if (mono_of_line(line, &v) != 0)
+        if (ts_of_line(line, &v) != 0)
             continue;
-        assert(line[0] == '['); /* wall 段与 mono 段同一行且 wall 在前 */
+        assert(line[0] == '{');
+        assert(strstr(line, "\"level\":\"INFO\"") != NULL);
         if (seen > 0)
             assert(v >= prev);
         prev = v;

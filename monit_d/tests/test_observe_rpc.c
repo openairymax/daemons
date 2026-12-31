@@ -87,7 +87,11 @@ static void test_format_truncates_safely(void)
     char long_name[300];
     memset(long_name, 'a', sizeof(long_name) - 1);
     long_name[sizeof(long_name) - 1] = '\0';
-    assert(obs_rpc_record(long_name, 1.0, NULL, OBS_GAUGE) == 0);
+    assert(obs_rpc_record(long_name, 1.0, NULL, OBS_GAUGE) != 0);
+    char max_name[129];
+    memset(max_name, 'b', sizeof(max_name) - 1);
+    max_name[sizeof(max_name) - 1] = '\0';
+    assert(obs_rpc_record(max_name, 1.0, NULL, OBS_GAUGE) == 0);
     char small[128];
     int rc = obs_rpc_format(small, sizeof(small));
     assert(rc == -2);
