@@ -145,6 +145,24 @@ static void disp_notify(const char *sock, const char *method, const char *key,
         SVC_LOG_WARN("sched dispatch: agent.%s failed (%s=%s, rc=%d)", method, key, val, rc);
 }
 
+static char *disp_invoke_req(const char *agent_id, const char *task_description,
+                             const char *workspace_dir, const char *request_id)
+{
+    cJSON *invoke = cJSON_CreateObject();
+    if (!invoke)
+        return NULL;
+    cJSON_AddStringToObject(invoke, "agent_id", agent_id);
+    cJSON_AddStringToObject(invoke, "input", task_description ? task_description : "");
+    if (workspace_dir && workspace_dir[0])
+        cJSON_AddStringToObject(invoke, "workspace_dir", workspace_dir);
+    /* Register the invoke under the scheduler's request id for agent.cancel. */
+    if (request_id && request_id[0])
+        cJSON_AddStringToObject(invoke, "request_id", request_id);
+    char *text = cJSON_PrintUnformatted(invoke);
+    cJSON_Delete(invoke);
+    return text;
+}
+
 static int sched_dispatch_task(const char *role, const char *task_description,
                                const char *workspace_dir, const char *request_id,
                                uint32_t budget_ms, sched_dispatch_result_t *out_result)
@@ -217,24 +235,6 @@ static int sched_dispatch_task(const char *role, const char *task_description,
  * already done by sched_service; here spawn+invoke+terminate run for the
  * selected role).
  */
-static char *disp_invoke_req(const char *agent_id, const char *task_description,
-                             const char *workspace_dir, const char *request_id)
-{
-    cJSON *invoke = cJSON_CreateObject();
-    if (!invoke)
-        return NULL;
-    cJSON_AddStringToObject(invoke, "agent_id", agent_id);
-    cJSON_AddStringToObject(invoke, "input", task_description ? task_description : "");
-    if (workspace_dir && workspace_dir[0])
-        cJSON_AddStringToObject(invoke, "workspace_dir", workspace_dir);
-    /* Register the invoke under the scheduler's request id for agent.cancel. */
-    if (request_id && request_id[0])
-        cJSON_AddStringToObject(invoke, "request_id", request_id);
-    char *text = cJSON_PrintUnformatted(invoke);
-    cJSON_Delete(invoke);
-    return text;
-}
-
 int sched_dispatch_executor(const char *agent_id, const char *task_description,
                             const char *workspace_dir, const char *request_id,
                             uint32_t timeout_ms, char **out_output)
