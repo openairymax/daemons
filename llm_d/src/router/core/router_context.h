@@ -29,8 +29,6 @@
 extern "C" {
 #endif
 
-#define LLM_ROUTER_MAX_ENDPOINTS 64
-
 /* 健康面恢复快照（0.1.20 D2-3③）：只在 init 与重注册之间的短暂窗口存在。
  * 时长字段存「距今毫秒」，使重启后的单调时钟归零不影响判定。 */
 typedef struct {

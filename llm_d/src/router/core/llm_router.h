@@ -53,6 +53,8 @@
 
 AIRY_ABI_BEGIN
 
+#define LLM_ROUTER_MAX_ENDPOINTS 64
+
 typedef struct {
     char provider_name[64];
     char model_name[64];
