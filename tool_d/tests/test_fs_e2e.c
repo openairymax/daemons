@@ -628,7 +628,7 @@ static void test_e2e_grep_symlink(tool_service_t *svc)
     cJSON *p = cJSON_CreateObject();
     int ret = -999;
     CHECK(p != NULL);
-    cJSON_AddStringToObject(p, "pattern", "SYMLINK_SECRET_MARKER");
+    cJSON_AddStringToObject(p, "pattern", "SYMLINK_SECRET");
     cJSON_AddStringToObject(p, "path", E2E_DIR);
     tool_result_t *res = run_tool(svc, "fs_grep", "tool_d", p, &ret);
     cJSON_Delete(p);
