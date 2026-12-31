@@ -1050,6 +1050,68 @@ static void test_parallel_emit_seq(void)
     airy_mtx_destroy(&ctx.seq_mu);
 }
 
+#define RUN_RACE_N 50
+typedef struct {
+    airy_atomic_int_t go;
+    airy_mtx_t mu;
+    char ids[RUN_RACE_N][AGENT_RUN_SESSION_ID_LEN];
+    int n;
+} run_race_ctx_t;
+
+typedef struct {
+    run_race_ctx_t *c;
+    int i;
+} run_race_arg_t;
+
+static void *run_race_job(void *p)
+{
+    run_race_arg_t *a = (run_race_arg_t *)p;
+    char id[AGENT_RUN_SESSION_ID_LEN], sess[32];
+
+    while (!airy_atomic_load(&a->c->go))
+        airy_sleep_ms(1);
+    agent_run_gen_run_id(id, sizeof(id));
+    snprintf(sess, sizeof(sess), "race-%d", a->i);
+    agent_run_session_t *s = agent_run_register(sess);
+    airy_mtx_lock(&a->c->mu);
+    snprintf(a->c->ids[a->i], AGENT_RUN_SESSION_ID_LEN, "%s", id);
+    a->c->n++;
+    airy_mtx_unlock(&a->c->mu);
+    agent_run_unregister(s);
+    return NULL;
+}
+
+static void test_run_table_concurrency(void)
+{
+    run_race_ctx_t ctx;
+    run_race_arg_t args[RUN_RACE_N];
+    airy_thread_t th[RUN_RACE_N];
+    int up[RUN_RACE_N];
+    int made = 0, dup = 0;
+
+    AIRY_MEMSET(&ctx, 0, sizeof(ctx));
+    airy_mtx_init(&ctx.mu);
+    for (int i = 0; i < RUN_RACE_N; i++) {
+        args[i].c = &ctx;
+        args[i].i = i;
+        up[i] = airy_platform_thread_create(&th[i], run_race_job, &args[i]) == 0;
+        made += up[i];
+    }
+    airy_atomic_store(&ctx.go, 1);
+    for (int i = 0; i < RUN_RACE_N; i++)
+        if (up[i])
+            airy_platform_thread_join(th[i], NULL);
+    for (int i = 0; i < ctx.n; i++)
+        for (int j = i + 1; j < ctx.n; j++)
+            if (strcmp(ctx.ids[i], ctx.ids[j]) == 0)
+                dup++;
+    CHECK(made == RUN_RACE_N, "run table: 50 threads started");
+    CHECK(ctx.n == RUN_RACE_N, "run table: every thread registered");
+    CHECK(dup == 0, "run table: run ids unique under concurrency");
+    CHECK(run_active_cnt() == 0, "run table: all sessions unregistered");
+    airy_mtx_destroy(&ctx.mu);
+}
+
 static void test_tool_result_semantics(void)
 {
     cJSON *r = cJSON_CreateObject();
@@ -1114,6 +1176,7 @@ int main(void)
     test_alt_retry();
     test_parallel_batch();
     test_parallel_emit_seq();
+    test_run_table_concurrency();
     if (g_fail)
         printf("FAILURES: %d\n", g_fail);
     else

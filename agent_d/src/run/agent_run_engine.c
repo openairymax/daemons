@@ -80,14 +80,16 @@ void agent_run_emit_event(const agent_run_event_sink_t *sink, uint64_t *seq,
 /* 会话注册表（agent.cancel 按 session_id 置位；并发客户端模型需加锁） */
 static agent_run_session_t *g_run_sessions = NULL;
 static airy_mtx_t g_run_lock;
+static airy_once_t g_run_once = AIRY_ONCE_INIT;
+
+static void run_lock_once(void)
+{
+    airy_mtx_init(&g_run_lock);
+}
 
 static void run_lock_init(void)
 {
-    static int initialized = 0;
-    if (!initialized) {
-        airy_mtx_init(&g_run_lock);
-        initialized = 1;
-    }
+    airy_call_once(&g_run_once, run_lock_once);
 }
 
 agent_run_session_t *agent_run_register(const char *session_id)
@@ -232,12 +234,12 @@ int agent_run_cancel_all(void)
 /* ID 生成：时间戳与单调序号混洗后取 16+4 位十六进制，前缀区分 sess/run。 */
 static void run_gen_id(char *out, size_t out_size, const char *pfx)
 {
-    static uint64_t seq = 0;
+    static atomic_uint g_run_seq;
     uint64_t now = (uint64_t)airy_time_ms();
-    uint64_t s = seq++;
-    uint64_t mix = (now ^ (s << 17)) * 6364136223846793005ULL;
-    snprintf(out, out_size, "%s_%016llx_%04llx", pfx, (unsigned long long)(now ^ mix),
-             (unsigned long long)(s & 0xFFFF));
+    unsigned int s = atomic_fetch_add_explicit(&g_run_seq, 1u, memory_order_relaxed);
+    uint64_t mix = (now ^ ((uint64_t)s << 17)) * 6364136223846793005ULL;
+    snprintf(out, out_size, "%s_%016llx_%04x", pfx, (unsigned long long)(now ^ mix),
+             s & 0xFFFFu);
 }
 
 void agent_run_gen_session_id(char *out, size_t out_size)
