@@ -290,6 +290,19 @@ static void test_ns_policy(void)
     TEST_PASS();
 }
 
+static void test_audit_status(void)
+{
+    TEST_BEGIN("audit status reflects dispatch result");
+    char detail[64];
+    ASSERT_TRUE(gateway_dispatch_audit_status("{\"result\":{}}", detail, sizeof(detail)) == 1);
+    ASSERT_TRUE(gateway_dispatch_audit_status("{\"error\":{\"code\":-32603,\"message\":\"x\"}}",
+                                              detail, sizeof(detail)) == 0);
+    ASSERT_EQ_INT(strcmp(detail, "error_code=-32603"), 0);
+    ASSERT_TRUE(gateway_dispatch_audit_status(NULL, detail, sizeof(detail)) == 0);
+    ASSERT_EQ_INT(strcmp(detail, "dispatch_failed"), 0);
+    TEST_PASS();
+}
+
 static void test_l2_methods(void)
 {
     TEST_BEGIN("l2 passthrough methods");
@@ -312,6 +325,7 @@ int main(void)
     test_perm_requirements();
     test_ns_ownership();
     test_ns_policy();
+    test_audit_status();
     test_l2_methods();
     test_emit_event();
     printf("test_gateway_dispatch_cap_registry: %d/%d passed\n", g_tests_passed, g_tests_run);
