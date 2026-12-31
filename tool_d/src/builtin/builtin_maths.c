@@ -297,7 +297,7 @@ int maths_eval_tool(const char *params_json, uint32_t timeout_ms, tool_result_t 
 #else
     /* CJSON_PARSE_GUARD 使用 CJSON_AUTO_FREE（作用域结束时自动释放），
      * 因此本函数内不得再显式 cJSON_Delete(root)。 */
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
 
     cJSON *expr = cJSON_GetObjectItem(root, "expression");
     if (!cJSON_IsString(expr))
@@ -336,7 +336,7 @@ int maths_plot_tool(const char *params_json, uint32_t timeout_ms, tool_result_t 
 #else
     /* CJSON_PARSE_GUARD 使用 CJSON_AUTO_FREE（作用域结束时自动释放），
      * 因此本函数内不得再显式 cJSON_Delete(root)。 */
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
 
     cJSON *expr = NULL;
     cJSON *xmin = NULL;
@@ -370,7 +370,7 @@ int maths_stats_tool(const char *params_json, uint32_t timeout_ms, tool_result_t
 #else
     /* CJSON_PARSE_GUARD 使用 CJSON_AUTO_FREE（作用域结束时自动释放），
      * 因此本函数内不得再显式 cJSON_Delete(root)。 */
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
 
     cJSON *op = cJSON_GetObjectItem(root, "op");
     cJSON *values = cJSON_GetObjectItem(root, "values");

@@ -135,7 +135,7 @@ static void fetch_apply_status(tool_result_t *res, long http_status)
 
 int web_fetch_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
     cJSON *url = cJSON_GetObjectItem(root, "url");
     if (!cJSON_IsString(url) || !url->valuestring || !url->valuestring[0])
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing string parameter: url");

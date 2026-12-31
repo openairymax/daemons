@@ -195,7 +195,7 @@ static void grep_walk(const char *base, grep_ctx_t *g, int depth)
 
 int fs_grep_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
     const char *pattern = NULL;
     if (builtin_str_param(root, "pattern", &pattern, res) != AIRY_OK)
         return AIRY_ERR_INVALID_PARAM;

@@ -185,7 +185,7 @@ int priv_plan_build(const char *params_json, priv_plan_t *plan, tool_result_t *r
         return AIRY_ERR_INVALID_PARAM;
     AIRY_MEMSET(plan, 0, sizeof(*plan));
 
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
 
     const char *name = NULL;
     int rc = builtin_str_param(root, "program", &name, res);

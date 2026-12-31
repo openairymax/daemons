@@ -52,12 +52,13 @@ static inline int btool_fail(tool_result_t *res, int rc, const char *fmt, ...)
 
 /* Shared JSON params guard for built-in tools: parse failure always ends
  * with the same hard receipt; call sites only open the parsed object. */
-#define BT_JSON_GUARD(root, js, res)                                                              \
-    do {                                                                                          \
-        CJSON_PARSE_GUARD(root, js, {                                                             \
-            return btool_fail(res, AIRY_ERR_PARSE_ERROR, "Invalid params JSON");                  \
-        });                                                                                       \
-    } while (0)
+static inline int btool_bad_json(tool_result_t *res, int rc)
+{
+    return btool_fail(res, rc, "Invalid params JSON");
+}
+
+#define BT_JSON_GUARD(root, js, res, rc) \
+    CJSON_PARSE_GUARD(root, js, return btool_bad_json(res, rc))
 
 static inline int btool_soft(tool_result_t *res, const char *fmt, ...)
 {

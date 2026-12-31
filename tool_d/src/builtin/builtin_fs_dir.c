@@ -37,7 +37,7 @@
 
 int fs_list_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
     const char *dir = builtin_str_opt(root, "path", ".");
     char resolved[4096];
     int rc = builtin_fs_confine(dir, 0, resolved, sizeof(resolved), res);
@@ -202,7 +202,7 @@ static int del_dir(const char *p, int recursive, tool_result_t *res)
 int fs_delete_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     (void)timeout_ms;
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
     cJSON *path = cJSON_GetObjectItem(root, "path");
     cJSON *rec = cJSON_GetObjectItem(root, "recursive");
     if (!del_path_ok(path))

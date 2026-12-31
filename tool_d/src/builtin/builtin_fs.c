@@ -41,7 +41,7 @@ static int fs_read_whole(const char *resolved, tool_result_t *res, char **out, i
 int fs_read_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     (void)timeout_ms;
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
     cJSON *path = cJSON_GetObjectItem(root, "path");
     if (!cJSON_IsString(path) || !path->valuestring || !path->valuestring[0])
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing string parameter: path");
@@ -102,7 +102,7 @@ static int fs_write_parents(const char *resolved, int create, tool_result_t *res
 int fs_write_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     (void)timeout_ms;
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
     cJSON *path = cJSON_GetObjectItem(root, "path");
     cJSON *content = cJSON_GetObjectItem(root, "content");
     if (!cJSON_IsString(path) || !path->valuestring || !path->valuestring[0])
@@ -186,7 +186,7 @@ static char *edit_build_buf(const char *content, const char *old, size_t olen, c
 int fs_edit_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     (void)timeout_ms;
-    BT_JSON_GUARD(root, params_json, res);
+    BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
     cJSON *path = cJSON_GetObjectItem(root, "path");
     cJSON *old = cJSON_GetObjectItem(root, "old");
     cJSON *new = cJSON_GetObjectItem(root, "new");
