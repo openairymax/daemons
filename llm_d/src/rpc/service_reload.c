@@ -37,46 +37,68 @@ void llm_hook_set(llm_reload_hook_t fn)
     s_health_hook = fn;
 }
 
-/* 退休表：排空超时后旧装载仍有请求持有其句柄，按宽限期延后回收。
- * 槽位满说明连续多次排空超时，此时强制回收最旧一档并留证，避免无界增长。 */
-static void retire_reap(llm_service_t *svc, uint64_t now)
+/* 退休表：排空超时后旧装载仍可能被在途请求持有，只能在无在途请求且
+ * 超过宽限期后回收；槽位不足时拒绝本次重载，绝不强行释放旧句柄。 */
+static int retire_reserve(llm_service_t *svc)
 {
-    int keep = 0;
-    for (int i = 0; i < svc->retired_n; i++) {
-        llm_retired_t *r = &svc->retired[i];
-        if (now - r->retire_ms < LLM_RETIRED_GRACE_MS) {
-            if (keep != i)
-                svc->retired[keep] = *r;
-            keep++;
-            continue;
+    uint32_t inflight = 0;
+    svc_swap_stat(&svc->swap, NULL, &inflight, NULL, NULL, NULL);
+    uint64_t now = airy_time_ms();
+    int full = 0;
+    airy_mtx_lock(&svc->lock);
+    if (inflight == 0) {
+        int keep = 0;
+        for (int i = 0; i < svc->retired_n; i++) {
+            llm_retired_t *r = &svc->retired[i];
+            if (now - r->retire_ms < LLM_RETIRED_GRACE_MS) {
+                if (keep != i)
+                    svc->retired[keep] = *r;
+                keep++;
+                continue;
+            }
+            provider_registry_destroy(r->registry);
+            free_pricing_rules(r->rules, r->rule_count);
+            SVC_LOG_INFO("C-L02: SVC: retired config released after grace");
         }
-        provider_registry_destroy(r->registry);
-        free_pricing_rules(r->rules, r->rule_count);
-        SVC_LOG_INFO("C-L02: SVC: retired config released after grace");
+        svc->retired_n = keep;
     }
-    svc->retired_n = keep;
+    if (svc->retired_n + svc->retire_reserved >= LLM_RETIRED_MAX) {
+        full = 1;
+    } else {
+        svc->retire_reserved++;
+    }
+    airy_mtx_unlock(&svc->lock);
+    return full;
+}
+
+static void retire_unreserve(llm_service_t *svc)
+{
+    airy_mtx_lock(&svc->lock);
+    if (svc->retire_reserved > 0)
+        svc->retire_reserved--;
+    airy_mtx_unlock(&svc->lock);
 }
 
 static void retire_push(llm_service_t *svc, provider_registry_t *reg, void *rules, int rule_n)
 {
-    uint64_t now = airy_time_ms();
-    retire_reap(svc, now);
-
-    if (svc->retired_n >= LLM_RETIRED_MAX) {
-        provider_registry_destroy(svc->retired[0].registry);
-        free_pricing_rules(svc->retired[0].rules, svc->retired[0].rule_count);
-        for (int i = 1; i < LLM_RETIRED_MAX; i++)
-            svc->retired[i - 1] = svc->retired[i];
-        svc->retired_n = LLM_RETIRED_MAX - 1;
-        SVC_LOG_WARN("C-L02: SVC: retired table full — oldest config force-released");
+    airy_mtx_lock(&svc->lock);
+    if (svc->retire_reserved > 0)
+        svc->retire_reserved--;
+    if (svc->retired_n < LLM_RETIRED_MAX) {
+        llm_retired_t *slot = &svc->retired[svc->retired_n++];
+        slot->registry = reg;
+        slot->rules = (pricing_rule_t *)rules;
+        slot->rule_count = rule_n;
+        slot->retire_ms = airy_time_ms();
+        reg = NULL;
+        rules = NULL;
     }
-
-    llm_retired_t *slot = &svc->retired[svc->retired_n];
-    slot->registry = reg;
-    slot->rules = (pricing_rule_t *)rules;
-    slot->rule_count = rule_n;
-    slot->retire_ms = now;
-    svc->retired_n++;
+    airy_mtx_unlock(&svc->lock);
+    if (reg) {
+        SVC_LOG_ERROR("C-L02: SVC: retired slot missing — releasing orphan registry");
+        provider_registry_destroy(reg);
+        free_pricing_rules((pricing_rule_t *)rules, rule_n);
+    }
 }
 
 /* 旧装载退场：正常排空下已无持有者，可立即释放；强制排空下必须延后。 */
@@ -89,6 +111,7 @@ static void old_dispose(llm_service_t *svc, provider_registry_t *reg, void *rule
                      (unsigned)LLM_RETIRED_GRACE_MS);
         return;
     }
+    retire_unreserve(svc);
     provider_registry_destroy(reg);
     free_pricing_rules((pricing_rule_t *)rules, rule_n);
 }
@@ -146,8 +169,18 @@ int llm_service_reload(llm_service_t *svc)
         return AIRY_ERR_STATE_ERROR;
     }
 
-    if (reload_check_slots(svc, &b, nreg, now) != AIRY_OK)
-        return AIRY_ERR_STATE_ERROR;
+    int slot_rc = reload_check_slots(svc, &b, nreg, now);
+    if (slot_rc != AIRY_OK)
+        return slot_rc;
+
+    /* 满退休表不得强行释放仍在途的旧注册表；在冻结前预留槽位。 */
+    if (retire_reserve(svc) != 0) {
+        provider_registry_destroy(nreg);
+        llm_boot_drop(&b);
+        airy_mtx_unlock(&svc->reload_lock);
+        SVC_LOG_WARN("C-L02: SVC: reload busy — retired table full with in-flight work");
+        return AIRY_ERR_BUSY;
+    }
 
     /* 快照不在此处重照（0.1.20 D2-7）：应用成功后由 svc_mw_reload 自行
      * rebase 主监视，apply 回调再 rebase 副监视。此处照快照等于同一文件
@@ -158,6 +191,7 @@ int llm_service_reload(llm_service_t *svc)
     /* 排空段：这段时间新请求一律判忙，不排队。 */
     int forced = svc_swap_begin(&svc->swap);
     if (forced < 0) {
+        retire_unreserve(svc);
         provider_registry_destroy(nreg);
         llm_boot_drop(&b);
         return 1;
