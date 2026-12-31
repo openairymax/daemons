@@ -198,6 +198,47 @@ static void test_usage_obj(void)
     cJSON_Delete(u);
 }
 
+/* 0.1.21 B7-26：task_state/run_end/result 共用 tokens 三键对象，缺省归零。 */
+static void test_tokens_obj(void)
+{
+    agent_usage_in_t in = {120, 100, 20, 400, 80, 0.0015};
+    cJSON *t = agent_tokens_obj(&in);
+    CHECK(t != NULL, "tokens: built");
+    if (!t)
+        return;
+    CHECK(cJSON_GetArraySize(t) == 3, "tokens: exactly input/output/total");
+    cJSON *pin = cJSON_GetObjectItem(t, "input");
+    cJSON *pout = cJSON_GetObjectItem(t, "output");
+    cJSON *tot = cJSON_GetObjectItem(t, "total");
+    CHECK(cJSON_IsNumber(pin) && pin->valuedouble == 100, "tokens: input numeric");
+    CHECK(cJSON_IsNumber(pout) && pout->valuedouble == 20, "tokens: output numeric");
+    CHECK(cJSON_IsNumber(tot) && tot->valuedouble == 120, "tokens: total numeric");
+    CHECK(cJSON_GetObjectItem(t, "estimated") == NULL, "tokens: no extra keys");
+    cJSON_Delete(t);
+
+    agent_usage_in_t zero = {0, 0, 0, 0, 0, 0};
+    t = agent_tokens_obj(&zero);
+    pin = t ? cJSON_GetObjectItem(t, "input") : NULL;
+    pout = t ? cJSON_GetObjectItem(t, "output") : NULL;
+    tot = t ? cJSON_GetObjectItem(t, "total") : NULL;
+    CHECK(cJSON_IsNumber(pin) && pin->valuedouble == 0 && cJSON_IsNumber(pout) &&
+              pout->valuedouble == 0 && cJSON_IsNumber(tot) && tot->valuedouble == 0,
+          "tokens: zero defaults non-null");
+    cJSON_Delete(t);
+
+    agent_usage_in_t est = {0, 0, 0, 400, 40, 0};
+    t = agent_tokens_obj(&est);
+    pin = t ? cJSON_GetObjectItem(t, "input") : NULL;
+    pout = t ? cJSON_GetObjectItem(t, "output") : NULL;
+    tot = t ? cJSON_GetObjectItem(t, "total") : NULL;
+    CHECK(cJSON_IsNumber(pin) && pin->valuedouble == 100 && cJSON_IsNumber(pout) &&
+              pout->valuedouble == 10 && cJSON_IsNumber(tot) && tot->valuedouble == 110,
+          "tokens: estimated split matches usage");
+    cJSON_Delete(t);
+
+    CHECK(agent_tokens_obj(NULL) == NULL, "tokens: null input rejected");
+}
+
 int main(void)
 {
     test_init();
@@ -206,6 +247,7 @@ int main(void)
     test_cand_entries();
     test_apply();
     test_usage_obj();
+    test_tokens_obj();
     if (g_fail) {
         printf("FAILED: %d\n", g_fail);
         return 1;

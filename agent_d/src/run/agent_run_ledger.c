@@ -39,23 +39,29 @@
 /* 用量载荷的唯一构建点。provider 未报 token 时按 4 字节/token 折算并标
  * estimated，客户端据此决定是否展示为估算值；实报时 source 为 provider。
  * 只报 total 不报分量时把 total 记到 prompt，保证三者之和恒等于 total。 */
+static void usage_norm(const agent_usage_in_t *in, uint64_t *pin, uint64_t *pout,
+                       uint64_t *total, const char **src)
+{
+    *total = in->total;
+    *pin = in->prompt;
+    *pout = in->completion;
+    *src = AIRY_RS_USAGE_PROVIDER;
+    if (*total == 0) {
+        *pin = (uint64_t)(in->prompt_bytes / 4);
+        *pout = (uint64_t)(in->text_bytes / 4);
+        *total = *pin + *pout;
+        *src = AIRY_RS_USAGE_ESTIMATE;
+    } else if (*pin + *pout == 0) {
+        *pin = *total;
+    }
+}
+
 cJSON *agent_usage_obj(const agent_usage_in_t *in)
 {
-    uint64_t total = in->total;
-    uint64_t pin = in->prompt;
-    uint64_t pout = in->completion;
-    const char *src = AIRY_RS_USAGE_PROVIDER;
-    cJSON *u;
-
-    if (total == 0) {
-        pin = (uint64_t)(in->prompt_bytes / 4);
-        pout = (uint64_t)(in->text_bytes / 4);
-        total = pin + pout;
-        src = AIRY_RS_USAGE_ESTIMATE;
-    } else if (pin + pout == 0) {
-        pin = total;
-    }
-    u = cJSON_CreateObject();
+    uint64_t total, pin, pout;
+    const char *src;
+    usage_norm(in, &pin, &pout, &total, &src);
+    cJSON *u = cJSON_CreateObject();
     if (!u)
         return NULL;
     cJSON_AddNumberToObject(u, AIRY_RS_K_USAGE_PROMPT, (double)pin);
@@ -64,6 +70,23 @@ cJSON *agent_usage_obj(const agent_usage_in_t *in)
     cJSON_AddNumberToObject(u, AIRY_RS_K_USAGE_COST, in->cost);
     cJSON_AddStringToObject(u, AIRY_RS_K_USAGE_SRC, src);
     return u;
+}
+
+cJSON *agent_tokens_obj(const agent_usage_in_t *in)
+{
+    if (!in)
+        return NULL;
+    uint64_t total, pin, pout;
+    const char *src;
+    usage_norm(in, &pin, &pout, &total, &src);
+    (void)src;
+    cJSON *t = cJSON_CreateObject();
+    if (!t)
+        return NULL;
+    cJSON_AddNumberToObject(t, "input", (double)pin);
+    cJSON_AddNumberToObject(t, "output", (double)pout);
+    cJSON_AddNumberToObject(t, "total", (double)total);
+    return t;
 }
 
 int agent_ledger_init(agent_ledger_t *lg, const char *sess)

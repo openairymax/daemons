@@ -353,9 +353,9 @@ void run_tools_evt(run_ctx_t *c)
 /* D-11：usage 结构化。provider 实报优先；无实报按字符数估算并标注来源，
  * 避免客户端把缺失计量误读成零消耗。形状的唯一实现在 agent_run_ledger.c，
  * 此处只做字段搬运，result/run_end/run_result 三处共用同一键名。 */
-cJSON *run_usage_obj(const run_ctx_t *c)
+static void ctx_usage_in(const run_ctx_t *c, agent_usage_in_t *in)
 {
-    agent_usage_in_t in = {
+    *in = (agent_usage_in_t){
         c->tokens,
         c->tokens_in,
         c->tokens_out,
@@ -363,6 +363,14 @@ cJSON *run_usage_obj(const run_ctx_t *c)
         c->text ? strlen(c->text) : 0,
         c->cost,
     };
+}
+
+cJSON *run_usage_obj(const run_ctx_t *c)
+{
+    if (!c)
+        return NULL;
+    agent_usage_in_t in;
+    ctx_usage_in(c, &in);
     return agent_usage_obj(&in);
 }
 
@@ -370,24 +378,7 @@ cJSON *run_tokens_obj(const run_ctx_t *c)
 {
     if (!c)
         return NULL;
-    cJSON *usage = run_usage_obj(c);
-    const cJSON *pin = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_PROMPT) : NULL;
-    const cJSON *pout = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_COMP) : NULL;
-    const cJSON *tot = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_TOTAL) : NULL;
-    const cJSON *src = usage ? cJSON_GetObjectItem(usage, AIRY_RS_K_USAGE_SRC) : NULL;
-    bool estimated = !usage || !cJSON_IsString(src) || !src->valuestring ||
-                     strcmp(src->valuestring, AIRY_RS_USAGE_PROVIDER) != 0;
-    cJSON *tokens = cJSON_CreateObject();
-    if (!tokens) {
-        if (usage)
-            cJSON_Delete(usage);
-        return NULL;
-    }
-    cJSON_AddNumberToObject(tokens, "input", cJSON_IsNumber(pin) ? pin->valuedouble : 0);
-    cJSON_AddNumberToObject(tokens, "output", cJSON_IsNumber(pout) ? pout->valuedouble : 0);
-    cJSON_AddNumberToObject(tokens, "total", cJSON_IsNumber(tot) ? tot->valuedouble : 0);
-    cJSON_AddBoolToObject(tokens, "estimated", estimated);
-    if (usage)
-        cJSON_Delete(usage);
-    return tokens;
+    agent_usage_in_t in;
+    ctx_usage_in(c, &in);
+    return agent_tokens_obj(&in);
 }
