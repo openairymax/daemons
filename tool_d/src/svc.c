@@ -49,9 +49,7 @@ static void cfg_keys(const cJSON *root, void *user)
         g_tool_max_workers = (int)item->valuedouble;
 }
 
-/* D8 工具可用性探测周期（架构改进方案 §3.6.3）：2s。验收要求「kill daemon
- * 后 5s 内其工具从 agent 可见列表消失」，取 2s 留一倍余量；AF_UNIX connect
- * 为本地微秒级调用，轮询成本可忽略。 */
+/* D8 工具可用性探测周期：2s，确保 daemon 退出后 5s 内工具可见性收敛。 */
 #define TOOL_AVAIL_INTERVAL_MS 2000
 
 /* 可用性视图单例与线程池借用句柄：视图所有权归 tool_service，本件只持

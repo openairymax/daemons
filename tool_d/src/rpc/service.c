@@ -24,11 +24,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* 执行面 worker 数配置（策略侧 svc.c 赋值）：0 = 未配置，executor_pool
- * 按内置默认起池；env AIRY_TOOL_EXEC_WORKERS 在池侧优先级更高。
- * 定义落在此处（机制消费点），使服务主体可脱离 daemon 装配被独立链接与
- * 测试。 */
+/* 执行面 worker 数由策略侧 svc.c 配置；定义于此使服务可独立链接测试。 */
 int g_tool_max_workers = 0;
+
+static int svc_cache_ttl(void)
+{
+    const char *v = getenv("AIRY_TOOL_CACHE_TTL_SEC");
+    return v && atoi(v) > 0 ? atoi(v) : 30;
+}
 
 /* D8：注册表可见性谓词适配器——把工具可用性视图接到 registry 过滤点。 */
 static int svc_tool_up(const char *tool_id, void *ud)
@@ -178,8 +181,7 @@ tool_service_t *tool_service_create(const char *config_path)
         AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "null parameter");
     }
 
-    const char *ttl_cfg = getenv("AIRY_TOOL_CACHE_TTL_SEC");
-    svc->cache = cache_create_string_cache(1024, ttl_cfg && atoi(ttl_cfg) > 0 ? atoi(ttl_cfg) : 30);
+    svc->cache = cache_create_string_cache(1024, svc_cache_ttl());
     if (!svc->cache) {
         SVC_LOG_WARN("Cache creation failed, continuing without cache");
     }
