@@ -251,7 +251,7 @@ int sched_dispatch_executor(const char *agent_id, const char *task_description,
 
 /* Cancellation down-probe (B6-08): forward DAG cancel to agent.cancel, which
  * kills the child (SIGTERM group, SIGKILL on deadline). */
-int sched_dispatch_cancel(const char *request_id)
+int sched_cancel_op(const char *request_id)
 {
     if (!request_id || !request_id[0])
         return AIRY_ERR_INVALID_PARAM;

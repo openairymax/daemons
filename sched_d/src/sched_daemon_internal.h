@@ -28,7 +28,7 @@ int sched_dispatch_executor(const char *agent_id, const char *task_description,
                             uint32_t timeout_ms, char **out_output);
 
 /* Cancellation down-probe (sched_dispatch.c, injected via set_cancel_hook). */
-int sched_dispatch_cancel(const char *request_id);
+int sched_cancel_op(const char *request_id);
 
 /* 单次派发的剩余预算（ms）。仅 sched_dispatch.c 生产路径与 P1-14 白盒用例
  * 使用；用例通过 --wrap 注入墙钟跳变，验证预算只认单调时钟。 */
