@@ -198,11 +198,14 @@ int agent_spawn_child(const char *spec, const char *agent_id, long *out_pid, int
     int max_fd = (int)max_fd_long;
 
     int stdin_pipe[2], stdout_pipe[2];
-    if (pipe(stdin_pipe) < 0)
+    if (pipe(stdin_pipe) < 0) {
+        AIRY_FREE(py_env);
         return -1;
+    }
     if (pipe(stdout_pipe) < 0) {
         close(stdin_pipe[0]);
         close(stdin_pipe[1]);
+        AIRY_FREE(py_env);
         return -1;
     }
 
