@@ -23,6 +23,8 @@
 
 #include "error.h"
 
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,6 +133,55 @@ static const char kCfgD[] = "global:\n"
                             "    model_id: delta\n"
                             "    provider: pd\n"
                             "    base_url: http://127.0.0.1:9/v1\n";
+
+static atomic_bool g_route_stop;
+static atomic_int g_route_fail;
+
+static void *route_worker(void *arg)
+{
+    (void)arg;
+    llm_route_request_t req = {0};
+    req.prompt = "hi";
+    req.prompt_len = 2;
+    req.required_caps = LLM_CAP_CHAT;
+    req.max_tokens = 16;
+    req.max_cost = 1.0;
+    req.max_latency_ms = 5000;
+    while (!atomic_load(&g_route_stop)) {
+        llm_route_result_t res = {0};
+        if (llm_router_route(&req, &res) != 0 || res.provider_name[0] == '\0')
+            atomic_fetch_add(&g_route_fail, 1);
+    }
+    return NULL;
+}
+
+static int test_reload_route_race(const char *cfg_path)
+{
+    if (put_file(cfg_path, kCfgA) != 0)
+        return 1;
+    llm_service_t *svc = llm_service_create(cfg_path);
+    if (!svc)
+        return 1;
+    atomic_store(&g_route_stop, false);
+    atomic_store(&g_route_fail, 0);
+    pthread_t th[2];
+    for (int i = 0; i < 2; i++)
+        if (pthread_create(&th[i], NULL, route_worker, NULL) != 0)
+            return 1;
+    for (int i = 0; i < 20; i++) {
+        if (put_file(cfg_path, (i & 1) ? kCfgB : kCfgA) != 0)
+            return 1;
+        if (llm_service_reload(svc) != AIRY_OK)
+            return 1;
+    }
+    atomic_store(&g_route_stop, true);
+    for (int i = 0; i < 2; i++)
+        pthread_join(th[i], NULL);
+    int failed = atomic_load(&g_route_fail);
+    llm_service_destroy(svc);
+    check_int("route_race.failures", failed, 0);
+    return 0;
+}
 
 int main(void)
 {
@@ -254,6 +305,11 @@ int main(void)
     check_int("bare.rc", llm_service_reload(bare), 1);
     check_u32("bare.fail", bare->reload_fail, 0);
     llm_service_destroy(bare);
+
+    if (test_reload_route_race(g_cfg) != 0) {
+        printf("    FAIL: route race setup failed\n");
+        fail_count++;
+    }
 
     if (fail_count == 0) {
         printf("All %d reload assertions passed\n", test_count);
