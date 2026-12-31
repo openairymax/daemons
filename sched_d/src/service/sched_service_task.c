@@ -101,8 +101,8 @@ void sched_task_gc(sched_service_t *service)
         AIRY_FREE(old->output);
         AIRY_FREE(old->error);
         AIRY_FREE(old);
-        memmove(&service->tasks[oldest], &service->tasks[oldest + 1],
-                (service->task_count - oldest - 1) * sizeof(service->tasks[0]));
+        AIRY_MEMMOVE(&service->tasks[oldest], &service->tasks[oldest + 1],
+                     (service->task_count - oldest - 1) * sizeof(service->tasks[0]));
         service->task_count--;
     }
 }
