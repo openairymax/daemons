@@ -190,25 +190,21 @@ int agent_spawn_child(const char *spec, const char *agent_id, long *out_pid, int
 
     /* 0.1.14：Python 子进程需剥离 LD_LIBRARY_PATH（自包含 lib 会污染系统扩展），
      * 但 unsetenv 不是 async-signal-safe，故在父进程构造 envp。 */
-    char **py_env = agent_env_without("LD_LIBRARY_PATH");
-
     long max_fd_long = sysconf(_SC_OPEN_MAX);
     if (max_fd_long < 0 || max_fd_long > 65536)
         max_fd_long = 65536;
     int max_fd = (int)max_fd_long;
 
     int stdin_pipe[2], stdout_pipe[2];
-    if (pipe(stdin_pipe) < 0) {
-        AIRY_FREE(py_env);
+    if (pipe(stdin_pipe) < 0)
         return -1;
-    }
     if (pipe(stdout_pipe) < 0) {
         close(stdin_pipe[0]);
         close(stdin_pipe[1]);
-        AIRY_FREE(py_env);
         return -1;
     }
 
+    char **py_env = agent_env_without("LD_LIBRARY_PATH");
     pid_t pid = fork();
     if (pid < 0) {
         close(stdin_pipe[0]);
