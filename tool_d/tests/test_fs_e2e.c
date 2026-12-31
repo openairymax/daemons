@@ -632,8 +632,11 @@ static void test_e2e_grep_symlink(tool_service_t *svc)
     cJSON_AddStringToObject(p, "path", E2E_DIR);
     tool_result_t *res = run_tool(svc, "fs_grep", "tool_d", p, &ret);
     cJSON_Delete(p);
-    TEST(ret == 0 && res && res->output &&
-             strstr(res->output, "SYMLINK_SECRET_MARKER") == NULL,
+    TEST(ret == 0 && res &&
+             (res->output == NULL ||
+              strstr(res->output, "SYMLINK_SECRET_MARKER") == NULL) &&
+             (res->error == NULL ||
+              strstr(res->error, "SYMLINK_SECRET_MARKER") == NULL),
          "fs_grep 不读取符号链接目标正文");
     if (res)
         tool_result_free(res);
