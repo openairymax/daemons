@@ -23,11 +23,20 @@ typedef struct {
     int full;
 } token_fill_t;
 
+static int token_contains(const token_set_t *set, const char *tok)
+{
+    for (size_t i = 0; i < set->count; i++) {
+        if (strcmp(set->tokens[i], tok) == 0)
+            return 1;
+    }
+    return 0;
+}
+
 static void token_fill_visit(void *ud, const char *token)
 {
     token_fill_t *f = (token_fill_t *)ud;
     token_set_t *s = f->set;
-    if (f->full)
+    if (f->full || token_contains(s, token))
         return;
     if (s->count == s->cap) {
         size_t ncap = s->cap * 2;
@@ -64,15 +73,6 @@ static void token_set_free(token_set_t *set)
     set->cap = 0;
 }
 
-static int token_contains(const token_set_t *set, const char *tok)
-{
-    for (size_t i = 0; i < set->count; i++) {
-        if (strcmp(set->tokens[i], tok) == 0)
-            return 1;
-    }
-    return 0;
-}
-
 /* 得分 = 0.8*jaccard + 0.2*长度比；两者任一过低直接压低得分防误命中 */
 double cache_sem_score(const char *a, const char *b)
 {
@@ -104,7 +104,8 @@ double cache_sem_score(const char *a, const char *b)
     }
     uni = sa.count + sb.count - inter;
     jaccard = uni > 0 ? (double)inter / (double)uni : 0.0;
-    len_ratio = la < lb ? (double)la / (double)lb : (double)lb / (double)la;
+    len_ratio = sa.count < sb.count ? (double)sa.count / (double)sb.count
+                                    : (double)sb.count / (double)sa.count;
 
     token_set_free(&sa);
     token_set_free(&sb);

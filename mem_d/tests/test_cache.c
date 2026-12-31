@@ -10,6 +10,7 @@
  */
 
 #include "engine/cache.h"
+#include "engine/cache_int.h"
 #include "platform.h"
 
 #include "airy_memory.h"
@@ -418,6 +419,21 @@ static void test_admit_gate(void)
     printf("    PASSED\n");
 }
 
+/* B7-06：重复 token 先集合化，Jaccard 与长度比都不得因重复计数超过 1。 */
+static void test_semantic_duplicate_tokens(void)
+{
+    printf("  test_semantic_duplicate_tokens...\n");
+
+    double s = cache_sem_score("a a a", "a");
+    assert(s > 0.999 && s <= 1.0);
+    s = cache_sem_score("alpha alpha beta", "alpha beta beta beta");
+    assert(s > 0.999 && s <= 1.0);
+    s = cache_sem_score("x x x x", "y");
+    assert(s >= 0.0 && s <= 0.2);
+
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=== Semantic Cache Unit Tests ===\n");
@@ -433,6 +449,7 @@ int main(void)
     test_delete();
     test_stats();
     test_admit_gate();
+    test_semantic_duplicate_tokens();
     printf("=== All cache tests PASSED ===\n");
     return 0;
 }
