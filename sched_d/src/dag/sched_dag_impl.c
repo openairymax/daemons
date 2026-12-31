@@ -88,8 +88,8 @@ static int sched_dag_evict(sched_service_t *service)
     if (victim == SCHED_DAG_MAX_DAGS)
         return -1;
     sched_dag_free(service->dags[victim]);
-    memmove(&service->dags[victim], &service->dags[victim + 1],
-            (service->dag_count - victim - 1) * sizeof(service->dags[0]));
+    AIRY_MEMMOVE(&service->dags[victim], &service->dags[victim + 1],
+                 (service->dag_count - victim - 1) * sizeof(service->dags[0]));
     service->dag_count--;
     return 0;
 }
