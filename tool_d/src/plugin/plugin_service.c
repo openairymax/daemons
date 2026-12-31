@@ -63,6 +63,34 @@ plugin_node_t *plg_node_find(const char *name)
     return NULL;
 }
 
+static void plg_reap(plugin_node_t *node)
+{
+    if (atomic_load(&node->refs) != 0 || atomic_exchange(&node->torn, true))
+        return;
+    if (node->desc.state == PLUGIN_STATE_RUNNING && node->desc.stop)
+        node->desc.stop(node->desc.user_data);
+    if (node->desc.destroy)
+        node->desc.destroy(node->desc.user_data);
+    if (node->desc.handle)
+        airy_dl_close(node->desc.handle);
+    AIRY_FREE(node);
+}
+
+void plg_hold(plugin_node_t *node)
+{
+    if (node)
+        atomic_fetch_add(&node->refs, 1);
+}
+
+void plg_drop(plugin_node_t *node)
+{
+    if (!node)
+        return;
+    atomic_fetch_sub(&node->refs, 1);
+    if (atomic_load(&node->unloaded))
+        plg_reap(node);
+}
+
 /**
  * @brief Load a symbol from the dynamic library
  */
@@ -160,6 +188,9 @@ int plugin_service_load(const char *library_path, const char *config_path, const
     node->desc.handle = handle;
     node->desc.user_data = NULL;
     node->desc.state = PLUGIN_STATE_LOADED;
+    atomic_init(&node->refs, 0);
+    atomic_init(&node->unloaded, false);
+    atomic_init(&node->torn, false);
 
     AIRY_STRNCPY_TERM(node->desc.library_path, library_path, sizeof(node->desc.library_path));
     if (config_path) {
@@ -209,24 +240,11 @@ int plugin_service_unload(const char *name)
     while (*prev) {
         plugin_node_t *node = *prev;
         if (strcmp(node->desc.metadata.name, name) == 0) {
-
-            if (node->desc.state == PLUGIN_STATE_RUNNING && node->desc.stop) {
-                node->desc.stop(node->desc.user_data);
-            }
-
-            if (node->desc.destroy) {
-                node->desc.destroy(node->desc.user_data);
-            }
-
-            if (node->desc.handle) {
-                airy_dl_close(node->desc.handle);
-            }
-
             *prev = node->next;
-            AIRY_FREE(node);
             g_plugin_registry.count--;
-
+            atomic_store(&node->unloaded, true);
             sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
+            plg_reap(node);
             SVC_LOG_INFO("P2.2: PluginD: Plugin unloaded: %s", name);
             return 0;
         }
@@ -271,6 +289,7 @@ int plugin_service_start(const char *name)
         user_data = node->desc.user_data;
     }
     node->desc.state = PLUGIN_STATE_STARTING;
+    plg_hold(node);
     sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
 
     int ret = 0;
@@ -279,22 +298,24 @@ int plugin_service_start(const char *name)
     }
 
     sync_rwlock_write_lock_ex(g_plugin_registry.rwlock, NULL);
-    plugin_node_t *n2 = plg_node_find(name);
-    if (!n2) {
-        sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
-        return AIRY_ERR_NOT_FOUND;
+    const bool gone = atomic_load(&node->unloaded);
+    if (!gone) {
+        if (ret != 0) {
+            node->desc.state = PLUGIN_STATE_ERROR;
+            node->stats.error_count++;
+        } else {
+            node->desc.state = PLUGIN_STATE_RUNNING;
+        }
     }
+    sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
+    plg_drop(node);
+
+    if (gone)
+        return AIRY_ERR_NOT_FOUND;
     if (ret != 0) {
-        n2->desc.state = PLUGIN_STATE_ERROR;
-        n2->stats.error_count++;
-        sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
         SVC_LOG_ERROR("P2.2: PluginD: Plugin start failed: %s (err=%d)", name, ret);
         return AIRY_ERR_EXEC_FAIL;
     }
-
-    n2->desc.state = PLUGIN_STATE_RUNNING;
-    sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
-
     SVC_LOG_INFO("P2.2: PluginD: Plugin started: %s", name);
     return 0;
 }
@@ -351,14 +372,17 @@ int plugin_service_execute(const char *name, const char *json_input, char **json
     if (sym) {
         AIRY_MEMCPY(&exec_fn, &sym, sizeof(sym));
     }
+    plg_hold(node);
     sync_rwlock_unlock_ex(g_plugin_registry.rwlock);
 
     if (!exec_fn) {
+        plg_drop(node);
         SVC_LOG_WARN("P2.2: PluginD: plugin '%s' does not export plugin_execute", name);
         return AIRY_ERR_NOT_FOUND;
     }
 
     int ret = exec_fn(json_input, json_output);
+    plg_drop(node);
     if (ret != 0) {
         SVC_LOG_ERROR("P2.2: PluginD: plugin_execute failed: %s (err=%d)", name, ret);
         return AIRY_ERR_EXEC_FAIL;

@@ -17,6 +17,7 @@
 #include "plugin_service.h"
 #include "sync.h"
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -26,6 +27,9 @@ typedef struct plugin_node {
     plugin_stats_t stats;
     uint64_t load_time_ns;
     struct plugin_node *next;
+    _Atomic unsigned refs;
+    _Atomic bool unloaded;
+    _Atomic bool torn;
 } plugin_node_t;
 
 typedef struct {
@@ -40,5 +44,7 @@ extern plugin_registry_t g_plugin_registry;
 /* 返回的节点只在持有 g_plugin_registry.rwlock 期间有效：调用方先取锁
  * （读锁或写锁），再解引用。 */
 plugin_node_t *plg_node_find(const char *name);
+void plg_hold(plugin_node_t *node);
+void plg_drop(plugin_node_t *node);
 
 #endif /* AIRY_RT_DAEMON_PLUGIN_D_PLUGIN_INTERNAL_H */
