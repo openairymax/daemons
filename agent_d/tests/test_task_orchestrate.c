@@ -51,14 +51,14 @@ static void test_mode_rules(void)
     expect_mode("安装火狐", NULL, AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_ENGINEERING_VERB);
     expect_mode("你好呀", NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_SHORT_CHAT);
     expect_mode("你好呀", "chat", AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_SHORT_CHAT);
-    expect_mode("打开火狐", "chat", AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_RESOURCE_VERB);
+    expect_mode("打开火狐", "chat", AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_EXPLICIT_CHAT);
     expect_mode("你好呀", "task", AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_EXPLICIT_TASK);
 
-    /* 长目标：128 个码点优先于动词规则 */
+    /* 长文本普通对话不因长度被误判为任务 */
     char long_goal[512] = {0};
-    for (int i = 0; i < 128; i++)
+    for (int i = 0; i < 160; i++)
         strcat(long_goal, "字");
-    expect_mode(long_goal, NULL, AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_LONG_GOAL);
+    expect_mode(long_goal, NULL, AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_DEFAULT_CHAT);
 
     /* 中文多步目标在长目标阈值以内，也必须进入任务集而非 default_chat */
     expect_mode("请帮我完成一个多步任务：读取 /etc/hostname、列出目录、统计数量并汇总",

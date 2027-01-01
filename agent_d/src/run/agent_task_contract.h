@@ -36,8 +36,7 @@ extern "C" {
 #define AGENT_TASK_MISSING_MAX 8    /* gccp_missing 槽位上限 */
 #define AGENT_TASK_MISSING_KEY_LEN 32 /* 单个缺失槽位名上界（含 NUL） */
 
-/* 规则裁决阈值：长目标按字符（码点）计，与 §16.14.3 的 128 字基线一致。 */
-#define AGENT_TASK_LONG_GOAL_CHARS 128
+/* 规则裁决阈值：短对话启发式按码点计；长度本身不再触发任务模式。 */
 #define AGENT_TASK_SHORT_CHAT_CHARS 6
 
 /* ---- mode（wire 值） ---- */
@@ -51,7 +50,6 @@ extern "C" {
 #define AGENT_TASK_REASON_EXPLICIT_CHAT "explicit:client_declared_chat"
 #define AGENT_TASK_REASON_EXPLICIT_TASK "explicit:client_declared_task"
 #define AGENT_TASK_REASON_QUESTION_CHAT "rule:question_goal"
-#define AGENT_TASK_REASON_LONG_GOAL "rule:long_goal"
 #define AGENT_TASK_REASON_STEP_GOAL "rule:multi_step_goal"
 #define AGENT_TASK_REASON_RESOURCE_VERB "rule:resource_operation_verb"
 #define AGENT_TASK_REASON_ENGINEERING_VERB "rule:engineering_verb"
@@ -109,9 +107,9 @@ typedef struct {
 /**
  * @brief 裁决 chat / task（规则优先；declared_mode 为显式声明）。
  *
- * 命中顺序：显式声明 -> 长目标 -> 资源操作动词 -> 工程动词 ->
- * 短对话 -> 缺省 chat。declared_mode 为 "chat"/"task" 时直接返回
- * explicit:* 原因，不受规则覆盖。
+ * 命中顺序：显式声明 -> 疑问句 -> 多步线索 -> 资源操作动词 ->
+ * 工程动词 -> 短对话 -> 缺省 chat；长度本身不触发任务模式。
+ * declared_mode 为 "chat"/"task" 时直接返回 explicit:* 原因。
  *
  * @param goal         用户目标（非 NULL）
  * @param declared_mode 客户端声明（可 NULL / "auto"）
