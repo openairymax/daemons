@@ -112,7 +112,6 @@ static void trim_release_msg(llm_message_t *m)
     AIRY_FREE((void *)m->tool_calls_json);
     AIRY_MEMSET(m, 0, sizeof(*m));
 }
-
 /* P0-2：按 provider 窗口裁剪输入上下文。窗口未知（0）时不动原请求；
  * 返回丢弃条数，调用方据此重建选路请求并在响应里留痕。 */
 static size_t trim_input_window(llm_request_config_t *eff, const provider_t *prov)
@@ -133,7 +132,6 @@ static size_t trim_input_window(llm_request_config_t *eff, const provider_t *pro
     }
     return dropped;
 }
-
 static int cache_lookup(llm_service_t *svc, const llm_request_config_t *manager, const char *ns,
                         char **text, char **key, llm_response_t **hit)
 {
@@ -147,14 +145,31 @@ static int cache_lookup(llm_service_t *svc, const llm_request_config_t *manager,
     int r = svc_cache_get(svc->cache, *key, *text, manager->model, ns, manager->cacheable, hit);
     return r > 0 && *hit ? 1 : 0;
 }
-
+static void cache_store_hit(llm_service_t *svc, const char *ns,
+                            const llm_request_config_t *reqm, const char *text,
+                            const char *key, const char *hit_model, llm_response_t *resp)
+{
+    const char *m = hit_model[0] ? hit_model : reqm->model;
+    if (!key || !text) {
+        SVC_LOG_WARN("C-L02: SVC: cache store skipped (fingerprint alloc failed, model=%s)",
+                     reqm->model ? reqm->model : "?");
+        return;
+    }
+    char *wkey = svc_cache_key(m, ns, text);
+    if (wkey) {
+        svc_cache_put(svc->cache, wkey, text, m, ns, resp, reqm->cacheable);
+        AIRY_FREE(wkey);
+        return;
+    }
+    SVC_LOG_WARN("C-L02: SVC: cache store skipped (key alloc failed, model=%s)",
+                 m ? m : "?");
+}
 static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager,
                          llm_response_t **out_response)
 {
     int grc = req_guard(svc, manager, out_response != NULL, "COMPLETE", "llm_service_complete");
     if (grc != AIRY_OK)
         return grc;
-
     char ns_hint[SVC_CACHE_HINT_MAX];
     svc_cache_hint(manager, ns_hint, sizeof(ns_hint));
     char *cache_text = NULL;
@@ -234,22 +249,7 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
     svc_attest(svc, reqm->model, hit.model);
     update_cost_tracking(svc->cost, llm_usage_state_path(), hit.model, resp);
 
-    /* failover 后按实际命中模型写缓存，防止 fallback 答案污染主模型键。 */
-    if (cache_key && cache_text) {
-        const char *hit_model = hit.model[0] ? hit.model : reqm->model;
-        char *wkey = svc_cache_key(hit_model, ns_hint, cache_text);
-        if (wkey) {
-            svc_cache_put(svc->cache, wkey, cache_text, hit_model, ns_hint, resp,
-                          reqm->cacheable);
-            AIRY_FREE(wkey);
-        } else {
-            SVC_LOG_WARN("C-L02: SVC: cache store skipped (key alloc failed, model=%s)",
-                         hit_model ? hit_model : "?");
-        }
-    } else {
-        SVC_LOG_WARN("C-L02: SVC: cache store skipped (fingerprint alloc failed, model=%s)",
-                     reqm->model ? reqm->model : "?");
-    }
+    cache_store_hit(svc, ns_hint, reqm, cache_text, cache_key, hit.model, resp);
 
     *out_response = resp;
     AIRY_FREE(cache_text);
