@@ -211,6 +211,20 @@ static int lg_is_candidate(const agent_ledger_t *lg, size_t protect, const cJSON
     return 0;
 }
 
+#ifdef AGENT_LEDGER_TEST
+static int lg_oom_once;
+static void *lg_alloc(size_t n)
+{
+    if (lg_oom_once) {
+        lg_oom_once = 0;
+        return NULL;
+    }
+    return AIRY_MALLOC(n);
+}
+#else
+static void *lg_alloc(size_t n) { return AIRY_MALLOC(n); }
+#endif
+
 /* 删除候选消息并原位插入摘要；重建映射避免悬空 msg，n_entries 仅供日志。 */
 static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const char *context,
                      int n_entries)
@@ -228,6 +242,8 @@ static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const 
     cJSON_AddStringToObject(summary, "content", body);
     AIRY_FREE(body);
 
+    if (protect > lg->count)
+        protect = lg->count;
     int min_idx = -1;
     int msize = cJSON_GetArraySize(messages);
     for (int i = 0; i < msize; ++i) {
@@ -240,8 +256,17 @@ static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const 
         cJSON_Delete(summary);
         return;
     }
+    size_t keep = 1 + (lg->count - protect);
+    agent_ledger_item_t *ni = (agent_ledger_item_t *)lg_alloc((keep + 1) * sizeof(*ni));
+    if (!ni) {
+        cJSON_Delete(summary);
+        return; /* 失败不改消息与映射，保持原快照一致 */
+    }
+    ni[0] = lg->items[0];
+    size_t w = 1;
+    for (size_t j = protect; j < lg->count; ++j)
+        ni[w++] = lg->items[j];
 
-    /* 先删后插；插入失败以 msg=NULL 占位映射兜底，防悬空指针。 */
     for (int i = msize - 1; i >= 0; --i) {
         if (lg_is_candidate(lg, protect, cJSON_GetArrayItem(messages, i)))
             cJSON_DeleteItemFromArray(messages, i);
@@ -251,14 +276,6 @@ static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const 
     if (!inserted)
         cJSON_Delete(summary);
 
-    size_t keep = 1 + (lg->count - protect);
-    agent_ledger_item_t *ni = (agent_ledger_item_t *)AIRY_MALLOC((keep + 1) * sizeof(*ni));
-    if (!ni)
-        return; /* 分配失败：映射截断为空，后续按无映射降级 */
-    ni[0] = lg->items[0];
-    size_t w = 1;
-    for (size_t j = protect; j < lg->count; ++j)
-        ni[w++] = lg->items[j];
     AIRY_FREE(lg->items);
     lg->items = ni;
     lg->cap = keep + 1;

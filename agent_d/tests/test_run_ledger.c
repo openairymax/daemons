@@ -6,6 +6,7 @@
  * @brief 台账接线纯函数直测（white-box include，无 mem_d 依赖）。
  */
 
+#define AGENT_LEDGER_TEST 1
 #include "../src/run/agent_run_ledger.c"
 
 #include <stdio.h>
@@ -161,6 +162,31 @@ static void test_apply(void)
 
 /* S30-P0-5：result/run_end/run_result 三处必须共用同一 usage 形状。
  * 这里直测唯一构建点，断言键集合与来源标注，防止再出现平铺键分叉。 */
+static void test_apply_oom(void)
+{
+    agent_ledger_t lg;
+    AIRY_MEMSET(&lg, 0, sizeof(lg));
+    cJSON *messages = cJSON_CreateArray();
+    cJSON *u0 = mk_msg("user", "entry");
+    cJSON *u1 = mk_msg("user", "hello");
+    cJSON *a1 = mk_msg("assistant", "final");
+    cJSON_AddItemToArray(messages, u0);
+    cJSON_AddItemToArray(messages, u1);
+    cJSON_AddItemToArray(messages, a1);
+    lg_item_push(&lg, "id0", "user", u0);
+    lg_item_push(&lg, "id1", "user", u1);
+    lg_item_push(&lg, "id2", "assistant", a1);
+    size_t before = lg.count;
+    lg_oom_once = 1;
+    lg_apply(&lg, messages, 2, "SUMMARY", 1);
+    CHECK(cJSON_GetArraySize(messages) == 3, "apply oom: messages untouched");
+    CHECK(lg.count == before && lg.items[1].msg == u1, "apply oom: map intact");
+    for (size_t i = 0; i < lg.count; ++i)
+        CHECK(lg.items[i].msg != NULL, "apply oom: no dangling slot");
+    agent_ledger_free(&lg);
+    cJSON_Delete(messages);
+}
+
 static void test_usage_obj(void)
 {
     agent_usage_in_t in = {120, 100, 20, 400, 80, 0.0015};
@@ -234,6 +260,7 @@ int main(void)
     test_protect_start();
     test_cand_entries();
     test_apply();
+    test_apply_oom();
     test_usage_obj();
     test_tokens_obj();
     if (g_fail) {
