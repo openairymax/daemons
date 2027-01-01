@@ -236,8 +236,41 @@ static int run_seed_user(loop_ctx_t *r, char *content)
     return 0;
 }
 
-/* 初始消息集与台账入口锚点：history 非空则整体复制，否则以 prompt 构造
- * 首条 user 消息。入口记账取首条真实 user 消息——注入的 system 前置不算
+/* 向消息集追加一条 user 消息；必要时创建消息集，content 所有权移交。 */
+static int seed_add_user(loop_ctx_t *r, char *content)
+{
+    cJSON *m0 = content ? cJSON_CreateObject() : NULL;
+    if (!m0 || !content) {
+        AIRY_FREE(content);
+        return -1;
+    }
+    if (!r->messages)
+        r->messages = cJSON_CreateArray();
+    if (!r->messages) {
+        cJSON_Delete(m0);
+        return -1;
+    }
+    cJSON_AddStringToObject(m0, "role", "user");
+    cJSON_AddStringToObject(m0, "content", content);
+    cJSON_AddItemToArray(r->messages, m0);
+    AIRY_FREE(content);
+    return 0;
+}
+
+static int seed_has_user(const cJSON *msgs)
+{
+    const cJSON *m = NULL;
+    cJSON_ArrayForEach(m, msgs) {
+        const cJSON *role = cJSON_GetObjectItem(m, "role");
+        if (cJSON_IsString(role) && strcmp(role->valuestring, "user") == 0)
+            return 1;
+    }
+    return 0;
+}
+
+/* 初始消息集与台账入口锚点：history 非空则整体复制，并按角色补齐缺失的
+ * user 消息（记忆召回只注入 system 时仍需保留本轮 prompt）；用户输入
+ * 无条件进入请求。入口记账取首条真实 user 消息——注入的 system 前置不算
  * 入口，否则被保护的是提示词样板而非用户诉求。 */
 int run_seed(loop_ctx_t *r)
 {
@@ -257,8 +290,8 @@ int run_seed(loop_ctx_t *r)
     }
     if (!r->messages && h && cJSON_IsArray(h) && cJSON_GetArraySize(h) > 0)
         r->messages = cJSON_Duplicate(h, 1);
-    if (!r->messages) {
-        if (run_seed_user(r, seed_content(r)) != 0)
+    if (!r->messages || !seed_has_user(r->messages)) {
+        if (seed_add_user(r, seed_content(r)) != 0)
             return -1;
     }
     run_preamble(r->messages);

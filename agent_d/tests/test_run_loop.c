@@ -709,6 +709,56 @@ static void test_resume_seed(void)
     AIRY_FREE(prompt);
 }
 
+/* B3-01：历史只有 system（记忆召回注入）时仍须补齐本轮 user 提示词，
+ * 历史已有 user 时不得重复追加。 */
+static void test_seed_user(void)
+{
+    char *prompt = AIRY_STRDUP("hello empty history");
+    cJSON *hist = cJSON_CreateArray();
+    cJSON *sys = cJSON_CreateObject();
+    cJSON_AddStringToObject(sys, "role", "system");
+    cJSON_AddStringToObject(sys, "content", "recalled memory");
+    cJSON_AddItemToArray(hist, sys);
+    agent_run_loop_args_t args = {.prompt = prompt, .history = hist};
+    agent_run_loop_result_t out = {0};
+    loop_ctx_t r = {.args = &args, .out = &out, .sess = "sess_seed"};
+    CHECK(run_seed(&r) == 0, "seed: system-only history seeded");
+    int users = 0;
+    int matched = 0;
+    const cJSON *m = NULL;
+    cJSON_ArrayForEach(m, r.messages) {
+        const cJSON *role = cJSON_GetObjectItem(m, "role");
+        const char *body = cJSON_GetStringValue(cJSON_GetObjectItem((cJSON *)m, "content"));
+        if (cJSON_IsString(role) && strcmp(role->valuestring, "user") == 0) {
+            users++;
+            if (body && strcmp(body, prompt) == 0)
+                matched = 1;
+        }
+    }
+    CHECK(users == 1 && matched, "seed: user prompt appended after system memory");
+    cJSON_Delete(r.messages);
+
+    cJSON *hu = cJSON_CreateArray();
+    cJSON *um = cJSON_CreateObject();
+    cJSON_AddStringToObject(um, "role", "user");
+    cJSON_AddStringToObject(um, "content", "existing user");
+    cJSON_AddItemToArray(hu, um);
+    agent_run_loop_args_t args2 = {.prompt = prompt, .history = hu};
+    loop_ctx_t r2 = {.args = &args2, .out = &out, .sess = "sess_seed2"};
+    CHECK(run_seed(&r2) == 0, "seed: user history seeded");
+    users = 0;
+    cJSON_ArrayForEach(m, r2.messages) {
+        const cJSON *role = cJSON_GetObjectItem(m, "role");
+        if (cJSON_IsString(role) && strcmp(role->valuestring, "user") == 0)
+            users++;
+    }
+    CHECK(users == 1, "seed: existing user message not duplicated");
+    cJSON_Delete(r2.messages);
+    cJSON_Delete(hu);
+    cJSON_Delete(hist);
+    AIRY_FREE(prompt);
+}
+
 /* C-23：链事件定长字段（160 字节）截断必须停在完整 UTF-8 字符上。 */
 static void test_fit_boundary(void)
 {
@@ -1169,6 +1219,7 @@ int main(void)
     test_resume_token();
     test_resume_roundtrip();
     test_resume_seed();
+    test_seed_user();
     test_fit_boundary();
     test_evt_line();
     test_alt_table();
