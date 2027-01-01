@@ -49,7 +49,7 @@ static const char *msg_text(cJSON *m, char **owned)
         if (!cJSON_IsString(t) || !t->valuestring)
             continue;
         size_t n = strlen(t->valuestring);
-        memcpy(buf + pos, t->valuestring, n);
+        AIRY_MEMCPY(buf + pos, t->valuestring, n);
         pos += n;
     }
     buf[pos] = '\0';
