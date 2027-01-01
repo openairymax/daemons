@@ -249,30 +249,26 @@ static int dup_opt(cJSON *item, const char *key, const char **dst)
     return *dst ? 0 : -1;
 }
 
-/* 单个消息槽：role 必填；content 为字符串，或省略/null 且附带非空
- * tool_calls 数组。分配失败以 slot + 1 为回收上界，半填槽位一并释放。 */
+/* 消息槽：content 为字符串，或省略/null 且带非空 tool_calls；失败回收半填槽。 */
 static int fill_msg(req_env_t *r, cJSON *item, size_t slot)
 {
     llm_message_t *m = &r->ctx->messages[slot];
     cJSON *role = cJSON_GetObjectItem(item, "role");
     cJSON *content = cJSON_GetObjectItem(item, "content");
     cJSON *tcalls = cJSON_GetObjectItem(item, "tool_calls");
-    int has_text = cJSON_IsString(content);
-    int has_calls = cJSON_IsArray(tcalls) && cJSON_GetArraySize(tcalls) > 0;
+    int has_text = cJSON_IsString(content), has_calls = cJSON_IsArray(tcalls) && cJSON_GetArraySize(tcalls) > 0;
     if (!cJSON_IsString(role) || (!has_text && !has_calls) ||
         (content && !has_text && !cJSON_IsNull(content)))
         return msg_fail(r, slot + 1, AIRY_ERR_INVALID_PARAM, "invalid message role/content");
     m->role = AIRY_STRDUP(role->valuestring);
-    if (has_text)
-        m->content = AIRY_STRDUP(content->valuestring);
+    if (has_text) m->content = AIRY_STRDUP(content->valuestring);
     if (!m->role || (has_text && !m->content))
         return msg_fail(r, slot + 1, AIRY_ERR_OUT_OF_MEMORY, "failed to duplicate role/content");
     if (dup_opt(item, "reasoning_content", &m->reasoning_content) != 0)
         return msg_fail(r, slot + 1, AIRY_ERR_OUT_OF_MEMORY, "failed to duplicate reasoning");
     if (dup_opt(item, "tool_call_id", &m->tool_call_id) != 0)
         return msg_fail(r, slot + 1, AIRY_ERR_OUT_OF_MEMORY, "failed to dup tool_call_id");
-    if (!has_calls)
-        return 0;
+    if (!has_calls) return 0;
     m->tool_calls_json = cJSON_PrintUnformatted(tcalls);
     if (!m->tool_calls_json)
         return msg_fail(r, slot + 1, AIRY_ERR_OUT_OF_MEMORY, "failed to serialize tool_calls");

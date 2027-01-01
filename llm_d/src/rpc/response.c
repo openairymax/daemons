@@ -76,14 +76,11 @@ static void cap_add(cJSON *root, const llm_response_t *resp)
     cJSON_AddItemToObject(root, "capacity", cap);
 }
 
-/* 单条 choice：工具轮无文本时 content 输出 null 以保持往返无损；
- * 其余情况为字符串（含空串）。reasoning_content 与 tool_calls 按存在性附带。 */
+/* 单条 choice：工具轮无文本时 content 输出 null，其余为字符串（含空串）；按需附带推理与工具调用。 */
 static cJSON *choice_build(const llm_message_t *msg)
 {
     cJSON *choice = cJSON_CreateObject();
-    if (!choice)
-        return NULL;
-
+    if (!choice) return NULL;
     cJSON_AddStringToObject(choice, "role", msg->role);
     if (msg->content)
         cJSON_AddStringToObject(choice, "content", msg->content);
@@ -91,10 +88,8 @@ static cJSON *choice_build(const llm_message_t *msg)
         cJSON_AddNullToObject(choice, "content");
     else
         cJSON_AddStringToObject(choice, "content", "");
-
     if (msg->reasoning_content && msg->reasoning_content[0])
         cJSON_AddStringToObject(choice, "reasoning_content", msg->reasoning_content);
-
     if (msg->tool_calls_json && msg->tool_calls_json[0]) {
         CJSON_PARSE_GUARD(tc, msg->tool_calls_json, {});
         if (cJSON_IsArray(tc))
