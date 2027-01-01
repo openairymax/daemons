@@ -17,46 +17,128 @@
 #include "semantic_cache.h"
 #include "svc_logger.h"
 
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
+typedef struct {
+    char *buf;
+    size_t len;
+    size_t cap;
+} strbuf_t;
+
+static int sb_need(strbuf_t *b, size_t n)
+{
+    if (b->len + n + 1 <= b->cap) {
+        return 0;
+    }
+    size_t cap = b->cap ? b->cap : 256;
+    while (cap < b->len + n + 1) {
+        cap *= 2;
+    }
+    char *nb = (char *)AIRY_REALLOC(b->buf, cap);
+    if (!nb) {
+        return -1;
+    }
+    b->buf = nb;
+    b->cap = cap;
+    return 0;
+}
+
+static int sb_str(strbuf_t *b, const char *s)
+{
+    if (!s) {
+        s = "-";
+    }
+    size_t n = strlen(s);
+    if (sb_need(b, n + 32) != 0) {
+        return -1;
+    }
+    int w = snprintf(b->buf + b->len, b->cap - b->len, "%zu:%s|", n, s);
+    if (w < 0) {
+        return -1;
+    }
+    b->len += (size_t)w;
+    return 0;
+}
+
+static int sb_key(strbuf_t *b, const char *k, long long v)
+{
+    char tmp[96];
+    int n = snprintf(tmp, sizeof(tmp), "%s=%lld|", k, v);
+    if (n < 0 || (size_t)n >= sizeof(tmp)) {
+        return -1;
+    }
+    return sb_str(b, tmp);
+}
+
+static int sb_flt(strbuf_t *b, const char *k, float f)
+{
+    union {
+        float f;
+        uint32_t u;
+    } u = {f};
+    return sb_key(b, k, (long long)u.u);
+}
+
+static int sb_dbl(strbuf_t *b, const char *k, double d)
+{
+    union {
+        double d;
+        uint64_t u;
+    } u = {d};
+    char tmp[64];
+    int n = snprintf(tmp, sizeof(tmp), "%s=%016llx|", k, (unsigned long long)u.u);
+    if (n < 0 || (size_t)n >= sizeof(tmp)) {
+        return -1;
+    }
+    return sb_str(b, tmp);
+}
+
 char *svc_cache_text(const llm_request_config_t *manager)
 {
-    if (!manager) {
+    if (!manager || (manager->message_count > 0 && !manager->messages) ||
+        (manager->stop_count > 0 && !manager->stop)) {
         return NULL;
     }
-
-    size_t len = 1;
-    for (size_t i = 0; i < manager->message_count; ++i) {
-        const char *role = manager->messages[i].role ? manager->messages[i].role : "";
-        const char *content = manager->messages[i].content ? manager->messages[i].content : "";
-        const char *reasoning =
-            manager->messages[i].reasoning_content ? manager->messages[i].reasoning_content : "";
-        len += strlen(role) + 1 + strlen(content) + 1 + strlen(reasoning) + 1;
+    strbuf_t b = {0};
+    if (sb_str(&b, "v2") != 0 || sb_key(&b, "n", (long long)manager->message_count) != 0) {
+        goto fail;
     }
-
-    char *text = (char *)AIRY_MALLOC(len);
-    if (!text) {
-        return NULL;
-    }
-
-    size_t pos = 0;
     for (size_t i = 0; i < manager->message_count; ++i) {
-        const char *role = manager->messages[i].role ? manager->messages[i].role : "";
-        const char *content = manager->messages[i].content ? manager->messages[i].content : "";
-        const char *reasoning =
-            manager->messages[i].reasoning_content ? manager->messages[i].reasoning_content : "";
-
-        int written = snprintf(text + pos, len - pos, "%s:%s:%s|", role, content, reasoning);
-        if (written < 0 || (size_t)written >= len - pos) {
-            pos = len - 1;
-            break;
+        const llm_message_t *m = &manager->messages[i];
+        if (sb_str(&b, m->role) != 0 || sb_str(&b, m->content) != 0 ||
+            sb_str(&b, m->reasoning_content) != 0 || sb_str(&b, m->tool_call_id) != 0 ||
+            sb_str(&b, m->tool_calls_json) != 0) {
+            goto fail;
         }
-        pos += (size_t)written;
     }
-
-    text[pos < len ? pos : len - 1] = '\0';
-    return text;
+    if (sb_str(&b, manager->tools_json) != 0 || sb_key(&b, "max", manager->max_tokens) != 0 ||
+        sb_key(&b, "tset", manager->temperature_set ? 1 : 0) != 0 ||
+        sb_flt(&b, "temp", manager->temperature) != 0 ||
+        sb_flt(&b, "top_p", manager->top_p) != 0 ||
+        sb_dbl(&b, "pp", manager->presence_penalty) != 0 ||
+        sb_dbl(&b, "fp", manager->frequency_penalty) != 0 ||
+        sb_key(&b, "seed", manager->seed) != 0 ||
+        sb_key(&b, "rf", manager->response_format) != 0 ||
+        sb_key(&b, "ctx", manager->num_ctx) != 0 || sb_str(&b, manager->grammar) != 0 ||
+        sb_key(&b, "thset", manager->thinking_set ? 1 : 0) != 0 ||
+        sb_key(&b, "think", manager->enable_thinking ? 1 : 0) != 0 ||
+        sb_key(&b, "thbud", manager->thinking_budget) != 0 ||
+        sb_key(&b, "stream", manager->stream) != 0 ||
+        sb_key(&b, "cache", manager->cacheable) != 0 ||
+        sb_key(&b, "stops", (long long)manager->stop_count) != 0) {
+        goto fail;
+    }
+    for (size_t i = 0; i < manager->stop_count; ++i) {
+        if (sb_str(&b, manager->stop[i]) != 0) {
+            goto fail;
+        }
+    }
+    return b.buf;
+fail:
+    AIRY_FREE(b.buf);
+    return NULL;
 }
 
 char *svc_cache_key(const char *model, const char *ns, const char *text)

@@ -14,6 +14,7 @@ set(COREKERN_INCLUDE_DIR ${ATOMIC_DIR}/corekern/include)
 # 与主目标漂移后链接期丢符号；改为直接链接该静态库，杜绝二次漂移。
 set(LLM_TEST_SOURCES
     test_service.c
+    test_cache_key.c
     test_token_counter.c
     test_response.c
     test_routing_e2e.c

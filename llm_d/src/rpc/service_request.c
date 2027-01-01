@@ -234,13 +234,20 @@ static int complete_impl(llm_service_t *svc, const llm_request_config_t *manager
     svc_attest(svc, reqm->model, hit.model);
     update_cost_tracking(svc->cost, llm_usage_state_path(), hit.model, resp);
 
-    /* 读写键必须同源：统一按请求声明的逻辑模型与同一 text/ns 构造，实际
-     * 端点模型只作为响应元数据保留，避免别名路由导致写入键永远读不中。 */
-    if (cache_key) {
-        svc_cache_put(svc->cache, cache_key, cache_text, reqm->model, ns_hint, resp,
-                      reqm->cacheable);
+    /* failover 后按实际命中模型写缓存，防止 fallback 答案污染主模型键。 */
+    if (cache_key && cache_text) {
+        const char *hit_model = hit.model[0] ? hit.model : reqm->model;
+        char *wkey = svc_cache_key(hit_model, ns_hint, cache_text);
+        if (wkey) {
+            svc_cache_put(svc->cache, wkey, cache_text, hit_model, ns_hint, resp,
+                          reqm->cacheable);
+            AIRY_FREE(wkey);
+        } else {
+            SVC_LOG_WARN("C-L02: SVC: cache store skipped (key alloc failed, model=%s)",
+                         hit_model ? hit_model : "?");
+        }
     } else {
-        SVC_LOG_WARN("C-L02: SVC: cache store skipped (key alloc failed, model=%s)",
+        SVC_LOG_WARN("C-L02: SVC: cache store skipped (fingerprint alloc failed, model=%s)",
                      reqm->model ? reqm->model : "?");
     }
 
