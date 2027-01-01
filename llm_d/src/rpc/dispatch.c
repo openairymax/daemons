@@ -7,8 +7,7 @@
  *        JSON-RPC params 解析。
  *
  * 0.1.19 gen5 装配：本文件与 src/rpc/methods.c（方法域）、src/svc.c（生命周期
- * 与端点）同属 llm_d 装配域，共享符号经 llm_d_internal.h 声明；daemon_main.h
- * 生成的 static 样板（g_running_llm_d 等）留在生成态 src/main.c 内。
+ * 与端点）共享符号经 llm_d_internal.h 声明；daemon_main.h 样板留在生成态 main.c。
  */
 
 #include "airy_memory.h"
@@ -29,9 +28,8 @@
 /**
  * @brief Build a "current host time" system context string
  *
- * 时间感知（2026-08-17）：agentrt 必须准确识别宿主机系统时间——模型对
- * "今天/现在/几点了/星期几/时效性" 等问题的回答依赖此上下文，且多轮对话
- * 拼接时时间漂移会让模型产生幻觉。注入格式（含时区与星期，便于模型理解）：
+ * 时间感知：回答"今天/几点了/星期几/时效性"依赖宿主机时间；多轮拼接时时间
+ * 漂移会导致幻觉。注入格式含时区与星期，例如：
  *   当前时间：2026-08-17 星期一 22:59（Asia/Shanghai）
  * @param out 输出缓冲（>= LLM_TIME_CTX_CAP）
  * @param cap 缓冲容量
@@ -74,18 +72,15 @@ static void llm_build_time_context(char *out, size_t cap)
             }
         }
     }
-    /* 注入文案要足够强势：模型有 web_search 等实时工具时，若只说"以此为准"
-     * 仍可能为查时间去联网（CLI 实测绕 web 查时间且网络时间缓存冲突易错）。
-     * 明确指令：时间类问题直接用本时间作答，禁止为查时间调用工具。 */
+    /* 注入文案要足够强势：模型有 web_search 等实时工具时仍可能联网查时间；
+     * 明确指令时间类问题直接作答，禁止为查时间调用工具。 */
     snprintf(out, cap,
              "当前时间：%s%s%s（宿主机系统时间；回答时间相关问题时以此为准，"
              "直接使用该时间作答，禁止为查询时间调用任何工具）",
              when, tz_hint[0] ? " " : "", tz_hint);
 }
 
-/**
- * @brief Create the request context
- */
+/* Create the request context. */
 request_context_t *request_context_create(void)
 {
     request_context_t *ctx = (request_context_t *)AIRY_CALLOC(1, sizeof(request_context_t));
@@ -126,8 +121,7 @@ void request_context_destroy(request_context_t *ctx)
 /**
  * @brief Parse request params into llm_request_config_t
  *
- * 按字段域拆成独立阶段，任一阶段失败都经 msg_fail 统一回收，半装入状态
- * 不外泄。
+ * 按字段域拆阶段，任一失败经 msg_fail 统一回收，半装入状态不外泄。
  */
 
 /* 解析域的栈上上下文：ctx/cfg 双指针收拢为单参数，使各阶段签名与失败
@@ -210,10 +204,8 @@ static int inject_time(req_env_t *r, size_t count, size_t *base)
     return 0;
 }
 
-/* T1 前缀稳定化（方案 §5.9.3）：时间上下文追加为末尾独立 system 消息。
- * 服务端 KV 缓存按 token 前缀匹配，slot 0 注入使每轮首条随时间漂移、
- * 全量重算 prefill；尾部注入保住 system+历史的逐字节共同前缀，新增
- * prefill 只有时间消息本身。上限不足即拒绝，不静默丢弃时间感知。 */
+/* T1 前缀稳定化（方案 §5.9.3）：时间上下文追加为末尾独立 system 消息，
+ * 保住 system+历史的 KV 前缀；上限不足即拒绝，不静默丢弃时间感知。 */
 static int append_time_tail(req_env_t *r, size_t slot)
 {
     if (slot + 1 > MAX_MESSAGES_PER_REQUEST)
@@ -249,16 +241,26 @@ static int dup_opt(cJSON *item, const char *key, const char **dst)
     return *dst ? 0 : -1;
 }
 
+static int msg_parts(cJSON *item, cJSON **role, cJSON **content, cJSON **tcalls, int *hcalls)
+{
+    *role = cJSON_GetObjectItem(item, "role");
+    *content = cJSON_GetObjectItem(item, "content");
+    *tcalls = cJSON_GetObjectItem(item, "tool_calls");
+    int text = cJSON_IsString(*content);
+    *hcalls = cJSON_IsArray(*tcalls) && cJSON_GetArraySize(*tcalls) > 0;
+    if (!cJSON_IsString(*role) || (!text && !*hcalls) ||
+        (*content && !text && !cJSON_IsNull(*content)))
+        return -1;
+    return text;
+}
+
 /* 消息槽：content 为字符串，或省略/null 且带非空 tool_calls；失败回收半填槽。 */
 static int fill_msg(req_env_t *r, cJSON *item, size_t slot)
 {
     llm_message_t *m = &r->ctx->messages[slot];
-    cJSON *role = cJSON_GetObjectItem(item, "role");
-    cJSON *content = cJSON_GetObjectItem(item, "content");
-    cJSON *tcalls = cJSON_GetObjectItem(item, "tool_calls");
-    int has_text = cJSON_IsString(content), has_calls = cJSON_IsArray(tcalls) && cJSON_GetArraySize(tcalls) > 0;
-    if (!cJSON_IsString(role) || (!has_text && !has_calls) ||
-        (content && !has_text && !cJSON_IsNull(content)))
+    cJSON *role, *content, *tcalls;
+    int has_calls = 0, has_text = msg_parts(item, &role, &content, &tcalls, &has_calls);
+    if (has_text < 0)
         return msg_fail(r, slot + 1, AIRY_ERR_INVALID_PARAM, "invalid message role/content");
     m->role = AIRY_STRDUP(role->valuestring);
     if (has_text) m->content = AIRY_STRDUP(content->valuestring);
@@ -398,10 +400,8 @@ static void samp_ext(llm_request_config_t *cfg, cJSON *params)
         cfg->slot_set = true;
     }
 
-    /* C3 thinking 控制：显式传 chat_template_kwargs 才置哨兵，enable_thinking
-     * 为意图载体（false 合法）；budget 可选，0 = 不发送。能力位门控与
-     * chat_template_kwargs 线格式归 envelope 机制面，此处只解析调用方意图
-     * （atoms 客户端 build_llm_request_json 同名同构透传）。 */
+    /* C3 thinking 控制：显式传 chat_template_kwargs 才置哨兵；能力位与
+     * 线格式归 envelope 机制面，此处只解析调用方意图。 */
     v = cJSON_GetObjectItem(params, "chat_template_kwargs");
     if (!cJSON_IsObject(v))
         return;
