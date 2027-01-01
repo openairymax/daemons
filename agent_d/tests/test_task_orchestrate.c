@@ -9,6 +9,7 @@
  * 显式声明，以及 task_id 生成的格式与唯一性。
  */
 
+#include "airy_memory.h"
 #include "run/agent_task_contract.h"
 #include "run/agent_verify.h"
 #include "rpc/agent_run_args.h"
