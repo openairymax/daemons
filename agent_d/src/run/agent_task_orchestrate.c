@@ -137,15 +137,20 @@ int atk_decide_mode(const char *goal, const char *declared_mode, char *mode,
         return -1;
 
     /* 显式声明短路规则裁决：chat 直答、task 收紧门禁；关键词与长度规则
-     * 只在未标注模式（auto/缺省）时生效。续跑请求没有 goal 时由调用方补齐。 */
+     * 只在未标注模式（auto/缺省）时生效。续跑请求没有 goal 时只允许显式
+     * task，chat 与缺省都必须拒绝。 */
+    if (!goal) {
+        if (declared_mode && strcmp(declared_mode, AGENT_TASK_MODE_TASK) == 0)
+            return set_mode(mode, mode_size, reason, reason_size,
+                            AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_EXPLICIT_TASK);
+        return -1;
+    }
     if (declared_mode && strcmp(declared_mode, AGENT_TASK_MODE_TASK) == 0)
         return set_mode(mode, mode_size, reason, reason_size,
                         AGENT_TASK_MODE_TASK, AGENT_TASK_REASON_EXPLICIT_TASK);
     if (declared_mode && strcmp(declared_mode, AGENT_TASK_MODE_CHAT) == 0)
         return set_mode(mode, mode_size, reason, reason_size,
                         AGENT_TASK_MODE_CHAT, AGENT_TASK_REASON_EXPLICIT_CHAT);
-    if (!goal)
-        return -1;
     return rule_decide(goal, mode, mode_size, reason, reason_size);
 }
 
