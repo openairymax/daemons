@@ -273,6 +273,8 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
                            uint64_t tokens, long seconds)
 {
     int rc = -1;
+    int exhausted = 0;
+    int stopped = 0;
     const int base = r->resume_used > 0 ? r->resume_used : 0;
     /* 安全上限（O-2）：AUTO 一律套 512 轮绝对上限，token 预算是更早触发
      * 的阀；provider 不回 usage 时 token 阀无法止损，仅补一条告警留证，
@@ -284,7 +286,7 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
         if (guard == 0) {
             SVC_LOG_INFO("agent.run: round budget already spent (limit=%d used=%d)", limit, base);
             out->rounds_used = base;
-            return -1;
+            return 0;
         }
     }
     const uint64_t deadline = seconds > 0 ? airy_time_ms() + (uint64_t)seconds * 1000ull : 0;
@@ -297,6 +299,8 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
             SVC_LOG_INFO("agent.run: wall budget reached (seconds=%ld round=%d)", seconds,
                          base + i + 1);
             r->hit_seconds = 1;
+            exhausted = 1;
+            stopped = 1;
             break;
         }
         /* 边界检查点与令牌复用同一轮次口径：先更新产物再进轮。 */
@@ -305,6 +309,7 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
             SVC_LOG_INFO("agent.run: cancelled by user (session=%s)", r->sess ? r->sess : "?");
             rc = 1;
             r->cancelled = 1;
+            stopped = 1;
             break;
         }
         /* token 安全阀只挡下一轮：已完成轮次的产物照常移交，命中按 budget
@@ -315,6 +320,8 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
                              (unsigned long long)tokens,
                              (unsigned long long)(r->resume_tokens + out->tokens), i + 1);
                 r->hit_tokens = 1;
+                exhausted = 1;
+                stopped = 1;
                 break;
             }
             if (usage_cap_pending &&
@@ -334,6 +341,7 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
         int st = run_step(r);
         if (st != 1) {
             rc = st;
+            stopped = 1;
             break;
         }
     }
@@ -342,7 +350,7 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
     if (limit <= 0 && guard > 0 && rc == -1 && out->rounds_used >= (uint64_t)(base + guard))
         SVC_LOG_WARN("agent.run: safety round cap reached (%d rounds); pausing resumable",
                      guard);
-    r->more = (rc == -1);
+    r->more = (rc == -1) && (exhausted || !stopped);
     return rc;
 }
 
@@ -369,10 +377,9 @@ static void run_loop_ckpt(loop_ctx_t *r, agent_run_loop_result_t *out, int cance
 
     if (!key || !key[0])
         return;
-    paused = !cancelled && rc != 0 && rc != AGENT_RUN_RC_UNMET &&
-             rc != AGENT_RUN_RC_TOOL_FUSE && rc != AGENT_RUN_RC_UNVERIFIED &&
-             (rc != AGENT_RUN_RC_LLM_FAIL ||
-              fail_retryable(rc, out->fail_code, out->fail_transport));
+    paused = !cancelled && (r->more || rc == AIRY_EBUDGET ||
+                            (rc == AGENT_RUN_RC_LLM_FAIL &&
+                             fail_retryable(rc, out->fail_code, out->fail_transport)));
     if (paused && !out->resume_token) {
         /* 故障暂停同样要能把最后一个工具边界交还客户端，否则只能重跑。 */
         out->resume_token = run_resume_emit(r);

@@ -993,6 +993,31 @@ static void test_round_policy(void)
           "O-2: usage growth resets the stall counter");
 }
 
+/* B3-05：显式 rounds 已用尽时续跑返回成功且不签发新令牌；内部失败不得
+ * 被当作可续跑暂停。 */
+static void test_rounds_guard_resume(void)
+{
+    loop_ctx_t r = {0};
+    agent_run_loop_result_t out = {0};
+    r.resume_used = 3;
+    int rc = run_loop_rounds(&r, &out, 3, 0, 0);
+    CHECK(rc == 0, "rounds: spent explicit budget returns success");
+    CHECK(!r.more && out.resume_token == NULL, "rounds: exhausted resume issues no token");
+
+    char *prompt = AIRY_STRDUP("resume goal");
+    CHECK(prompt != NULL, "rounds: prompt alloc");
+    agent_run_loop_args_t args = {.prompt = prompt};
+    loop_ctx_t f = {.args = &args, .sess = "sess_b305"};
+    agent_run_loop_result_t o = {0};
+    f.trace = cJSON_CreateArray();
+    o.rounds_used = 1;
+    run_loop_ckpt(&f, &o, 0, -1);
+    CHECK(!f.more && o.resume_token == NULL, "rounds: internal failure emits no token");
+    cJSON_Delete(f.trace);
+    AIRY_FREE(o.resume_token);
+    AIRY_FREE(prompt);
+}
+
 /* P1-7：并行批次必须是真并发而非「计数式并发」。4 个工作项各睡 120ms，
  * 串行至少 480ms；真并行应接近 120ms。上限取 350ms，既留调度余量，又能
  * 明确区分串行与并行。 */
@@ -1217,6 +1242,7 @@ int main(void)
     test_denied_flag();
     test_switch_gate();
     test_resume_token();
+    test_rounds_guard_resume();
     test_resume_roundtrip();
     test_resume_seed();
     test_seed_user();
