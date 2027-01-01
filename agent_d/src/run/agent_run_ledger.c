@@ -125,7 +125,6 @@ static void lg_item_push(agent_ledger_t *lg, const char *entry_id, const char *t
     AIRY_STRNCPY_TERM(it->type, type, sizeof(it->type));
     it->msg = msg;
 }
-
 void agent_ledger_add(agent_ledger_t *lg, const char *type, const char *text, size_t token_out,
                       cJSON *msg)
 {
@@ -149,7 +148,6 @@ void agent_ledger_add(agent_ledger_t *lg, const char *type, const char *text, si
     cJSON_AddStringToObject(e, "source", "agent");
     cJSON_AddItemToArray(entries, e);
     cJSON_AddItemToObject(params, "entries", entries);
-
     char *resp = lg_call(lg, "ledger_append", params);
     cJSON_Delete(params);
     if (!resp) {
@@ -162,7 +160,6 @@ void agent_ledger_add(agent_ledger_t *lg, const char *type, const char *text, si
     lg_item_push(lg, cJSON_IsString(lid) ? lid->valuestring : "", type, msg);
     cJSON_Delete(root);
 }
-
 /* 候选起点为最后 assistant 映射项；无 assistant 时返回 count（无候选）。 */
 static size_t lg_protect_start(const agent_ledger_t *lg)
 {
@@ -172,7 +169,6 @@ static size_t lg_protect_start(const agent_ledger_t *lg)
     }
     return lg->count;
 }
-
 /* 压缩候选 [1, protect)：保留入口 user，跳过摘要占位与失联消息。 */
 static cJSON *lg_cand_entries(const agent_ledger_t *lg, size_t protect)
 {
@@ -200,7 +196,6 @@ static cJSON *lg_cand_entries(const agent_ledger_t *lg, size_t protect)
     }
     return arr;
 }
-
 /* 判断消息是否属于候选映射区 [1, protect)。 */
 static int lg_is_candidate(const agent_ledger_t *lg, size_t protect, const cJSON *msg)
 {
@@ -210,21 +205,16 @@ static int lg_is_candidate(const agent_ledger_t *lg, size_t protect, const cJSON
     }
     return 0;
 }
-
 #ifdef AGENT_LEDGER_TEST
 static int lg_oom_once;
 static void *lg_alloc(size_t n)
 {
-    if (lg_oom_once) {
-        lg_oom_once = 0;
-        return NULL;
-    }
+    if (lg_oom_once) { lg_oom_once = 0; return NULL; }
     return AIRY_MALLOC(n);
 }
 #else
 static void *lg_alloc(size_t n) { return AIRY_MALLOC(n); }
 #endif
-
 /* 删除候选消息并原位插入摘要；重建映射避免悬空 msg，n_entries 仅供日志。 */
 static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const char *context,
                      int n_entries)
@@ -241,7 +231,6 @@ static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const 
     cJSON_AddStringToObject(summary, "role", "user");
     cJSON_AddStringToObject(summary, "content", body);
     AIRY_FREE(body);
-
     if (protect > lg->count)
         protect = lg->count;
     int min_idx = -1;
@@ -258,15 +247,11 @@ static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const 
     }
     size_t keep = 1 + (lg->count - protect);
     agent_ledger_item_t *ni = (agent_ledger_item_t *)lg_alloc((keep + 1) * sizeof(*ni));
-    if (!ni) {
-        cJSON_Delete(summary);
-        return; /* 失败不改消息与映射，保持原快照一致 */
-    }
+    if (!ni) { cJSON_Delete(summary); return; }
     ni[0] = lg->items[0];
     size_t w = 1;
     for (size_t j = protect; j < lg->count; ++j)
         ni[w++] = lg->items[j];
-
     for (int i = msize - 1; i >= 0; --i) {
         if (lg_is_candidate(lg, protect, cJSON_GetArrayItem(messages, i)))
             cJSON_DeleteItemFromArray(messages, i);
@@ -275,7 +260,6 @@ static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const 
         cJSON_InsertItemInArray(messages, min_idx, summary) ? summary : NULL;
     if (!inserted)
         cJSON_Delete(summary);
-
     AIRY_FREE(lg->items);
     lg->items = ni;
     lg->cap = keep + 1;
@@ -284,7 +268,6 @@ static void lg_apply(agent_ledger_t *lg, cJSON *messages, size_t protect, const 
     SVC_LOG_INFO("agent.run: context compressed (session=%s, entries=%d, at=%d)", lg->sess,
                  n_entries, min_idx);
 }
-
 /* 取 ledger_window 裁决：返回非 NULL root 表示需要压缩（调用方负责释放）。 */
 static cJSON *lg_window_ok(agent_ledger_t *lg)
 {
