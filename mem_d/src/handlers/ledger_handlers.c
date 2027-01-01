@@ -119,6 +119,8 @@ void handle_ledger_window(cJSON *params, int id, airy_sock_t client_fd)
     for (size_t i = 0; i < win.count; i++) {
         cJSON *item = cJSON_CreateObject();
         cJSON_AddStringToObject(item, "entry_id", win.entries[i].entry_id);
+        cJSON_AddStringToObject(item, "session_id", win.entries[i].session_id ? win.entries[i].session_id : "");
+        cJSON_AddNumberToObject(item, "created_at", (double)win.entries[i].created_at);
         cJSON_AddNumberToObject(item, "seq", (double)win.entries[i].seq);
         cJSON_AddNumberToObject(item, "entry_type", (double)win.entries[i].entry_type);
         cJSON_AddNumberToObject(item, "status", (double)win.entries[i].status);
@@ -372,7 +374,10 @@ void handle_compress(cJSON *params, int id, airy_sock_t client_fd)
                                ? ledger_type_from_string(etype->valuestring)
                                : LEDGER_ENTRY_SYSTEM;
         in[i].text = text && cJSON_IsString(text) ? text->valuestring : NULL;
-        in[i].token_in = 0; /* 由 plan 用 token_standard 估算 */
+        cJSON *tin = cJSON_GetObjectItem(e, "token_in");
+        in[i].token_in = tin && cJSON_IsNumber(tin) && tin->valuedouble > 0
+                             ? (size_t)tin->valuedouble
+                             : 0;
     }
 
     char *ctx = NULL;

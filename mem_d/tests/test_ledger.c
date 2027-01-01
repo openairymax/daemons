@@ -67,6 +67,8 @@ static void test_append_and_window(void)
     assert(win.entries[2].entry_type == LEDGER_ENTRY_ASSISTANT);
     assert(win.entries[2].token_out == 42);
     assert(win.entries[0].status == LEDGER_STATUS_ACTIVE);
+    assert(win.entries[0].created_at > 0);
+    assert(win.entries[0].session_id && strcmp(win.entries[0].session_id, "sess-1") == 0);
 
     mem_ledger_window_free(&win);
 
