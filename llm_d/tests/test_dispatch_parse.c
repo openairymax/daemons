@@ -322,6 +322,53 @@ static void test_thinking_roundtrip(void)
     env_stable_reset();
 }
 
+/* 标准工具轮消息：content 为 null 或省略但带非空 tool_calls 必须可解析；
+ * null content 且无 tool_calls、非字符串 content 必须拒绝。 */
+static void test_tool_content_null(void)
+{
+    const char *stamped = "当前时间：2026-01-01 星期四 00:00（宿主机系统时间） sys";
+    llm_request_config_t cfg;
+    int rc;
+    const char *tc = "[{\"id\":\"call_1\",\"type\":\"function\",\"function\":"
+                     "{\"name\":\"probe\",\"arguments\":\"{}\"}}]";
+
+    env_stable_reset();
+    cJSON *params = make_params(stamped, "hi");
+    cJSON *slot = cJSON_GetArrayItem(cJSON_GetObjectItem(params, "messages"), 1);
+    cJSON_ReplaceItemInObject(slot, "role", cJSON_CreateString("assistant"));
+    cJSON_DeleteItemFromObject(slot, "content");
+    cJSON_AddItemToObject(slot, "tool_calls", cJSON_Parse(tc));
+    request_context_t *ctx = run_parse(params, &cfg, &rc);
+    check_int("toolnull.rc", rc, 0);
+    if (ctx) {
+        check_int("toolnull.count", (long)ctx->message_count, 2);
+        if (ctx->message_count == 2) {
+            check_true("toolnull.content", ctx->messages[1].content == NULL);
+            check_true("toolnull.calls", ctx->messages[1].tool_calls_json &&
+                           strstr(ctx->messages[1].tool_calls_json, "probe") != NULL);
+        }
+        ctx_done(ctx, &cfg);
+    }
+    cJSON_Delete(params);
+
+    params = make_params(stamped, "hi");
+    slot = cJSON_GetArrayItem(cJSON_GetObjectItem(params, "messages"), 1);
+    cJSON_DeleteItemFromObject(slot, "content");
+    cJSON_AddNullToObject(slot, "content");
+    ctx = run_parse(params, &cfg, &rc);
+    check_true("toolnull.reject_bare_null", rc != 0 && ctx == NULL);
+    cJSON_Delete(params);
+
+    params = make_params(stamped, "hi");
+    slot = cJSON_GetArrayItem(cJSON_GetObjectItem(params, "messages"), 1);
+    cJSON_ReplaceItemInObject(slot, "content", cJSON_CreateNumber(7));
+    cJSON_AddItemToObject(slot, "tool_calls", cJSON_Parse(tc));
+    ctx = run_parse(params, &cfg, &rc);
+    check_true("toolnull.reject_number", rc != 0 && ctx == NULL);
+    cJSON_Delete(params);
+    env_stable_reset();
+}
+
 /* 满载守恒：上限条原始消息在任一注入模式下都无处安放时间上下文，
  * 必须整请求拒绝并给出具体原因，不得静默丢弃时间感知。 */
 static void test_overflow_rejected(void)
@@ -424,6 +471,7 @@ int main(void)
     test_fallback_slot0();
     test_slot_id_roundtrip();
     test_thinking_roundtrip();
+    test_tool_content_null();
     test_overflow_rejected();
     test_stream_flag_scope();
     test_cacheable_flag();

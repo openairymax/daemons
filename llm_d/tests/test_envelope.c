@@ -329,6 +329,36 @@ static void test_c3_thinking_sentinel(void)
     cJSON_Delete(root);
 }
 
+/* 工具轮请求装配：assistant 无文本且带 tool_calls 时 content 序列化为
+ * null，tool_calls 原样下发，不把工具轮文本伪造成空串。 */
+static void test_tool_null_content(void)
+{
+    const char *tc = "[{\"id\":\"call_1\",\"type\":\"function\",\"function\":"
+                     "{\"name\":\"probe\",\"arguments\":\"{}\"}}]";
+    llm_message_t msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.role = "assistant";
+    msg.tool_calls_json = tc;
+    llm_request_config_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.model = "m1";
+    cfg.message_count = 1;
+    cfg.messages = &msg;
+
+    char *json = prov_build_chat(&cfg, "m1", NULL);
+    check_true("toolnull.build", json != NULL);
+    if (!json)
+        return;
+    cJSON *root = cJSON_Parse(json);
+    check_true("toolnull.parse", root != NULL);
+    cJSON *m = cJSON_GetArrayItem(cJSON_GetObjectItem(root, "messages"), 0);
+    check_true("toolnull.content_null", cJSON_IsNull(cJSON_GetObjectItem(m, "content")));
+    check_true("toolnull.calls", cJSON_IsArray(cJSON_GetObjectItem(m, "tool_calls")));
+    check_true("toolnull.name", strstr(json, "\"name\":\"probe\"") != NULL);
+    cJSON_Delete(root);
+    cJSON_free(json);
+}
+
 int main(void)
 {
     printf("running C11 envelope params contract regression\n");
@@ -340,6 +370,7 @@ int main(void)
     test_t2_caps_off();
     test_t2_slot_id_sentinel();
     test_c3_thinking_sentinel();
+    test_tool_null_content();
 
     if (fail_count == 0) {
         printf("All %d envelope assertions passed\n", test_count);

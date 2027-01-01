@@ -354,6 +354,45 @@ static void test_response_usable(void)
     printf("    PASSED\n");
 }
 
+/* 工具轮往返无损：content null + tool_calls 序列化为 null（非空串），
+ * 回读后再次序列化逐字节一致。 */
+static void test_response_tool_null_roundtrip(void)
+{
+    printf("  test_response_tool_null_roundtrip...\n");
+
+    const char *tc = "[{\"id\":\"call_1\",\"type\":\"function\",\"function\":"
+                     "{\"name\":\"probe\",\"arguments\":\"{}\"}}]";
+    llm_response_t *resp = (llm_response_t *)calloc(1, sizeof(llm_response_t));
+    assert(resp != NULL);
+    resp->id = strdup("chatcmpl-tool-1");
+    resp->model = strdup("gpt-4o");
+    resp->choice_count = 1;
+    resp->choices = (llm_message_t *)calloc(1, sizeof(llm_message_t));
+    assert(resp->choices != NULL);
+    resp->choices[0].role = strdup("assistant");
+    resp->choices[0].tool_calls_json = strdup(tc);
+
+    char *json = response_to_json(resp);
+    assert(json != NULL);
+    assert(strstr(json, "\"content\":null") != NULL);
+    assert(strstr(json, "\"tool_calls\"") != NULL);
+
+    llm_response_t *parsed = response_from_json(json);
+    assert(parsed != NULL && parsed->choice_count == 1);
+    assert(parsed->choices[0].content == NULL);
+    assert(parsed->choices[0].tool_calls_json != NULL);
+    assert(strcmp(parsed->choices[0].tool_calls_json, tc) == 0);
+
+    char *json2 = response_to_json(parsed);
+    assert(json2 != NULL);
+    assert(strcmp(json, json2) == 0);
+    llm_response_free(parsed);
+    free(json2);
+    free(json);
+    llm_response_free(resp);
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=========================================\n");
@@ -370,6 +409,7 @@ int main(void)
     test_response_timings_roundtrip();
     test_response_usage_frame();
     test_response_usable();
+    test_response_tool_null_roundtrip();
 
     printf("\nAll LLM response tests PASSED\n");
     return 0;

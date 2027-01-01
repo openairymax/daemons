@@ -65,12 +65,18 @@ static void tools_attach(cJSON *root, const char *tools_json)
 static cJSON *msg_build(const llm_message_t *m)
 {
     cJSON *msg = cJSON_CreateObject();
+    int has_tc = m->tool_calls_json && m->tool_calls_json[0];
 
     if (!msg)
         return NULL;
 
     cJSON_AddStringToObject(msg, "role", m->role ? m->role : "user");
-    cJSON_AddStringToObject(msg, "content", m->content ? m->content : "");
+    if (m->content)
+        cJSON_AddStringToObject(msg, "content", m->content);
+    else if (has_tc)
+        cJSON_AddNullToObject(msg, "content");
+    else
+        cJSON_AddStringToObject(msg, "content", "");
 
     /* 推理型端点要求把 assistant 轮的 reasoning_content 在重发时
      * 原样回传；工具多轮之间丢弃该字段会招致上游 HTTP 400。 */
@@ -80,7 +86,7 @@ static cJSON *msg_build(const llm_message_t *m)
     if (m->tool_call_id && m->tool_call_id[0])
         cJSON_AddStringToObject(msg, "tool_call_id", m->tool_call_id);
 
-    if (m->tool_calls_json && m->tool_calls_json[0]) {
+    if (has_tc) {
         CJSON_PARSE_GUARD(tc, m->tool_calls_json, {});
         if (cJSON_IsArray(tc))
             cJSON_AddItemToObject(msg, "tool_calls", cJSON_Duplicate(tc, 1));
