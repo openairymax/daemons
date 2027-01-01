@@ -46,12 +46,25 @@ ledger_session_t *session_find(mem_ledger_t *ledger, const char *session_id)
     return NULL;
 }
 
-/* 计算 active 条目 token 合计（预算依据：status == ACTIVE） */
+/* 原条目有效状态由最新 supersedes 状态记录决定，不修改原条目。 */
+static int entry_status(const ledger_session_t *s, const ledger_entry_t *e)
+{
+    int st = e->status;
+    if (e->supersedes[0])
+        return st;
+    for (const ledger_entry_t *r = s->head; r; r = r->next) {
+        if (r->supersedes[0] && strcmp(r->supersedes, e->entry_id) == 0)
+            st = r->status;
+    }
+    return st;
+}
+
+/* 计算 active 条目 token 合计（预算依据：有效状态 == ACTIVE） */
 static void session_recalc_active(ledger_session_t *s)
 {
     size_t total = 0;
     for (ledger_entry_t *e = s->head; e; e = e->next) {
-        if (e->status == LEDGER_STATUS_ACTIVE)
+        if (!e->supersedes[0] && entry_status(s, e) == LEDGER_STATUS_ACTIVE)
             total += e->token_in;
     }
     s->active_tokens = total;
@@ -60,13 +73,13 @@ static void session_recalc_active(ledger_session_t *s)
 static ledger_entry_t *entry_find_by_id(ledger_session_t *s, const char *entry_id)
 {
     for (ledger_entry_t *e = s->head; e; e = e->next) {
-        if (strcmp(e->entry_id, entry_id) == 0)
+        if (!e->supersedes[0] && strcmp(e->entry_id, entry_id) == 0)
             return e;
     }
     return NULL;
 }
 
-static ledger_entry_view_t *view_from_entry(const ledger_entry_t *e)
+static ledger_entry_view_t *view_from_entry(const ledger_session_t *s, const ledger_entry_t *e)
 {
     ledger_entry_view_t *v = AIRY_CALLOC(1, sizeof(ledger_entry_view_t));
     if (!v)
@@ -78,9 +91,10 @@ static ledger_entry_view_t *view_from_entry(const ledger_entry_t *e)
     v->token_in = e->token_in;
     v->token_out = e->token_out;
     v->source = e->source ? AIRY_STRDUP(e->source) : NULL;
-    v->status = e->status;
+    v->status = entry_status(s, e);
     v->created_at = e->created_at;
     v->ref_id = e->ref_id ? AIRY_STRDUP(e->ref_id) : NULL;
+    AIRY_STRNCPY_TERM(v->supersedes, e->supersedes, sizeof(v->supersedes));
     return v;
 }
 
@@ -172,9 +186,9 @@ int mem_ledger_window(mem_ledger_t *ledger, const char *session_id, ledger_windo
         return AIRY_ERR_OUT_OF_MEMORY;
 
     for (ledger_entry_t *e = s->head; e; e = e->next) {
-        if (e->status != LEDGER_STATUS_ACTIVE)
+        if (e->supersedes[0] || entry_status(s, e) != LEDGER_STATUS_ACTIVE)
             continue;
-        ledger_entry_view_t *v = view_from_entry(e);
+        ledger_entry_view_t *v = view_from_entry(s, e);
         if (!v)
             break;
         arr[n++] = *v;
@@ -241,7 +255,7 @@ int mem_ledger_mark(mem_ledger_t *ledger, const char *session_id,
         ledger_entry_t *e = entry_find_by_id(s, entry_ids[i]);
         if (!e)
             continue;
-        if (e->status == status)
+        if (entry_status(s, e) == status)
             continue; /* 幂等：同状态不重复记录（防重复压缩叠加块） */
         /* append-only：不修改原条目，追加一条 status 变更记录 */
         ledger_entry_t *rec = AIRY_CALLOC(1, sizeof(ledger_entry_t));
@@ -264,6 +278,7 @@ int mem_ledger_mark(mem_ledger_t *ledger, const char *session_id,
         rec->status = status;
         rec->created_at = airy_time_ns();
         rec->seq = ++ledger->seq;
+        AIRY_STRNCPY_TERM(rec->supersedes, e->entry_id, sizeof(rec->supersedes));
 
         if (s->tail)
             s->tail->next = rec;
@@ -273,7 +288,6 @@ int mem_ledger_mark(mem_ledger_t *ledger, const char *session_id,
         s->entry_count++;
         ledger->entry_count++;
 
-        e->status = status; /* 原条目状态迁移（active→compressed/evicted/deduped） */
         updated++;
     }
 
@@ -316,7 +330,7 @@ int mem_ledger_history(mem_ledger_t *ledger, const char *session_id, size_t limi
     for (size_t i = 0; i < total - take; i++)
         walk = walk->next;
     for (; walk; walk = walk->next) {
-        ledger_entry_view_t *v = view_from_entry(walk);
+        ledger_entry_view_t *v = view_from_entry(s, walk);
         if (!v)
             break;
         arr[written++] = *v;

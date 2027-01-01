@@ -71,6 +71,7 @@ typedef struct {
     int status;
     uint64_t created_at;
     char *ref_id;
+    char supersedes[33];
 } ledger_entry_view_t;
 
 /** @brief 窗口查询结果。 */

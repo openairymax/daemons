@@ -10,6 +10,7 @@
  */
 
 #include "engine/ledger.h"
+#include "engine/ledger_internal.h"
 
 #include "airy_memory.h"
 #include "error.h"
@@ -391,6 +392,84 @@ static void test_token_family_declaration(void)
     printf("    PASSED\n");
 }
 
+static uint64_t entry_hash(const ledger_entry_t *e)
+{
+    uint64_t h = 1469598103934665603ULL ^ e->seq ^ e->created_at;
+    for (const char *p = e->entry_id; *p; p++)
+        h = (h ^ (unsigned char)*p) * 1099511628211ULL;
+    h = (h ^ (uint64_t)e->entry_type ^ (uint64_t)e->status) * 1099511628211ULL;
+    return h ^ (uint64_t)e->token_in ^ (uint64_t)e->token_out;
+}
+
+static void test_mark_no_mutate(void)
+{
+    printf("  test_mark_no_mutate...\n");
+    mem_ledger_t *l = mem_ledger_create(0, 0);
+    assert(l != NULL);
+    ledger_entry_in_t in = {
+        .entry_type = LEDGER_ENTRY_USER, .text = "immutable original", .source = "gateway"};
+    assert(mem_ledger_append(l, "sess-imm", &in, 1, NULL) == AIRY_SUCCESS);
+    ledger_session_t *s = session_find(l, "sess-imm");
+    assert(s != NULL && s->head != NULL);
+    ledger_entry_t *orig = s->head;
+    assert(orig->supersedes[0] == '\0');
+    char id[33];
+    AIRY_STRNCPY_TERM(id, orig->entry_id, sizeof(id));
+    uint64_t h0 = entry_hash(orig);
+    int st0 = orig->status;
+    const char *ids[1] = {id};
+    size_t updated = 0;
+
+    assert(mem_ledger_mark(l, "sess-imm", ids, 1, LEDGER_STATUS_COMPRESSED, &updated) ==
+           AIRY_SUCCESS);
+    assert(updated == 1);
+    assert(orig->status == st0);
+    assert(entry_hash(orig) == h0);
+
+    ledger_entry_view_t *hist = NULL;
+    size_t hcount = 0;
+    assert(mem_ledger_history(l, "sess-imm", 0, &hist, &hcount) == AIRY_SUCCESS);
+    assert(hcount == 2);
+    int orig_seen = 0, sup_seen = 0;
+    for (size_t i = 0; i < hcount; i++) {
+        if (strcmp(hist[i].entry_id, id) == 0) {
+            assert(hist[i].status == LEDGER_STATUS_COMPRESSED);
+            orig_seen++;
+        }
+        if (strcmp(hist[i].supersedes, id) == 0) {
+            assert(hist[i].status == LEDGER_STATUS_COMPRESSED);
+            assert(hist[i].ref_id && strcmp(hist[i].ref_id, id) == 0);
+            sup_seen++;
+        }
+    }
+    assert(orig_seen == 1 && sup_seen == 1);
+    mem_ledger_history_free(hist, hcount);
+
+    assert(mem_ledger_mark(l, "sess-imm", ids, 1, LEDGER_STATUS_DEDUPED, &updated) ==
+           AIRY_SUCCESS);
+    assert(updated == 1 && orig->status == st0 && entry_hash(orig) == h0);
+    assert(mem_ledger_mark(l, "sess-imm", ids, 1, LEDGER_STATUS_DEDUPED, &updated) ==
+           AIRY_SUCCESS);
+    assert(updated == 0);
+    assert(mem_ledger_history(l, "sess-imm", 0, &hist, &hcount) == AIRY_SUCCESS);
+    assert(hcount == 3);
+    for (size_t i = 0; i < hcount; i++) {
+        if (strcmp(hist[i].entry_id, id) == 0)
+            assert(hist[i].status == LEDGER_STATUS_DEDUPED);
+    }
+    mem_ledger_history_free(hist, hcount);
+
+    ledger_window_t win;
+    assert(mem_ledger_window(l, "sess-imm", &win) == AIRY_SUCCESS);
+    assert(win.count == 0);
+    mem_ledger_window_free(&win);
+    size_t used = 1;
+    assert(mem_ledger_budget(l, "sess-imm", &used, NULL, NULL) == AIRY_SUCCESS);
+    assert(used == 0);
+    mem_ledger_destroy(l);
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=== Context Ledger Unit Tests ===\n");
@@ -402,6 +481,7 @@ int main(void)
     test_stats_and_validation();
     test_capacity_limits();
     test_mark_idempotent_and_validate();
+    test_mark_no_mutate();
     test_append_atomic_reject();
     test_token_family_declaration();
     printf("=== All ledger tests PASSED ===\n");

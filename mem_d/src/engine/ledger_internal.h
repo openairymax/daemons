@@ -30,6 +30,7 @@ typedef struct ledger_entry {
     int status;
     uint64_t created_at;
     char *ref_id;
+    char supersedes[LEDGER_ENTRY_ID_HEX + 1];
     struct ledger_entry *next;
 } ledger_entry_t;
 

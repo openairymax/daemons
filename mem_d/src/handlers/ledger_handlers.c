@@ -120,6 +120,8 @@ void handle_ledger_window(cJSON *params, int id, airy_sock_t client_fd)
         cJSON *item = cJSON_CreateObject();
         cJSON_AddStringToObject(item, "entry_id", win.entries[i].entry_id);
         cJSON_AddNumberToObject(item, "seq", (double)win.entries[i].seq);
+        cJSON_AddNumberToObject(item, "entry_type", (double)win.entries[i].entry_type);
+        cJSON_AddNumberToObject(item, "status", (double)win.entries[i].status);
         cJSON_AddNumberToObject(item, "token_in", (double)win.entries[i].token_in);
         cJSON_AddNumberToObject(item, "token_out", (double)win.entries[i].token_out);
         cJSON_AddStringToObject(item, "source", win.entries[i].source ? win.entries[i].source : "");
@@ -216,6 +218,7 @@ void handle_ledger_history(cJSON *params, int id, airy_sock_t client_fd)
         cJSON_AddNumberToObject(item, "status", (double)items[i].status);
         cJSON_AddStringToObject(item, "source", items[i].source ? items[i].source : "");
         cJSON_AddStringToObject(item, "ref_id", items[i].ref_id ? items[i].ref_id : "");
+        cJSON_AddStringToObject(item, "supersedes", items[i].supersedes);
         cJSON_AddItemToArray(events, item);
     }
     cJSON_AddItemToObject(result, "events", events);
