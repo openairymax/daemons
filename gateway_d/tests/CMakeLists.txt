@@ -31,6 +31,7 @@ set(TEST_SOURCES
     test_gw_acl_defaults.c
     test_mcp_escape.c
     test_gw_metrics.c
+    test_gateway_cfg_cli.c
 )
 
 foreach(TEST_SRC ${TEST_SOURCES})
@@ -49,6 +50,10 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # 度量用例只编度量机制件，不拉起守护面。
     if(${TEST_NAME} STREQUAL "test_gw_metrics")
         set(TEST_OWN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../src/metrics/gw_metrics.c)
+    endif()
+    if(${TEST_NAME} STREQUAL "test_gateway_cfg_cli")
+        set(TEST_OWN_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../src/config/svc_config.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../src/bootstrap/gw_cli.c)
     endif()
     # ACL 默认策略用例直编策略域，不装配 svc.c（避免拉起完整守护面）。
     if(${TEST_NAME} STREQUAL "test_gw_acl_defaults")

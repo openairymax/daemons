@@ -59,9 +59,10 @@ int main(int argc, char *argv[])
 
     /* 解析与守护化分离：fork 先于一切线程创建（fork 只复制调用线程，
      * 锁继承会让子进程在清理路径永久阻塞）。 */
-    if (gw_parse_args(argc, argv, &config, &daemonize) != 0) {
+    int prc = gw_parse_args(argc, argv, &config, &daemonize);
+    if (prc != 0) {
         airy_sock_cleanup();
-        return EXIT_FAILURE;
+        return prc == AIRY_ERR_NEG(AIRY_ERR_INVALID_PARAM) ? 2 : EXIT_FAILURE;
     }
 
 #ifndef _WIN32

@@ -7,6 +7,7 @@
  */
 
 #include "gateway_d_internal.h"
+#include "config/gw_cfg_table.h"
 
 #include "airy_defaults.h"
 #include "airy_memory.h"
@@ -22,82 +23,116 @@
 #include <unistd.h>
 #endif
 
-static void print_usage(const char *prog)
+static void print_usage(FILE *out, const char *prog)
 {
     char buf[256];
-    fputs("AgentRT Gateway Daemon\n", stdout);
+    fputs("AgentRT Gateway Daemon\n", out);
     snprintf(buf, sizeof(buf), "Usage: %s [options]\n\n", prog);
-    fputs(buf, stdout);
-    fputs("Options:\n", stdout);
-    fputs("  -c <config>   Configuration file path\n", stdout);
-    fputs("  -h <host>     HTTP gateway host (default: 0.0.0.0)\n", stdout);
+    fputs(buf, out);
+    fputs("Options:\n", out);
+    fputs("  -c <config>   Configuration file path\n", out);
+    fputs("  -h <host>     HTTP gateway host (default: 0.0.0.0)\n", out);
     snprintf(buf, sizeof(buf), "  -p <port>     HTTP gateway port (default: %d)\n",
              AIRY_PORT_GATEWAY_HTTP);
-    fputs(buf, stdout);
+    fputs(buf, out);
     snprintf(buf, sizeof(buf), "  -w <port>     WebSocket gateway port (default: %d)\n",
              AIRY_PORT_GATEWAY_WS);
-    fputs(buf, stdout);
-    fputs("  -s            Enable stdio gateway\n", stdout);
-    fputs("  -d            Run as daemon (Unix only)\n", stdout);
-    fputs("  -v            Enable metrics reporting (default: on)\n", stdout);
-    fputs("  --help        Show this help\n", stdout);
-    fputs("\nExamples:\n", stdout);
+    fputs(buf, out);
+    fputs("  -s            Enable stdio gateway\n", out);
+    fputs("  -d            Run as daemon (Unix only)\n", out);
+    fputs("  -v            Enable metrics reporting (default: on)\n", out);
+    fputs("  --help        Show this help\n", out);
+    fputs("\nExamples:\n", out);
     snprintf(buf, sizeof(buf), "  %s -h 127.0.0.1 -p %d\n", prog, AIRY_PORT_GATEWAY_HTTP);
-    fputs(buf, stdout);
-    snprintf(buf, sizeof(buf), "  %s -c AIRY_CONFIG_DIR \"/gateway.conf\"\n", prog);
-    fputs(buf, stdout);
+    fputs(buf, out);
+    snprintf(buf, sizeof(buf), "  %s -c /etc/agentrt/gateway.conf\n", prog);
+    fputs(buf, out);
 }
 
-int gw_parse_args(int argc, char *argv[], gateway_service_config_t *config,
-                  bool *daemonize)
-{
-    gateway_service_get_default_config(config);
-    if (daemonize)
-        *daemonize = false;
+typedef struct {
+    const gw_cfg_row_t *row;
+    const char *val;
+} gw_override_t;
 
+static int gw_usage(const char *prog, const char *opt)
+{
+    SVC_LOG_ERROR("Unknown or invalid option: %s", opt);
+    print_usage(stderr, prog);
+    return AIRY_ERR_NEG(AIRY_ERR_INVALID_PARAM);
+}
+
+static int gw_arg_kind(const char *arg, const gw_cfg_row_t **row)
+{
+    if (!arg || arg[0] != '-' || !arg[1] || arg[2] || arg[1] == '-')
+        return 0;
+    *row = gw_cfg_by_arg(arg[1]);
+    return *row ? 1 : -1;
+}
+
+static int gw_collect(int argc, char *argv[], const char **cfg_path, bool *daemonize,
+                      gw_override_t *ov, size_t *ov_count)
+{
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--help") == 0) {
-            print_usage(argv[0]);
+            print_usage(stdout, argv[0]);
             exit(0);
-        } else if (strcmp(argv[i], "--manager") == 0 && i + 1 < argc) {
-            /* 兼容 bootstrap 统一 daemon 启动参数：--manager 指向 agentrt.yaml
-             * 全局配置（bootstrap 对全部 daemon 一致传参）。gateway_d 细粒度
-             * 配置仍以默认值 + 环境变量为准（load_config 仅解析 key=value，
-             * 不解析 YAML；缺失时保持默认值，SSoT 见 AIRY_PORT_GATEWAY_HTTP /
-             * AIRY_PORT_GATEWAY_WS，与 agentrt.yaml 一致）。 */
+        }
+        if ((strcmp(argv[i], "--manager") == 0 || strcmp(argv[i], "-c") == 0) &&
+            i + 1 < argc) {
+            if (argv[i][1] == 'c')
+                *cfg_path = argv[i + 1];
             i++;
-        } else if (strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
-            airy_err_t err = gateway_service_load_config(config, argv[++i]);
-            if (err != AIRY_SUCCESS) {
-                SVC_LOG_ERROR("Failed to load config: %s", argv[i]);
-                AIRY_ERROR(AIRY_ERR_IO, "failed to load config file");
-            }
-        } else if (strcmp(argv[i], "-h") == 0 && i + 1 < argc) {
-            i++; /* 显式消费选项参数，不依赖宏求值次数 */
-            AIRY_STRNCPY_TERM(config->http.host, argv[i], GATEWAY_HOST_MAX);
-        } else if (strcmp(argv[i], "-p") == 0 && i + 1 < argc) {
-            config->http.port = (uint16_t)strtol(argv[++i], NULL, 10);
-            config->http.enabled = true;
-        } else if (strcmp(argv[i], "-w") == 0 && i + 1 < argc) {
-            config->ws.port = (uint16_t)strtol(argv[++i], NULL, 10);
-            config->ws.enabled = true;
-        } else if (strcmp(argv[i], "-s") == 0) {
-            config->stdio.enabled = true;
-        } else if (strcmp(argv[i], "-v") == 0) {
-            config->enable_metrics = true;
-        } else if (strcmp(argv[i], "-d") == 0) {
+            continue;
+        }
+        if (strcmp(argv[i], "-d") == 0) {
 #ifndef _WIN32
-            /* 仅记录意图；实际守护化由 gw_daemonize() 在 main 中、任何线程
-             * 创建之前执行（解析与动作分离，规避多线程 fork 继承锁）。 */
             if (daemonize)
                 *daemonize = true;
 #else
             SVC_LOG_WARN("-d not supported on Windows");
 #endif
-        } else {
-            SVC_LOG_ERROR("Unknown option: %s", argv[i]);
-            AIRY_ERROR(AIRY_ERR_INVALID_PARAM, "unknown option");
+            continue;
         }
+        const gw_cfg_row_t *row = NULL;
+        int kind = gw_arg_kind(argv[i], &row);
+        if (kind <= 0)
+            return gw_usage(argv[0], argv[i]);
+        bool need = strchr("hpw", row->arg) != NULL;
+        if (need && i + 1 >= argc)
+            return gw_usage(argv[0], argv[i]);
+        const char *val = need ? argv[++i] : "true";
+        if (*ov_count < 16) {
+            ov[*ov_count].row = row;
+            ov[*ov_count].val = val;
+            (*ov_count)++;
+        }
+    }
+    return 0;
+}
+
+int gw_parse_args(int argc, char *argv[], gateway_service_config_t *config,
+                  bool *daemonize)
+{
+    gw_override_t ov[16];
+    size_t ov_count = 0;
+    const char *cfg_path = NULL;
+
+    gateway_service_get_default_config(config);
+    if (daemonize)
+        *daemonize = false;
+    int rc = gw_collect(argc, argv, &cfg_path, daemonize, ov, &ov_count);
+    if (rc != 0)
+        return rc;
+    if (cfg_path) {
+        airy_err_t err = gateway_service_load_config(config, cfg_path);
+        if (err != AIRY_SUCCESS) {
+            SVC_LOG_ERROR("Failed to load config: %s", cfg_path);
+            return err;
+        }
+    }
+    for (size_t i = 0; i < ov_count; i++) {
+        if (!gw_cfg_set(config, ov[i].row, ov[i].val))
+            return gw_usage(argv[0], ov[i].val);
     }
     return 0;
 }

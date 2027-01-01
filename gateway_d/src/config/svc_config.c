@@ -13,7 +13,9 @@
 #include "gateway_config.h"
 #include "airy_defaults.h"
 #include "airyrt_version.h"
+#include "gw_cfg_table.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,67 +60,168 @@ void gateway_service_get_default_config(gateway_service_config_t *config)
     config->shutdown_timeout_ms = 5000;
 }
 
-static bool gw_cfg_on(const char *v)
-{
-    return strcmp(v, "true") == 0 || strcmp(v, "1") == 0;
-}
+static const gw_cfg_row_t GW_CFG_TABLE[] = {
+    {GW_CFG_HTTP_HOST, 'h', "gateway.bind_address", "http.host", "0.0.0.0", 1},
+    {GW_CFG_HTTP_PORT, 'p', "gateway.port", "http.port", "AIRY_PORT_GATEWAY_HTTP", 1},
+    {GW_CFG_HTTP_ON, 0, "gateway.protocols.http.enabled", "http.enabled", "true", 1},
+    {GW_CFG_HTTP_MAX, 0, "gateway.protocols.http.max_request_size_mb",
+     "http.max_request_size", "1048576", 1048576},
+    {GW_CFG_HTTP_MS, 0, "gateway.protocols.http.read_timeout_ms", "http.timeout_ms", "30000", 1},
+    {GW_CFG_WS_HOST, 0, "gateway.protocols.websocket.host", "ws.host", "0.0.0.0", 1},
+    {GW_CFG_WS_PORT, 'w', "gateway.protocols.websocket.port", "ws.port",
+     "AIRY_PORT_GATEWAY_WS", 1},
+    {GW_CFG_WS_ON, 0, "gateway.protocols.websocket.enabled", "ws.enabled", "true", 1},
+    {GW_CFG_WS_MAX, 0, "gateway.protocols.websocket.max_message_size_mb",
+     "ws.max_request_size", "1048576", 1048576},
+    {GW_CFG_WS_MS, 0, "gateway.protocols.websocket.timeout_ms", "ws.timeout_ms", "30000", 1},
+    {GW_CFG_STDIO_ON, 's', "gateway.protocols.stdio.enabled", "stdio.enabled", "false", 1},
+    {GW_CFG_STDIO_MAX, 0, "gateway.protocols.stdio.max_request_size",
+     "stdio.max_request_size", "1048576", 1},
+    {GW_CFG_STDIO_MS, 0, "gateway.protocols.stdio.timeout_ms", "stdio.timeout_ms", "30000", 1},
+    {GW_CFG_METRICS, 'v', "gateway.observability.metrics.enabled", "enable_metrics", "true", 1},
+    {GW_CFG_TRACING, 0, "gateway.observability.tracing.enabled", "enable_tracing", "false", 1},
+    {GW_CFG_SHUTDOWN, 0, "gateway.shutdown_timeout_ms", "shutdown_timeout_ms", "5000", 1},
+};
 
-static void gw_cfg_http(gateway_service_config_t *cfg, const char *k, const char *v)
+const gw_cfg_row_t *gw_cfg_by_arg(char arg)
 {
-    if (strcmp(k, "http.port") == 0) {
-        cfg->http.port = (uint16_t)strtol(v, NULL, 10);
-    } else if (strcmp(k, "http.host") == 0) {
-        AIRY_STRNCPY_TERM(cfg->http.host, v, GATEWAY_HOST_MAX);
-    } else if (strcmp(k, "http.enabled") == 0) {
-        cfg->http.enabled = gw_cfg_on(v);
-    } else if (strcmp(k, "http.max_request_size") == 0) {
-        cfg->http.max_request_size = (size_t)atol(v);
-    } else if (strcmp(k, "http.timeout_ms") == 0) {
-        cfg->http.timeout_ms = (uint32_t)strtol(v, NULL, 10);
+    for (size_t i = 0; arg && i < sizeof(GW_CFG_TABLE) / sizeof(GW_CFG_TABLE[0]); i++) {
+        if (GW_CFG_TABLE[i].arg == arg)
+            return &GW_CFG_TABLE[i];
     }
+    return NULL;
 }
 
-static void gw_cfg_ws(gateway_service_config_t *cfg, const char *k, const char *v)
+static const gw_cfg_row_t *gw_cfg_find(const char *key, bool yaml)
 {
-    if (strcmp(k, "ws.host") == 0) {
-        AIRY_STRNCPY_TERM(cfg->ws.host, v, GATEWAY_HOST_MAX);
-    } else if (strcmp(k, "ws.port") == 0) {
-        cfg->ws.port = (uint16_t)strtol(v, NULL, 10);
-    } else if (strcmp(k, "ws.enabled") == 0) {
-        cfg->ws.enabled = gw_cfg_on(v);
-    } else if (strcmp(k, "ws.max_request_size") == 0) {
-        cfg->ws.max_request_size = (size_t)atol(v);
-    } else if (strcmp(k, "ws.timeout_ms") == 0) {
-        cfg->ws.timeout_ms = (uint32_t)strtol(v, NULL, 10);
+    if (!key)
+        return NULL;
+    for (size_t i = 0; i < sizeof(GW_CFG_TABLE) / sizeof(GW_CFG_TABLE[0]); i++) {
+        if (strcmp(yaml ? GW_CFG_TABLE[i].yaml : GW_CFG_TABLE[i].kv, key) == 0)
+            return &GW_CFG_TABLE[i];
     }
+    return NULL;
 }
 
-static void gw_cfg_stdio(gateway_service_config_t *cfg, const char *k, const char *v)
+const gw_cfg_row_t *gw_cfg_by_yaml(const char *key) { return gw_cfg_find(key, true); }
+const gw_cfg_row_t *gw_cfg_by_kv(const char *key) { return gw_cfg_find(key, false); }
+
+static bool gw_cfg_num(const char *val, uint32_t scale, size_t *out)
 {
-    if (strcmp(k, "stdio.max_request_size") == 0) {
-        cfg->stdio.max_request_size = (size_t)atol(v);
-    } else if (strcmp(k, "stdio.timeout_ms") == 0) {
-        cfg->stdio.timeout_ms = (uint32_t)strtol(v, NULL, 10);
+    char *end = NULL;
+    unsigned long long n = 0;
+    if (!val || val[0] < '0' || val[0] > '9')
+        return false;
+    errno = 0;
+    n = strtoull(val, &end, 10);
+    if (errno || !end || *end || n > (uint64_t)(size_t)-1 / scale)
+        return false;
+    *out = (size_t)(n * scale);
+    return true;
+}
+
+static bool gw_cfg_bool(const char *val, bool *out)
+{
+    if (!val)
+        return false;
+    if (strcmp(val, "true") == 0 || strcmp(val, "1") == 0 || strcmp(val, "yes") == 0 ||
+        strcmp(val, "on") == 0) {
+        *out = true;
+        return true;
     }
-}
-
-static void gw_cfg_misc(gateway_service_config_t *cfg, const char *k, const char *v)
-{
-    if (strcmp(k, "enable_metrics") == 0) {
-        cfg->enable_metrics = gw_cfg_on(v);
-    } else if (strcmp(k, "enable_tracing") == 0) {
-        cfg->enable_tracing = gw_cfg_on(v);
-    } else if (strcmp(k, "shutdown_timeout_ms") == 0) {
-        cfg->shutdown_timeout_ms = (uint32_t)strtol(v, NULL, 10);
+    if (strcmp(val, "false") == 0 || strcmp(val, "0") == 0 || strcmp(val, "no") == 0 ||
+        strcmp(val, "off") == 0) {
+        *out = false;
+        return true;
     }
+    return false;
 }
 
-static void gw_cfg_apply(gateway_service_config_t *cfg, const char *key, const char *val)
+static bool gw_cfg_port(gateway_service_config_t *cfg, gw_cfg_id_t id, size_t n)
 {
-    gw_cfg_http(cfg, key, val);
-    gw_cfg_ws(cfg, key, val);
-    gw_cfg_stdio(cfg, key, val);
-    gw_cfg_misc(cfg, key, val);
+    if (n == 0 || n > 65535)
+        return false;
+    if (id == GW_CFG_HTTP_PORT) {
+        cfg->http.port = (uint16_t)n;
+        cfg->http.enabled = true;
+        return true;
+    }
+    if (id == GW_CFG_WS_PORT) {
+        cfg->ws.port = (uint16_t)n;
+        cfg->ws.enabled = true;
+        return true;
+    }
+    return false;
+}
+
+static bool gw_cfg_size(gateway_service_config_t *cfg, gw_cfg_id_t id, size_t n)
+{
+    if (id == GW_CFG_HTTP_MAX)
+        cfg->http.max_request_size = n;
+    else if (id == GW_CFG_WS_MAX)
+        cfg->ws.max_request_size = n;
+    else if (id == GW_CFG_STDIO_MAX)
+        cfg->stdio.max_request_size = n;
+    else
+        return false;
+    return true;
+}
+
+static bool gw_cfg_ms(gateway_service_config_t *cfg, gw_cfg_id_t id, size_t n)
+{
+    if (n > UINT32_MAX)
+        return false;
+    if (id == GW_CFG_HTTP_MS)
+        cfg->http.timeout_ms = (uint32_t)n;
+    else if (id == GW_CFG_WS_MS)
+        cfg->ws.timeout_ms = (uint32_t)n;
+    else if (id == GW_CFG_STDIO_MS)
+        cfg->stdio.timeout_ms = (uint32_t)n;
+    else if (id == GW_CFG_SHUTDOWN)
+        cfg->shutdown_timeout_ms = (uint32_t)n;
+    else
+        return false;
+    return true;
+}
+
+static bool gw_cfg_on_set(gateway_service_config_t *cfg, gw_cfg_id_t id, const char *val)
+{
+    bool on = false;
+    if (!gw_cfg_bool(val, &on))
+        return false;
+    if (id == GW_CFG_HTTP_ON)
+        cfg->http.enabled = on;
+    else if (id == GW_CFG_WS_ON)
+        cfg->ws.enabled = on;
+    else if (id == GW_CFG_STDIO_ON)
+        cfg->stdio.enabled = on;
+    else if (id == GW_CFG_METRICS)
+        cfg->enable_metrics = on;
+    else
+        cfg->enable_tracing = on;
+    return true;
+}
+
+bool gw_cfg_set(gateway_service_config_t *cfg, const gw_cfg_row_t *row, const char *val)
+{
+    size_t n = 0;
+    if (!cfg || !row || !val || !val[0])
+        return false;
+    if (row->id == GW_CFG_HTTP_HOST) {
+        AIRY_STRNCPY_TERM(cfg->http.host, val, sizeof(cfg->http.host));
+        return true;
+    }
+    if (row->id == GW_CFG_WS_HOST) {
+        AIRY_STRNCPY_TERM(cfg->ws.host, val, sizeof(cfg->ws.host));
+        return true;
+    }
+    if (row->id == GW_CFG_HTTP_ON || row->id == GW_CFG_WS_ON || row->id == GW_CFG_STDIO_ON ||
+        row->id == GW_CFG_METRICS || row->id == GW_CFG_TRACING)
+        return gw_cfg_on_set(cfg, row->id, val);
+    if (!gw_cfg_num(val, row->scale, &n))
+        return false;
+    return gw_cfg_port(cfg, row->id, n) || gw_cfg_size(cfg, row->id, n) ||
+           gw_cfg_ms(cfg, row->id, n);
 }
 
 airy_err_t gateway_service_load_config(gateway_service_config_t *config, const char *config_path)
@@ -152,7 +255,12 @@ airy_err_t gateway_service_load_config(gateway_service_config_t *config, const c
         if (!eq)
             continue;
         *eq = '\0';
-        gw_cfg_apply(config, line, eq + 1);
+        const gw_cfg_row_t *row = gw_cfg_by_kv(line);
+        if (row && !gw_cfg_set(config, row, eq + 1)) {
+            AIRY_LOG_ERROR("gateway config invalid %s: %s", line, eq + 1);
+            fclose(f);
+            return AIRY_ERR_INVALID_PARAM;
+        }
     }
 
     fclose(f);
