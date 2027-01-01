@@ -18,6 +18,7 @@
 /* task 入参：goal 与旧 agent.run 的 prompt 同义，另带模式声明与 GCCP 材料。 */
 typedef struct {
     const char *goal;
+    char *goal_owned;          /* content 数组拼出的 goal（自持有，可 NULL） */
     const char *model;
     cJSON *history;            /* 借用 messages 数组节点（可 NULL） */
     cJSON *agent_spec;         /* 借用 params.agent 节点（可 NULL） */

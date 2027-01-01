@@ -184,6 +184,7 @@ static int task_decide_mode(task_args_t *a, agent_run_task_meta_t *meta, int id,
                         meta->mode_reason, sizeof(meta->mode_reason)) != 0) {
         AIRY_FREE(a->gccp_owned);
         AIRY_FREE(a->criteria_owned);
+        AIRY_FREE(a->goal_owned);
         if (sink)
             task_emit_fail(sink, "task.submit failed: mode decision");
         else
@@ -274,6 +275,7 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
     if (a.resume_token && a.resume_token[0] && !task_is_resume(&a)) {
         AIRY_FREE(a.gccp_owned);
         AIRY_FREE(a.criteria_owned);
+        AIRY_FREE(a.goal_owned);
         if (sink)
             task_emit_fail(sink, "Invalid params: resume_token is not resumable");
         else
@@ -309,6 +311,7 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
         task_reject(&meta, &a, "needs_intent");
         AIRY_FREE(a.gccp_owned);
         AIRY_FREE(a.criteria_owned);
+        AIRY_FREE(a.goal_owned);
         task_send_notice(id, fd, sink, meta.task_id, ni);
         return;
     }
@@ -322,6 +325,7 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
         task_reject(&meta, &a, "needs_criteria");
         AIRY_FREE(a.gccp_owned);
         AIRY_FREE(a.criteria_owned);
+        AIRY_FREE(a.goal_owned);
         task_send_notice(id, fd, sink, meta.task_id, nc);
         return;
     }
@@ -329,6 +333,7 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
     if (task_is_resume(&a) && !ckpt_claim(a.resume_token, a.session_id)) {
         AIRY_FREE(a.gccp_owned);
         AIRY_FREE(a.criteria_owned);
+        AIRY_FREE(a.goal_owned);
         if (sink)
             task_emit_fail(sink, "Invalid params: resume_token already consumed");
         else
@@ -343,6 +348,7 @@ static void task_submit_common(cJSON *params, int id, airy_sock_t fd,
                                &result);
     AIRY_FREE(a.gccp_owned);
     AIRY_FREE(a.criteria_owned);
+    AIRY_FREE(a.goal_owned);
     if (sink) {
         if (result)
             cJSON_Delete(result);

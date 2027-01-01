@@ -11,6 +11,7 @@
 
 #include "run/agent_task_contract.h"
 #include "run/agent_verify.h"
+#include "rpc/agent_run_args.h"
 
 #include "run/agent_run_engine.h"
 
@@ -348,6 +349,34 @@ static void test_verify_unverified(void)
           "NULL out pointer must still be unverified");
 }
 
+/* B3-02：goal 取显式字段，缺失时取最后一条 user 消息；messages[0] 为
+ * system 时不得错位，content 数组形态需拼接 text。 */
+static void test_goal_roles(void)
+{
+    task_args_t a;
+    cJSON *p1 = cJSON_Parse("{\"messages\":[{\"role\":\"system\",\"content\":\"S\"},"
+                            "{\"role\":\"user\",\"content\":\"actual user goal\"}]}");
+    CHECK(parse_task_args(p1, 1, -1, &a) == 0, "goal: role request parsed");
+    CHECK(a.goal && strcmp(a.goal, "actual user goal") == 0, "goal: last user message used");
+    CHECK(a.history == cJSON_GetObjectItem(p1, "messages"), "goal: history keeps all messages");
+    AIRY_FREE(a.goal_owned);
+    cJSON_Delete(p1);
+    cJSON *p2 = cJSON_Parse("{\"messages\":[{\"role\":\"user\",\"content\":["
+                            "{\"type\":\"text\",\"text\":\"part one \"},"
+                            "{\"type\":\"text\",\"text\":\"part two\"}]}]}");
+    CHECK(parse_task_args(p2, 2, -1, &a) == 0, "goal: content array parsed");
+    CHECK(a.goal && strcmp(a.goal, "part one part two") == 0, "goal: content array joined");
+    AIRY_FREE(a.goal_owned);
+    cJSON_Delete(p2);
+
+    cJSON *p3 = cJSON_Parse("{\"goal\":\"explicit goal\",\"messages\":["
+                            "{\"role\":\"user\",\"content\":\"message goal\"}]}");
+    CHECK(parse_task_args(p3, 3, -1, &a) == 0, "goal: explicit parsed");
+    CHECK(a.goal && strcmp(a.goal, "explicit goal") == 0, "goal: explicit field wins");
+    AIRY_FREE(a.goal_owned);
+    cJSON_Delete(p3);
+}
+
 int main(void)
 {
     test_mode_rules();
@@ -359,6 +388,7 @@ int main(void)
     test_criteria_from_plan();
     test_needs_criteria();
     test_verify_unverified();
+    test_goal_roles();
     if (g_failures) {
         printf("test_task_orchestrate: %d failure(s)\n", g_failures);
         return 1;

@@ -137,6 +137,7 @@ foreach(TEST_SRC ${AGENT_TEST_SOURCES})
         target_sources(test_agent_${TEST_NAME} PRIVATE
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_task_orchestrate.c
             ${CMAKE_CURRENT_SOURCE_DIR}/../src/run/agent_verify.c
+            ${CMAKE_CURRENT_SOURCE_DIR}/../src/rpc/agent_run_args.c
         )
     endif()
 

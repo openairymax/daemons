@@ -25,19 +25,61 @@ const char *json_str(cJSON *o, const char *key)
     return (cJSON_IsString(v) && v->valuestring && v->valuestring[0]) ? v->valuestring : NULL;
 }
 
-/* goal 三形态（goal / messages[0].content / prompt）+ resume_token 兜底校验。 */
+/* 取消息文本：字符串直取；content 数组拼接 text 片段（串记入 owned）。 */
+static const char *msg_text(cJSON *m, char **owned)
+{
+    cJSON *c = m ? cJSON_GetObjectItem(m, "content") : NULL;
+    if (cJSON_IsString(c) && c->valuestring && c->valuestring[0])
+        return c->valuestring;
+    if (!cJSON_IsArray(c))
+        return NULL;
+    size_t total = 0;
+    cJSON *part = NULL;
+    cJSON_ArrayForEach(part, c) {
+        cJSON *t = cJSON_IsObject(part) ? cJSON_GetObjectItem(part, "text") : NULL;
+        if (cJSON_IsString(t) && t->valuestring)
+            total += strlen(t->valuestring);
+    }
+    char *buf = total ? AIRY_MALLOC(total + 1) : NULL;
+    if (!buf)
+        return NULL;
+    size_t pos = 0;
+    cJSON_ArrayForEach(part, c) {
+        cJSON *t = cJSON_IsObject(part) ? cJSON_GetObjectItem(part, "text") : NULL;
+        if (!cJSON_IsString(t) || !t->valuestring)
+            continue;
+        size_t n = strlen(t->valuestring);
+        memcpy(buf + pos, t->valuestring, n);
+        pos += n;
+    }
+    buf[pos] = '\0';
+    *owned = buf;
+    return buf;
+}
+static cJSON *last_user_msg(cJSON *messages)
+{
+    if (!cJSON_IsArray(messages))
+        return NULL;
+    for (int i = cJSON_GetArraySize(messages) - 1; i >= 0; --i) {
+        cJSON *m = cJSON_GetArrayItem(messages, i);
+        cJSON *role = m ? cJSON_GetObjectItem(m, "role") : NULL;
+        if (cJSON_IsString(role) && strcmp(role->valuestring, "user") == 0)
+            return m;
+    }
+    return NULL;
+}
+/* goal 取显式字段（goal/prompt），缺失时从最后一条 user 消息提取；
+ * 消息 content 兼容字符串与数组形态。resume_token 可单独成立。 */
 static int parse_goal(cJSON *params, task_args_t *out, int id, airy_sock_t fd)
 {
-    cJSON *p = cJSON_GetObjectItem(params, "goal");
-    const char *goal = cJSON_IsString(p) ? p->valuestring : NULL;
-    cJSON *messages = cJSON_GetObjectItem(params, "messages");
-    cJSON *m0 = (cJSON_IsArray(messages) && cJSON_GetArraySize(messages) > 0)
-                    ? cJSON_GetArrayItem(messages, 0)
-                    : NULL;
-    if (!goal && m0)
-        goal = json_str(m0, "content");
+    const char *goal = json_str(params, "goal");
     if (!goal)
         goal = json_str(params, "prompt");
+    cJSON *messages = cJSON_GetObjectItem(params, "messages");
+    if (!goal) {
+        cJSON *um = last_user_msg(messages);
+        goal = msg_text(um, &out->goal_owned);
+    }
     const char *resume = json_str(params, "resume_token");
     if ((!goal || !*goal) && !resume) {
         JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS,
@@ -46,7 +88,7 @@ static int parse_goal(cJSON *params, task_args_t *out, int id, airy_sock_t fd)
     }
     out->goal = goal;
     out->resume_token = resume;
-    out->history = m0 ? messages : NULL;
+    out->history = (cJSON_IsArray(messages) && cJSON_GetArraySize(messages) > 0) ? messages : NULL;
     return 0;
 }
 
