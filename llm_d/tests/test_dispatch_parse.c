@@ -388,6 +388,33 @@ static void test_stream_flag_scope(void)
     env_stable_reset();
 }
 
+static void test_cacheable_flag(void)
+{
+    llm_request_config_t cfg;
+    request_context_t *ctx;
+    int rc;
+
+    env_stable_reset();
+    cJSON *params = make_params("be concise", "repeatable");
+    check_true("cache.params", params != NULL);
+    if (!params)
+        return;
+    ctx = run_parse(params, &cfg, &rc);
+    check_int("cache.default_rc", rc, 0);
+    check_int("cache.default_off", cfg.cacheable, 0);
+    ctx_done(ctx, &cfg);
+    cJSON_Delete(params);
+
+    params = make_params("be concise", "repeatable");
+    cJSON_AddBoolToObject(params, "cacheable", 1);
+    ctx = run_parse(params, &cfg, &rc);
+    check_int("cache.true_rc", rc, 0);
+    check_int("cache.true_on", cfg.cacheable, 1);
+    ctx_done(ctx, &cfg);
+    cJSON_Delete(params);
+    env_stable_reset();
+}
+
 int main(void)
 {
     printf("running T1/T2 dispatch parse regression\n");
@@ -399,6 +426,7 @@ int main(void)
     test_thinking_roundtrip();
     test_overflow_rejected();
     test_stream_flag_scope();
+    test_cacheable_flag();
 
     if (fail_count == 0) {
         printf("All %d dispatch-parse assertions passed\n", test_count);
