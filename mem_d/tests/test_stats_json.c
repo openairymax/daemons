@@ -356,6 +356,78 @@ static void test_compress_gate_snapshot(void)
     printf("    PASSED\n");
 }
 
+static void test_compress_marked_accum(void)
+{
+    printf("  test_compress_marked_accum...\n");
+    g_ledger = mem_ledger_create(1000, 1.0);
+    assert(g_ledger != NULL);
+    const char *texts[4] = {"dup x", "dup y", "dup x", "dup y"};
+    ledger_entry_in_t ins[4];
+    for (int i = 0; i < 4; i++) {
+        ins[i].entry_type = LEDGER_ENTRY_USER;
+        ins[i].text = texts[i];
+        ins[i].token_in = 0;
+        ins[i].token_out = 0;
+        ins[i].source = "test";
+        ins[i].ref_id = NULL;
+    }
+    assert(mem_ledger_append(g_ledger, "sess-mark", ins, 4, NULL) == AIRY_SUCCESS);
+    ledger_window_t win;
+    assert(mem_ledger_window(g_ledger, "sess-mark", &win) == AIRY_SUCCESS);
+    assert(win.count == 4);
+    char ids[4][33];
+    for (int i = 0; i < 4; i++)
+        AIRY_STRNCPY_TERM(ids[i], win.entries[i].entry_id, sizeof(ids[i]));
+    mem_ledger_window_free(&win);
+
+    size_t one = 0;
+    const char *last = ids[3];
+    assert(mem_ledger_mark(g_ledger, "sess-mark", &last, 1, LEDGER_STATUS_DEDUPED, &one) ==
+           AIRY_SUCCESS);
+    assert(one == 1);
+
+    int fds[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0);
+    cJSON *params = cJSON_CreateObject();
+    cJSON_AddStringToObject(params, "session_id", "sess-mark");
+    cJSON *entries = cJSON_CreateArray();
+    for (int i = 0; i < 4; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "entry_id", ids[i]);
+        cJSON_AddStringToObject(e, "entry_type", "user");
+        cJSON_AddStringToObject(e, "text", texts[i]);
+        cJSON_AddItemToArray(entries, e);
+    }
+    cJSON_AddItemToObject(params, "entries", entries);
+    g_config.compress_l1_enabled = 1;
+    g_config.compress_l2_enabled = 0;
+    handle_compress(params, 1, fds[0]);
+    cJSON *resp = read_rpc_response(fds[1]);
+    cJSON *result = cJSON_GetObjectItem(resp, "result");
+    assert(cJSON_IsObject(result));
+    assert(cJSON_GetObjectItem(result, "marked")->valuedouble == 1.0);
+    cJSON_Delete(resp);
+    cJSON_Delete(params);
+    close(fds[0]);
+    close(fds[1]);
+
+    ledger_entry_view_t *hist = NULL;
+    size_t hcount = 0;
+    assert(mem_ledger_history(g_ledger, "sess-mark", 0, &hist, &hcount) == AIRY_SUCCESS);
+    int compressed_blocks = 0;
+    for (size_t i = 0; i < hcount; i++) {
+        if (hist[i].entry_type == LEDGER_ENTRY_COMPRESSED &&
+            hist[i].source && strcmp(hist[i].source, "ledger") == 0)
+            compressed_blocks++;
+    }
+    mem_ledger_history_free(hist, hcount);
+    assert(compressed_blocks == 1);
+    mem_ledger_destroy(g_ledger);
+    g_ledger = NULL;
+    g_config.compress_l1_enabled = 0;
+    printf("    PASSED\n");
+}
+
 /* g8 / 13-semantic-cache-context-ledger.md §5：cacheable_mask 白名单与
  * cacheable_exclude 黑名单按方法模式生效（写入拒入、读取按未命中）。 */
 static void test_cacheable_method_patterns(void)
@@ -471,6 +543,7 @@ int main(void)
     test_ledger_scope_consistent();
     test_base_fields();
     test_compress_gate_snapshot();
+    test_compress_marked_accum();
     test_cacheable_method_patterns();
     printf("=== All stats JSON tests PASSED ===\n");
     return 0;

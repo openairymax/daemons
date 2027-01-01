@@ -430,8 +430,8 @@ void handle_compress(cJSON *params, int id, airy_sock_t client_fd)
                 st = LEDGER_STATUS_EVICTED;
             else if (actions[i].action == COMPRESS_ACTION_DEDUP)
                 st = LEDGER_STATUS_DEDUPED;
-            const char *one = actions[i].entry_id;
-            mem_ledger_mark(g_ledger, session->valuestring, &one, 1, st, &marked);
+            const char *id = actions[i].entry_id; size_t got = 0;
+            mem_ledger_mark(g_ledger, session->valuestring, &id, 1, st, &got); marked += got;
         }
         if (marked > 0 && ctx && ctx[0]) {
             ledger_entry_in_t block = {0};
