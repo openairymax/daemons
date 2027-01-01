@@ -58,7 +58,7 @@ static void test_cli(void)
     CHECK(!dz, "daemonize default");
 
     char *rev[] = {"gateway_d", "-c", (char *)path, "-p", "2030", NULL};
-    CHECK(gw_parse_args(4, rev, &cfg, &dz) == 0, "reordered parse");
+    CHECK(gw_parse_args(5, rev, &cfg, &dz) == 0, "reordered parse");
     CHECK(cfg.http.port == 2030, "cli wins regardless of order");
 
     char *bad[] = {"gateway_d", "--bogus", NULL};
