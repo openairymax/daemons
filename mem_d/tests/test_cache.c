@@ -434,6 +434,37 @@ static void test_semantic_duplicate_tokens(void)
     printf("    PASSED\n");
 }
 
+static void test_ttl_evict(void)
+{
+    printf("  test_ttl_evict...\n");
+    mem_cache_t *c = mem_cache_create(64, 0, 0, 0.85);
+    assert(c != NULL);
+    assert(c->default_ttl_ms == 0);
+
+    char *cid = NULL, *key = NULL;
+    assert(mem_cache_put(c, "ttl zero query", "r0", "gpt-4", 0, &cid, &key) == AIRY_SUCCESS);
+    cache_entry_t *e = entry_find_exact(c, key);
+    assert(e != NULL && e->ttl_ms == 0);
+    e->created_at = 0; /* 模拟 2h 前创建；TTL=0 永不过期 */
+    int hit = 0;
+    char *out = NULL;
+    assert(mem_cache_get(c, "ttl zero query", "gpt-4", 0, &hit, NULL, NULL, &out) == AIRY_SUCCESS);
+    assert(hit == 1 && out != NULL);
+    AIRY_FREE(out);
+    AIRY_FREE(cid);
+    AIRY_FREE(key);
+
+    assert(mem_cache_put(c, "ttl zero query", "r1", "gpt-4", 0, &cid, &key) == AIRY_SUCCESS);
+    AIRY_FREE(key);
+    assert(mem_cache_del(c, cid, NULL) == AIRY_SUCCESS);
+    AIRY_FREE(cid);
+    mem_cache_stats_t st;
+    mem_cache_stats(c, &st);
+    assert(st.entries == 0 && st.evictions == 0);
+    mem_cache_destroy(c);
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=== Semantic Cache Unit Tests ===\n");
@@ -450,6 +481,7 @@ int main(void)
     test_stats();
     test_admit_gate();
     test_semantic_duplicate_tokens();
+    test_ttl_evict();
     printf("=== All cache tests PASSED ===\n");
     return 0;
 }

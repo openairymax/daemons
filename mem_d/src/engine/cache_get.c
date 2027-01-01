@@ -54,6 +54,7 @@ static int cache_l0(mem_cache_t *cache, const char *key, uint64_t now,
     if (!e)
         return CACHE_MISS;
     if (entry_expired(e, now)) {
+        cache->evictions++;
         cache_unlink(cache, e);
         return CACHE_STALE;
     }

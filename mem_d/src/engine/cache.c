@@ -51,7 +51,7 @@ mem_cache_t *mem_cache_create(size_t max_entries, size_t max_bytes,
         return NULL;
     cache->max_entries = max_entries > 0 ? max_entries : DEFAULT_MAX_ENTRIES;
     cache->max_bytes = max_bytes > 0 ? max_bytes : DEFAULT_MAX_BYTES;
-    cache->default_ttl_ms = default_ttl_ms > 0 ? default_ttl_ms : DEFAULT_TTL_MS;
+    cache->default_ttl_ms = default_ttl_ms;
     cache->semantic_threshold = semantic_threshold > 0.0 && semantic_threshold <= 1.0
                                     ? semantic_threshold
                                     : DEFAULT_THRESHOLD;
@@ -95,7 +95,6 @@ void entry_unlink(mem_cache_t *cache, cache_entry_t *prev, cache_entry_t *e)
         cache->buckets[h] = e->next;
     cache->bytes -= e->bytes;
     cache->count--;
-    cache->evictions++;
     AIRY_FREE(e->text);
     AIRY_FREE(e->response);
     AIRY_FREE(e->model_id);
@@ -130,6 +129,7 @@ static void cache_evict(mem_cache_t *cache)
             if (entry_expired(e, now)) {
                 cache_entry_t *victim = e;
                 e = e->next;
+                cache->evictions++;
                 entry_unlink(cache, prev, victim);
                 continue;
             }
@@ -160,6 +160,7 @@ static void cache_evict(mem_cache_t *cache)
         }
         if (!victim)
             break;
+        cache->evictions++;
         entry_unlink(cache, vprev, victim);
     }
 }
