@@ -1,6 +1,5 @@
 // SPDX-FileCopyrightText: 2025-2026 SPHARX Ltd.
 // SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0
-
 /**
  * @file agent_run_loop_exec.c
  * @brief Agent run 循环执行面：审批预检、工具执行与并行委派批次。
@@ -8,13 +7,10 @@
  * 承接单工具 shell 执行/审批等待，以及整轮纯委派时的并行子目标派发与
  * 统一记账；失败连败签名判定与重复闸门同域维护，核心循环只经内部契约调用。
  */
-
 #include "agent_run_loop_internal.h"
-
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 /* agent_d 侧凭据序列（"a%d"）：tool_d 缺凭据时自生成 "req_" 前缀，
  * 两个命名空间不会撞号。多 run 并发下用原子加保证凭据唯一。
  *
@@ -27,7 +23,6 @@ static uint64_t run_appr_seq(void)
     static airy_atomic_int_t s;
     return (uint64_t)(uint32_t)(airy_atomic_fetch_add(&s, 1) + 1);
 }
-
 /* N-9 预检：向 tool_d 申请审批干跑（同一审批序：高危先行、静态其次），
  * 需要交互审批时 agent_d 预生成凭据、向事件流发 control_request（载荷
  * 平铺 request_id/tool/input/timeout_ms，TUI ctl.rs 契约），并返回等待
@@ -253,14 +248,16 @@ static void run_par_fill(loop_ctx_t *r, run_par_job_t *j, const agent_run_event_
 
 /* 用量入账与串行路径同口径：无论是否因熔断被跳过回填，消耗过的 token
  * 都要记账——并发批次里这一步已经发生，不能装作没跑。 */
-static void run_par_usage(loop_ctx_t *r, const run_par_job_t *j)
+void run_par_book(loop_ctx_t *r, run_par_job_t *j)
 {
-    r->out->tool_ms += j->ms;
+    if (!r || !r->out || !j || j->accounted)
+        return;
+    j->accounted = 1;
     r->out->tokens += j->o.tokens;
     r->out->tokens_in += j->o.tokens_in;
     r->out->tokens_out += j->o.tokens_out;
     r->out->llm_ms += j->o.llm_ms;
-    r->out->tool_ms += j->o.tool_ms;
+    r->out->tool_ms += j->o.tool_ms + j->ms;
     r->out->cost += j->o.cost;
 }
 
@@ -269,7 +266,7 @@ static int run_par_merge(loop_ctx_t *r, run_par_job_t *j)
 {
     run_tc_t *c = &j->tc;
 
-    run_par_usage(r, j);
+    run_par_book(r, j);
     if (j->rc == AIRY_ECANCELLED) {
         r->user_cancel = 1;
         run_tc_cancel(r, c);
@@ -335,6 +332,7 @@ int tool_parallel(loop_ctx_t *r, cJSON *calls, int n)
         if (jobs[i].q.args) {
             if (run_par_merge(r, &jobs[i])) {
                 cancel = 1;
+                i++;
                 break;
             }
         }
@@ -345,7 +343,7 @@ int tool_parallel(loop_ctx_t *r, cJSON *calls, int n)
     for (; i < n; i++) {
         if (!jobs[i].q.args)
             continue;
-        run_par_usage(r, &jobs[i]);
+        run_par_book(r, &jobs[i]);
         AIRY_FREE(jobs[i].o.text);
         jobs[i].o.text = NULL;
     }

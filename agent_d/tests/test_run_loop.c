@@ -1052,6 +1052,33 @@ static void test_parallel_batch(void)
     CHECK(jobs[0].ran && jobs[3].ran, "parallel: all workers joined");
 }
 
+static void test_parallel_usage_once(void)
+{
+    loop_ctx_t r;
+    agent_run_loop_result_t out;
+    run_par_job_t j;
+
+    AIRY_MEMSET(&r, 0, sizeof(r));
+    AIRY_MEMSET(&out, 0, sizeof(out));
+    AIRY_MEMSET(&j, 0, sizeof(j));
+    r.out = &out;
+    j.rc = AIRY_ECANCELLED;
+    j.o.tokens = 7;
+    j.o.tokens_in = 4;
+    j.o.tokens_out = 3;
+    run_par_book(&r, &j);
+    run_par_book(&r, &j);
+    CHECK(out.tokens == 7 && out.tokens_in == 4 && out.tokens_out == 3,
+          "parallel: cancelled job booked once");
+    j.accounted = 0;
+    j.rc = 0;
+    j.o.tokens = 5;
+    j.o.tokens_in = 3;
+    j.o.tokens_out = 2;
+    run_par_book(&r, &j);
+    CHECK(out.tokens == 12, "parallel: successful job booked exactly once");
+}
+
 /* P1-7：并行批次共用一条事件通道时，帧必须完整、序号必须单调。4 个线程
  * 各发 50 帧，全部经 sink 上的批次互斥量；断言总数、序号不重不漏且按序
  * 到达（id 在持锁期间分配并写帧，接收侧看到的顺序应与 id 一致）。 */
@@ -1252,6 +1279,7 @@ int main(void)
     test_alt_switch();
     test_alt_retry();
     test_parallel_batch();
+    test_parallel_usage_once();
     test_parallel_emit_seq();
     test_run_table_concurrency();
     if (g_fail)

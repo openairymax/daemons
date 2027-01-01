@@ -128,6 +128,7 @@ typedef struct {
     airy_thread_func_t fn; /* 工作体：生产路径固定 run_par_main，测试可替换 */
     int depth_base;
     int rc;
+    int accounted;
     uint64_t ms;
     int ran; /* 1 = 由工作线程执行（需 join）；0 = 主线程内联执行或未派发 */
 } run_par_job_t;
@@ -140,6 +141,7 @@ uint64_t run_call_sig(const char *name, const char *args);
 int run_repeat_bump(uint64_t *last, int *repeat, uint64_t sig, int tool_rc);
 int repeat_blocked(uint64_t last, int repeat, uint64_t sig);
 void run_par_run_all(run_par_job_t *jobs, airy_thread_t *th, int n);
+void run_par_book(loop_ctx_t *r, run_par_job_t *j);
 int run_all_sub(cJSON *calls, int n);
 int tool_parallel(loop_ctx_t *r, cJSON *calls, int n);
 /* seed */
