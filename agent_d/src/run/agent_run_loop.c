@@ -269,26 +269,34 @@ int rounds_usage_stalled(int *stall, uint64_t *last_usage, uint64_t used)
     return ++*stall >= AGENT_RUN_ROUNDS_USAGE_GRACE;
 }
 
+static int rounds_guard(int limit, int base, uint64_t tokens,
+                        agent_run_loop_result_t *out)
+{
+    int guard = rounds_guard_initial(limit, tokens);
+    if (limit <= 0)
+        return guard;
+    int left = limit - base;
+    if (left <= 0) {
+        SVC_LOG_INFO("agent.run: round budget already spent (limit=%d used=%d)", limit, base);
+        out->rounds_used = base;
+        return 0;
+    }
+    return left;
+}
+
 static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limit,
                            uint64_t tokens, long seconds)
 {
     int rc = -1;
-    int exhausted = 0;
     int stopped = 0;
     const int base = r->resume_used > 0 ? r->resume_used : 0;
     /* 安全上限（O-2）：AUTO 一律套 512 轮绝对上限，token 预算是更早触发
      * 的阀；provider 不回 usage 时 token 阀无法止损，仅补一条告警留证，
      * 上限本身不变。到点按 budget 暂停 + 可续跑，不把长任务判失败。 */
-    int guard = rounds_guard_initial(limit, tokens);
-    if (limit > 0) {
-        int left = limit - base;
-        guard = left > 0 ? left : 0;
-        if (guard == 0) {
-            SVC_LOG_INFO("agent.run: round budget already spent (limit=%d used=%d)", limit, base);
-            out->rounds_used = base;
-            return 0;
-        }
-    }
+    r->more = 0;
+    int guard = rounds_guard(limit, base, tokens, out);
+    if (limit > 0 && guard == 0)
+        return 0;
     const uint64_t deadline = seconds > 0 ? airy_time_ms() + (uint64_t)seconds * 1000ull : 0;
     const int usage_cap_pending = (limit <= 0 && tokens > 0);
     uint64_t last_usage = 0;
@@ -299,7 +307,7 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
             SVC_LOG_INFO("agent.run: wall budget reached (seconds=%ld round=%d)", seconds,
                          base + i + 1);
             r->hit_seconds = 1;
-            exhausted = 1;
+            r->more = 1;
             stopped = 1;
             break;
         }
@@ -320,7 +328,7 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
                              (unsigned long long)tokens,
                              (unsigned long long)(r->resume_tokens + out->tokens), i + 1);
                 r->hit_tokens = 1;
-                exhausted = 1;
+                r->more = 1;
                 stopped = 1;
                 break;
             }
@@ -350,7 +358,8 @@ static int run_loop_rounds(loop_ctx_t *r, agent_run_loop_result_t *out, int limi
     if (limit <= 0 && guard > 0 && rc == -1 && out->rounds_used >= (uint64_t)(base + guard))
         SVC_LOG_WARN("agent.run: safety round cap reached (%d rounds); pausing resumable",
                      guard);
-    r->more = (rc == -1) && (exhausted || !stopped);
+    if (!stopped && rc == -1)
+        r->more = 1;
     return rc;
 }
 

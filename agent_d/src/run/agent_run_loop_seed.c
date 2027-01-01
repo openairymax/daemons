@@ -272,22 +272,28 @@ static int seed_has_user(const cJSON *msgs)
  * user 消息（记忆召回只注入 system 时仍需保留本轮 prompt）；用户输入
  * 无条件进入请求。入口记账取首条真实 user 消息——注入的 system 前置不算
  * 入口，否则被保护的是提示词样板而非用户诉求。 */
+/* 有效续跑令牌优先于客户端历史：历史重发会把全量对话灌回上下文，
+ * 令牌的压缩种子才是断点续跑的唯一来源。令牌损坏时仍走原有历史
+ * 或原始诉求路径。 */
+static int seed_resume(loop_ctx_t *r, const char *tok)
+{
+    if (!tok || !tok[0])
+        return 0;
+    cJSON *p = resume_parse(tok);
+    char *content = p ? run_seed_render(p) : NULL;
+    cJSON_Delete(p);
+    if (!content) {
+        SVC_LOG_WARN("agent.run: resume_token unusable, falling back to history/prompt");
+        return 0;
+    }
+    return run_seed_user(r, content);
+}
+
 int run_seed(loop_ctx_t *r)
 {
     const cJSON *h = r->args->history;
-    const char *tok = r->args->resume_token;
-    /* 有效续跑令牌优先于客户端历史：历史重发会把全量对话灌回上下文，
-     * 令牌的压缩种子才是断点续跑的唯一来源。令牌损坏时仍走原有历史
-     * 或原始诉求路径。 */
-    if (tok && tok[0]) {
-        cJSON *p = resume_parse(tok);
-        char *content = p ? run_seed_render(p) : NULL;
-        cJSON_Delete(p);
-        if (!content)
-            SVC_LOG_WARN("agent.run: resume_token unusable, falling back to history/prompt");
-        if (content && run_seed_user(r, content) != 0)
-            return -1;
-    }
+    if (seed_resume(r, r->args->resume_token) != 0)
+        return -1;
     if (!r->messages && h && cJSON_IsArray(h) && cJSON_GetArraySize(h) > 0)
         r->messages = cJSON_Duplicate(h, 1);
     if (!r->messages || !seed_has_user(r->messages)) {
