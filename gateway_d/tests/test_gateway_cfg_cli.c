@@ -72,10 +72,67 @@ static void test_cli(void)
     remove(path);
 }
 
+static void test_yaml(void)
+{
+    const char *path = "test_gateway_cfg_yaml.tmp";
+    const char *bad_path = "test_gateway_cfg_bad.tmp";
+    gateway_service_config_t cfg;
+    bool dz = false;
+    FILE *fp = fopen(path, "wb");
+    CHECK(fp != NULL, "yaml temp config");
+    if (!fp)
+        return;
+    fputs("# gateway shipped shape\n"
+          "gateway:\n"
+          "  bind_address: \"127.0.0.1\"\n"
+          "  port: \"${AIRY_TEST_GW_PORT_UNSET_9F3C:-2055}\"\n"
+          "  protocols:\n"
+          "    http:\n"
+          "      enabled: true\n"
+          "      max_request_size_mb: 3\n"
+          "      read_timeout_ms: 12345\n"
+          "    websocket:\n"
+          "      port: 2056\n"
+          "      max_message_size_mb: 2\n"
+          "    stdio:\n"
+          "      enabled: true\n"
+          "  observability:\n"
+          "    metrics:\n"
+          "      enabled: false\n"
+          "    tracing:\n"
+          "      enabled: true\n"
+          "  shutdown_timeout_ms: 6000\n",
+          fp);
+    fclose(fp);
+
+    char *argv[] = {"gateway_d", "-c", (char *)path, NULL};
+    CHECK(gw_parse_args(3, argv, &cfg, &dz) == 0, "yaml config parse");
+    CHECK(strcmp(cfg.http.host, "127.0.0.1") == 0, "yaml host");
+    CHECK(cfg.http.port == 2055, "yaml env default port");
+    CHECK(cfg.http.max_request_size == 3 * 1048576, "yaml mb scale");
+    CHECK(cfg.http.timeout_ms == 12345, "yaml read timeout");
+    CHECK(cfg.ws.port == 2056 && cfg.ws.max_request_size == 2 * 1048576, "yaml ws");
+    CHECK(cfg.stdio.enabled, "yaml stdio enabled");
+    CHECK(!cfg.enable_metrics && cfg.enable_tracing, "yaml observability");
+    CHECK(cfg.shutdown_timeout_ms == 6000, "yaml shutdown timeout");
+
+    fp = fopen(bad_path, "wb");
+    CHECK(fp != NULL, "bad yaml temp");
+    if (fp) {
+        fputs("gateway:\n  port: /tmp\n", fp);
+        fclose(fp);
+        char *bad[] = {"gateway_d", "-c", (char *)bad_path, NULL};
+        CHECK(gw_parse_args(3, bad, &cfg, &dz) == AIRY_EINVAL, "invalid yaml fails fast");
+        remove(bad_path);
+    }
+    remove(path);
+}
+
 int main(void)
 {
     test_table();
     test_cli();
+    test_yaml();
     if (g_fail) {
         printf("test_gateway_cfg_cli: %d failure(s)\n", g_fail);
         return 1;

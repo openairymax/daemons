@@ -3,7 +3,7 @@
 
 /**
  * @file svc_config.c
- * @brief Gateway 服务配置域：默认配置与 key=value 配置文件加载。
+ * @brief Gateway 服务配置域：默认配置与 key=value/YAML 配置文件加载。
  *
  * 自 svc.c 拆出（G24 单文件体量）。此处只承载配置策略面：默认值基线与
  * 配置文件键值解析；生命周期、传输装配与 RPC 分发仍在 svc.c。
@@ -15,6 +15,7 @@
 #include "airyrt_version.h"
 #include "gw_cfg_table.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -224,6 +225,180 @@ bool gw_cfg_set(gateway_service_config_t *cfg, const gw_cfg_row_t *row, const ch
            gw_cfg_ms(cfg, row->id, n);
 }
 
+typedef struct {
+    char key[64];
+    int indent;
+} gw_ytag_t;
+
+static char *gw_trim(char *s)
+{
+    while (isspace((unsigned char)*s))
+        s++;
+    char *e = s + strlen(s);
+    while (e > s && isspace((unsigned char)e[-1]))
+        *--e = '\0';
+    return s;
+}
+
+static void gw_strip_comment(char *s)
+{
+    char quote = '\0';
+    for (char *p = s; *p; p++) {
+        if (quote) {
+            if (*p == quote)
+                quote = '\0';
+            continue;
+        }
+        if (*p == '"' || *p == '\'') {
+            quote = *p;
+            continue;
+        }
+        if (*p == '#' && (p == s || isspace((unsigned char)p[-1]))) {
+            *p = '\0';
+            return;
+        }
+    }
+}
+
+static void gw_env_eval(const char *in, char *out, size_t cap)
+{
+    size_t o = 0;
+    const char *p = in;
+    while (*p && o + 1 < cap) {
+        const char *s = strstr(p, "${");
+        if (!s) {
+            size_t n = strlen(p);
+            if (n > cap - o - 1)
+                n = cap - o - 1;
+            AIRY_MEMCPY(out + o, p, n);
+            o += n;
+            break;
+        }
+        while (p < s && o + 1 < cap)
+            out[o++] = *p++;
+        const char *e = strchr(s + 2, '}');
+        if (!e || e - (s + 2) >= 128)
+            break;
+        char expr[128];
+        size_t elen = (size_t)(e - (s + 2));
+        AIRY_MEMCPY(expr, s + 2, elen);
+        expr[elen] = '\0';
+        char *name = expr;
+        char *def = NULL;
+        char *sep = strstr(expr, ":-");
+        if (sep) {
+            *sep = '\0';
+            def = sep + 2;
+        }
+        const char *val = getenv(name);
+        if (!val || !val[0])
+            val = def ? def : "";
+        size_t vlen = strlen(val);
+        if (vlen > cap - o - 1)
+            vlen = cap - o - 1;
+        AIRY_MEMCPY(out + o, val, vlen);
+        o += vlen;
+        p = e + 1;
+    }
+    out[o] = '\0';
+}
+
+static int gw_yaml_leaf(gateway_service_config_t *cfg, const char *path, char *val)
+{
+    const gw_cfg_row_t *row = gw_cfg_by_yaml(path);
+    if (!row)
+        return 0;
+    char *v = val;
+    size_t n = strlen(v);
+    if (n >= 2 && ((v[0] == '"' && v[n - 1] == '"') || (v[0] == '\'' && v[n - 1] == '\''))) {
+        v[n - 1] = '\0';
+        v++;
+    }
+    char resolved[512];
+    gw_env_eval(v, resolved, sizeof(resolved));
+    if (!resolved[0] || !gw_cfg_set(cfg, row, resolved)) {
+        AIRY_LOG_ERROR("gateway config invalid %s: %s", path, resolved);
+        return -1;
+    }
+    return 0;
+}
+
+static int gw_path_push(char *path, size_t cap, size_t *off, const char *part)
+{
+    int w = snprintf(path + *off, cap - *off, "%s%s", *off ? "." : "", part);
+    if (w < 0 || (size_t)w >= cap - *off)
+        return -1;
+    *off += (size_t)w;
+    return 0;
+}
+
+static int gw_yaml_line(gateway_service_config_t *cfg, char *line, gw_ytag_t *stk, int *depth)
+{
+    char *p = line;
+    int indent = 0;
+    while (*p == ' ' || *p == '\t') {
+        indent++;
+        p++;
+    }
+    if (*p == '\0' || *p == '-')
+        return 0;
+    char *colon = strchr(p, ':');
+    if (!colon)
+        return 0;
+    *colon = '\0';
+    char *key = gw_trim(p);
+    char *val = gw_trim(colon + 1);
+    if (!key[0])
+        return 0;
+    while (*depth > 0 && stk[*depth - 1].indent >= indent)
+        (*depth)--;
+    if (!*val) {
+        if (*depth < 16) {
+            snprintf(stk[*depth].key, sizeof(stk[*depth].key), "%s", key);
+            stk[*depth].indent = indent;
+            (*depth)++;
+        }
+        return 0;
+    }
+    char path[512];
+    size_t off = 0;
+    path[0] = '\0';
+    for (int i = 0; i < *depth; i++) {
+        if (gw_path_push(path, sizeof(path), &off, stk[i].key) != 0)
+            return 0;
+    }
+    if (gw_path_push(path, sizeof(path), &off, key) != 0)
+        return 0;
+    return gw_yaml_leaf(cfg, path, val);
+}
+
+static int gw_kv_line(gateway_service_config_t *cfg, char *key, char *eq)
+{
+    *eq = '\0';
+    const gw_cfg_row_t *row = gw_cfg_by_kv(gw_trim(key));
+    char *v = gw_trim(eq + 1);
+    if (row && !gw_cfg_set(cfg, row, v)) {
+        AIRY_LOG_ERROR("gateway config invalid %s: %s", key, v);
+        return -1;
+    }
+    return 0;
+}
+
+static int gw_line_parse(gateway_service_config_t *cfg, char *line, gw_ytag_t *stk, int *depth)
+{
+    gw_strip_comment(line);
+    char *p = line;
+    while (*p == ' ' || *p == '\t')
+        p++;
+    if (*p == '\0')
+        return 0;
+    char *eq = strchr(p, '=');
+    char *colon = strchr(p, ':');
+    if (eq && (!colon || eq < colon) && *p != '-')
+        return gw_kv_line(cfg, p, eq);
+    return gw_yaml_line(cfg, line, stk, depth);
+}
+
 airy_err_t gateway_service_load_config(gateway_service_config_t *config, const char *config_path)
 {
     if (!config)
@@ -240,6 +415,8 @@ airy_err_t gateway_service_load_config(gateway_service_config_t *config, const c
     }
 
     char line[512];
+    gw_ytag_t stk[16];
+    int depth = 0;
     while (fgets(line, sizeof(line), f)) {
         char *nl = strchr(line, '\n');
         if (nl)
@@ -247,17 +424,7 @@ airy_err_t gateway_service_load_config(gateway_service_config_t *config, const c
         char *cr = strchr(line, '\r');
         if (cr)
             *cr = '\0';
-
-        if (line[0] == '#' || line[0] == '\0')
-            continue;
-
-        char *eq = strchr(line, '=');
-        if (!eq)
-            continue;
-        *eq = '\0';
-        const gw_cfg_row_t *row = gw_cfg_by_kv(line);
-        if (row && !gw_cfg_set(config, row, eq + 1)) {
-            AIRY_LOG_ERROR("gateway config invalid %s: %s", line, eq + 1);
+        if (gw_line_parse(config, line, stk, &depth) != 0) {
             fclose(f);
             return AIRY_EINVAL;
         }
