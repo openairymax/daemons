@@ -95,6 +95,72 @@ static int sb_dbl(strbuf_t *b, const char *k, double d)
     return sb_str(b, tmp);
 }
 
+static int sb_msg(strbuf_t *b, const llm_message_t *m)
+{
+    if (sb_str(b, m->role) != 0 || sb_str(b, m->content) != 0 ||
+        sb_str(b, m->reasoning_content) != 0 || sb_str(b, m->tool_call_id) != 0 ||
+        sb_str(b, m->tool_calls_json) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+static int sb_messages(strbuf_t *b, const llm_request_config_t *m)
+{
+    for (size_t i = 0; i < m->message_count; ++i) {
+        if (sb_msg(b, &m->messages[i]) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int sb_core_params(strbuf_t *b, const llm_request_config_t *m)
+{
+    if (sb_str(b, m->tools_json) != 0 || sb_key(b, "max", m->max_tokens) != 0 ||
+        sb_key(b, "tset", m->temperature_set ? 1 : 0) != 0 ||
+        sb_flt(b, "temp", m->temperature) != 0 ||
+        sb_flt(b, "top_p", m->top_p) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+static int sb_ext_params(strbuf_t *b, const llm_request_config_t *m)
+{
+    if (sb_dbl(b, "pp", m->presence_penalty) != 0 ||
+        sb_dbl(b, "fp", m->frequency_penalty) != 0 ||
+        sb_key(b, "seed", m->seed) != 0 ||
+        sb_key(b, "rf", m->response_format) != 0 ||
+        sb_key(b, "ctx", m->num_ctx) != 0 || sb_str(b, m->grammar) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+static int sb_think_params(strbuf_t *b, const llm_request_config_t *m)
+{
+    if (sb_key(b, "thset", m->thinking_set ? 1 : 0) != 0 ||
+        sb_key(b, "think", m->enable_thinking ? 1 : 0) != 0 ||
+        sb_key(b, "thbud", m->thinking_budget) != 0 ||
+        sb_key(b, "stream", m->stream) != 0 ||
+        sb_key(b, "cache", m->cacheable) != 0 ||
+        sb_key(b, "stops", (long long)m->stop_count) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+static int sb_stop_list(strbuf_t *b, const llm_request_config_t *m)
+{
+    for (size_t i = 0; i < m->stop_count; ++i) {
+        if (sb_str(b, m->stop[i]) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 char *svc_cache_text(const llm_request_config_t *manager)
 {
     if (!manager || (manager->message_count > 0 && !manager->messages) ||
@@ -105,35 +171,10 @@ char *svc_cache_text(const llm_request_config_t *manager)
     if (sb_str(&b, "v2") != 0 || sb_key(&b, "n", (long long)manager->message_count) != 0) {
         goto fail;
     }
-    for (size_t i = 0; i < manager->message_count; ++i) {
-        const llm_message_t *m = &manager->messages[i];
-        if (sb_str(&b, m->role) != 0 || sb_str(&b, m->content) != 0 ||
-            sb_str(&b, m->reasoning_content) != 0 || sb_str(&b, m->tool_call_id) != 0 ||
-            sb_str(&b, m->tool_calls_json) != 0) {
-            goto fail;
-        }
-    }
-    if (sb_str(&b, manager->tools_json) != 0 || sb_key(&b, "max", manager->max_tokens) != 0 ||
-        sb_key(&b, "tset", manager->temperature_set ? 1 : 0) != 0 ||
-        sb_flt(&b, "temp", manager->temperature) != 0 ||
-        sb_flt(&b, "top_p", manager->top_p) != 0 ||
-        sb_dbl(&b, "pp", manager->presence_penalty) != 0 ||
-        sb_dbl(&b, "fp", manager->frequency_penalty) != 0 ||
-        sb_key(&b, "seed", manager->seed) != 0 ||
-        sb_key(&b, "rf", manager->response_format) != 0 ||
-        sb_key(&b, "ctx", manager->num_ctx) != 0 || sb_str(&b, manager->grammar) != 0 ||
-        sb_key(&b, "thset", manager->thinking_set ? 1 : 0) != 0 ||
-        sb_key(&b, "think", manager->enable_thinking ? 1 : 0) != 0 ||
-        sb_key(&b, "thbud", manager->thinking_budget) != 0 ||
-        sb_key(&b, "stream", manager->stream) != 0 ||
-        sb_key(&b, "cache", manager->cacheable) != 0 ||
-        sb_key(&b, "stops", (long long)manager->stop_count) != 0) {
+    if (sb_messages(&b, manager) != 0 || sb_core_params(&b, manager) != 0 ||
+        sb_ext_params(&b, manager) != 0 || sb_think_params(&b, manager) != 0 ||
+        sb_stop_list(&b, manager) != 0) {
         goto fail;
-    }
-    for (size_t i = 0; i < manager->stop_count; ++i) {
-        if (sb_str(&b, manager->stop[i]) != 0) {
-            goto fail;
-        }
     }
     return b.buf;
 fail:
