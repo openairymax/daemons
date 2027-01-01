@@ -240,7 +240,7 @@ static char *gw_trim(char *s)
     return s;
 }
 
-static void gw_strip_comment(char *s)
+static void gw_strip_cmt(char *s)
 {
     char quote = '\0';
     for (char *p = s; *p; p++) {
@@ -386,7 +386,7 @@ static int gw_kv_line(gateway_service_config_t *cfg, char *key, char *eq)
 
 static int gw_line_parse(gateway_service_config_t *cfg, char *line, gw_ytag_t *stk, int *depth)
 {
-    gw_strip_comment(line);
+    gw_strip_cmt(line);
     char *p = line;
     while (*p == ' ' || *p == '\t')
         p++;
