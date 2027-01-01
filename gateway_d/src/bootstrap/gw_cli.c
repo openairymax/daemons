@@ -58,7 +58,7 @@ static int gw_usage(const char *prog, const char *opt)
 {
     SVC_LOG_ERROR("Unknown or invalid option: %s", opt);
     print_usage(stderr, prog);
-    return AIRY_ERR_NEG(AIRY_ERR_INVALID_PARAM);
+    return AIRY_EINVAL;
 }
 
 static int gw_arg_kind(const char *arg, const gw_cfg_row_t **row)

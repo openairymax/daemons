@@ -62,7 +62,7 @@ int main(int argc, char *argv[])
     int prc = gw_parse_args(argc, argv, &config, &daemonize);
     if (prc != 0) {
         airy_sock_cleanup();
-        return prc == AIRY_ERR_NEG(AIRY_ERR_INVALID_PARAM) ? 2 : EXIT_FAILURE;
+        return prc == AIRY_EINVAL ? 2 : EXIT_FAILURE;
     }
 
 #ifndef _WIN32

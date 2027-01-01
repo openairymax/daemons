@@ -259,7 +259,7 @@ airy_err_t gateway_service_load_config(gateway_service_config_t *config, const c
         if (row && !gw_cfg_set(config, row, eq + 1)) {
             AIRY_LOG_ERROR("gateway config invalid %s: %s", line, eq + 1);
             fclose(f);
-            return AIRY_ERR_INVALID_PARAM;
+            return AIRY_EINVAL;
         }
     }
 

@@ -62,10 +62,10 @@ static void test_cli(void)
     CHECK(cfg.http.port == 2030, "cli wins regardless of order");
 
     char *bad[] = {"gateway_d", "--bogus", NULL};
-    CHECK(gw_parse_args(2, bad, &cfg, &dz) == AIRY_ERR_NEG(AIRY_ERR_INVALID_PARAM),
+    CHECK(gw_parse_args(2, bad, &cfg, &dz) == AIRY_EINVAL,
           "unknown option usage code");
     char *bad_port[] = {"gateway_d", "-p", "/tmp", NULL};
-    CHECK(gw_parse_args(3, bad_port, &cfg, &dz) == AIRY_ERR_NEG(AIRY_ERR_INVALID_PARAM),
+    CHECK(gw_parse_args(3, bad_port, &cfg, &dz) == AIRY_EINVAL,
           "non numeric port usage code");
     char *missing[] = {"gateway_d", "-c", "missing.conf", NULL};
     CHECK(gw_parse_args(3, missing, &cfg, &dz) != 0, "missing config fails");
