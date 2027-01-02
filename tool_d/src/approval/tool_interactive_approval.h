@@ -109,6 +109,12 @@ char *appr_block_ext(interactive_approval_t *mgr, const char *tool,
                      airy_approval_outcome_t *out_outcome);
 
 /**
+ * @brief Deny and wake every pending waiter (shutdown/cancel path).
+ * @return 0 on success, AIRY_ERR_INVALID_PARAM for NULL manager
+ */
+int interactive_approval_cancel_all(interactive_approval_t *mgr);
+
+/**
  * @brief Resolve a pending request by request_id.
  * @param mgr Manager
  * @param request_id Request ID

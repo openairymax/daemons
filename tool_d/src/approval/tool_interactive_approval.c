@@ -40,8 +40,11 @@ struct interactive_approval {
     uint64_t timeout_ms;
     sync_mutex_t lock;
     sync_condition_t cond;
+    sync_condition_t drain;
     interactive_pending_req_t *head;
     uint64_t seq;
+    int refs;
+    int shutting;
 };
 
 static void pending_req_free(interactive_pending_req_t *req)
@@ -94,10 +97,38 @@ interactive_approval_t *interactive_approval_create(void)
         AIRY_FREE(mgr);
         return NULL;
     }
+    if (sync_condition_create(&mgr->drain, NULL) != SYNC_SUCCESS) {
+        sync_condition_free(mgr->cond);
+        sync_mutex_free(mgr->lock);
+        AIRY_FREE(mgr);
+        return NULL;
+    }
+    mgr->refs = 1;
 
     SVC_LOG_INFO("P0: Interactive tool approval %s (timeout_ms=%llu)",
                  mgr->enabled ? "ENABLED" : "disabled", (unsigned long long)mgr->timeout_ms);
     return mgr;
+}
+
+static void approval_pending_deny_locked(interactive_approval_t *mgr)
+{
+    for (interactive_pending_req_t *p = mgr->head; p; p = p->next) {
+        if (!p->resolved) {
+            p->resolved = 1;
+            p->outcome = AIRY_APPROVAL_DENIED;
+        }
+    }
+}
+
+int interactive_approval_cancel_all(interactive_approval_t *mgr)
+{
+    if (!mgr)
+        return AIRY_ERR_INVALID_PARAM;
+    sync_mutex_lock_ex(mgr->lock, NULL);
+    approval_pending_deny_locked(mgr);
+    sync_condition_broadcast_ex(mgr->cond);
+    sync_mutex_unlock_ex(mgr->lock);
+    return 0;
 }
 
 void interactive_approval_destroy(interactive_approval_t *mgr)
@@ -105,12 +136,16 @@ void interactive_approval_destroy(interactive_approval_t *mgr)
     if (!mgr)
         return;
 
-    /* Wake up threads still blocked waiting, to avoid hanging on destroy.
-     * Woken wait threads see the req as unresolved and handle it as a
-     * timeout (DENIED). */
-    sync_condition_broadcast_ex(mgr->cond);
-
     sync_mutex_lock_ex(mgr->lock, NULL);
+    mgr->shutting = 1;
+    approval_pending_deny_locked(mgr);
+    sync_condition_broadcast_ex(mgr->cond);
+    while (mgr->refs > 1) {
+        sync_timeout_t to = {1000, false};
+        if (sync_condition_wait_ex(mgr->drain, mgr->lock, &to) != SYNC_SUCCESS)
+            continue;
+    }
+    /* All waiters unlinked their own request before dropping their ref. */
     interactive_pending_req_t *p = mgr->head;
     while (p) {
         interactive_pending_req_t *next = p->next;
@@ -120,6 +155,7 @@ void interactive_approval_destroy(interactive_approval_t *mgr)
     mgr->head = NULL;
     sync_mutex_unlock_ex(mgr->lock);
 
+    sync_condition_free(mgr->drain);
     sync_condition_free(mgr->cond);
     sync_mutex_free(mgr->lock);
     AIRY_FREE(mgr);
@@ -177,7 +213,7 @@ static interactive_pending_req_t *approval_new_locked(interactive_approval_t *mg
 static void approval_wait_locked(interactive_approval_t *mgr, const interactive_pending_req_t *req,
                                  uint64_t deadline)
 {
-    while (!req->resolved) {
+    while (!req->resolved && !mgr->shutting) {
         uint64_t now_ms = airy_time_ms();
         if (now_ms >= deadline)
             break;
@@ -219,15 +255,27 @@ char *appr_block_ext(interactive_approval_t *mgr, const char *tool,
     }
 
     sync_mutex_lock_ex(mgr->lock, NULL);
+    if (mgr->shutting) {
+        sync_mutex_unlock_ex(mgr->lock);
+        *out_outcome = AIRY_APPROVAL_DENIED;
+        return NULL;
+    }
+    mgr->refs++;
     interactive_pending_req_t *req =
         approval_new_locked(mgr, tool, agent_id, params_json, request_id_hint);
     if (!req) {
+        mgr->refs--;
+        if (mgr->refs == 1)
+            sync_condition_broadcast_ex(mgr->drain);
         sync_mutex_unlock_ex(mgr->lock);
         return NULL;
     }
 
     approval_wait_locked(mgr, req, airy_time_ms() + mgr->timeout_ms);
     approval_unlink(mgr, req);
+    mgr->refs--;
+    if (mgr->refs == 1)
+        sync_condition_broadcast_ex(mgr->drain);
     sync_mutex_unlock_ex(mgr->lock);
 
     *out_outcome = req->outcome;
