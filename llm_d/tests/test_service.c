@@ -8,6 +8,7 @@
 
 #include "llm_service.h"
 #include "error.h"
+#include "methods_int.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -145,6 +146,13 @@ static void test_service_stats(void)
 }
 
 /* embeddings 代理：参数校验 + 无 provider 降级（不发真实网络请求） */
+static void test_retry_classification(void)
+{
+    assert(llm_retryable(AIRY_ERR_CANCELED) == 0);
+    assert(llm_retryable(AIRY_ERR_LLM_BAD_REQUEST) == 0);
+    assert(llm_retryable(AIRY_ERR_LLM_RATE_LIMIT) == 1);
+}
+
 static void test_embeddings_validation(void)
 {
     printf("  test_embeddings_validation...\n");
@@ -186,6 +194,7 @@ int main(void)
     test_response_free();
     test_service_stats();
     test_embeddings_validation();
+    test_retry_classification();
 
     printf("\nAll LLM service tests PASSED\n");
     return 0;

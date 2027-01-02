@@ -298,7 +298,7 @@ static void handle_complete(cJSON *params, int id, airy_sock_t fd)
             break;
 
         if (!llm_retryable(ret)) {
-            SVC_LOG_ERROR("LLM complete aborted: non-retryable error (err=%d)", ret);
+            SVC_LOG_ERROR("LLM complete aborted (id=%d): non-retryable error (err=%d)", id, ret);
             break;
         }
 
@@ -307,13 +307,13 @@ static void handle_complete(cJSON *params, int id, airy_sock_t fd)
             /* R-5：慢失败不再重试（见 LLM_RETRY_FAST_FAIL_MS 上界推导）。 */
             uint64_t attempt_ms = airy_time_ms() - attempt_start;
             if (attempt_ms >= LLM_RETRY_FAST_FAIL_MS) {
-                SVC_LOG_WARN("LLM complete not retrying (err=%d): attempt took %llums, "
+                SVC_LOG_WARN("LLM complete not retrying (id=%d err=%d): attempt took %llums, "
                              "reporting diagnosis before gateway timeout",
-                             ret, (unsigned long long)attempt_ms);
+                             id, ret, (unsigned long long)attempt_ms);
                 break;
             }
-            SVC_LOG_WARN("LLM complete attempt %d/%d failed (err=%d), retrying in %ums",
-                         attempt + 1, LLM_MAX_RETRIES + 1, ret, delay_ms);
+            SVC_LOG_WARN("LLM complete attempt %d/%d failed (id=%d err=%d), retrying in %ums",
+                         attempt + 1, LLM_MAX_RETRIES + 1, id, ret, delay_ms);
             airy_sleep_ms(delay_ms);
         }
     }
@@ -321,8 +321,8 @@ static void handle_complete(cJSON *params, int id, airy_sock_t fd)
     uint64_t end_time = airy_time_ms();
 
     if (ret != 0) {
-        SVC_LOG_ERROR("LLM complete failed after %d attempts (total %llums)", attempts_used,
-                      (unsigned long long)(end_time - start_time));
+        SVC_LOG_ERROR("LLM complete failed (id=%d) after %d attempts (total %llums)", id,
+                      attempts_used, (unsigned long long)(end_time - start_time));
         AIRY_FREE((void *)cfg.model);
         request_context_destroy(ctx);
         char ebuf[640];

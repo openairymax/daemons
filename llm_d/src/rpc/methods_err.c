@@ -39,6 +39,8 @@ static const char *llm_err_msg(int ret)
         return "Network request to provider failed (check connectivity and provider base_url)";
     case AIRY_ERR_TIMEOUT:
         return "Provider request timed out";
+    case AIRY_ERR_CANCELED:
+        return "Request canceled";
     default:
         return NULL;
     }
@@ -81,6 +83,7 @@ int llm_retryable(int ret)
     case AIRY_ERR_LLM_BAD_REQUEST:
     case AIRY_ERR_INVALID_PARAM:
     case AIRY_ERR_NOT_SUPPORTED:
+    case AIRY_ERR_CANCELED:
         return 0;
     default:
         return 1;
