@@ -247,13 +247,14 @@ static void test_capture_finish_codes(void)
 static void test_git_args_blocked(void)
 {
 #ifndef _WIN32
-    tool_result_t res;
-    AIRY_MEMSET(&res, 0, sizeof(res));
-    assert(git_exec_tool("{\"command_args\":[\"status\",\"-c\",\"x\"]}", 1000, &res) != 0);
-    tool_result_free(&res);
-    AIRY_MEMSET(&res, 0, sizeof(res));
-    assert(git_exec_tool("{\"command_args\":[\"log\",\"--exec-path\"]}", 1000, &res) != 0);
-    tool_result_free(&res);
+    tool_result_t *res = (tool_result_t *)AIRY_CALLOC(1, sizeof(*res));
+    assert(res != NULL);
+    assert(git_exec_tool("{\"command_args\":[\"status\",\"-c\",\"x\"]}", 1000, res) != 0);
+    tool_result_free(res);
+    res = (tool_result_t *)AIRY_CALLOC(1, sizeof(*res));
+    assert(res != NULL);
+    assert(git_exec_tool("{\"command_args\":[\"log\",\"--exec-path\"]}", 1000, res) != 0);
+    tool_result_free(res);
 #endif
 }
 
