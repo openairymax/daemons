@@ -21,7 +21,6 @@
 #include "agent_run_exec_internal.h"
 
 #include "agent_task_ledger.h"
-#include "agent_turn_ckpt.h"
 #include "monitor/agent_trace.h"
 
 #include "airy_memory.h"
@@ -38,6 +37,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* 定义于 agent_turn_ckpt.c；避免为单次调用抬高该内部头的 src 扇入。 */
+extern int agent_ckpt_meta(const char *token, const char *sess, char **criteria, char **plan);
 
 void run_free(run_ctx_t *c)
 {

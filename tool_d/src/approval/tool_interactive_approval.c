@@ -120,7 +120,7 @@ static void approval_pending_deny_locked(interactive_approval_t *mgr)
     }
 }
 
-int interactive_approval_cancel_all(interactive_approval_t *mgr)
+int approval_cancel(interactive_approval_t *mgr)
 {
     if (!mgr)
         return AIRY_ERR_INVALID_PARAM;

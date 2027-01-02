@@ -267,7 +267,7 @@ executor_pool_t *executor_pool_new(tool_executor_t *exec)
     return p;
 }
 
-int executor_pool_shutdown(executor_pool_t *p, int grace_ms)
+int exec_pool_stop(executor_pool_t *p, int grace_ms)
 {
     if (!p)
         return AIRY_ERR_INVALID_PARAM;
@@ -304,7 +304,7 @@ void executor_pool_free(executor_pool_t *p)
     if (!p)
         return;
 
-    executor_pool_shutdown(p, -1);
+    exec_pool_stop(p, -1);
     airy_mtx_lock(&p->lock);
     while (p->running > 0)
         airy_cond_timedwait(&p->done_cond, &p->lock, WAIT_SLICE_MS);

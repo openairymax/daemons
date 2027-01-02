@@ -64,7 +64,7 @@ static void test_cancel(void)
     assert(pthread_create(&th, NULL, wait_thread, &w) == 0);
     wait_pending(mgr);
     uint64_t t0 = airy_time_ms();
-    assert(interactive_approval_cancel_all(mgr) == 0);
+    assert(approval_cancel(mgr) == 0);
     pthread_join(th, NULL);
     assert(airy_time_ms() - t0 < 1000);
     assert(w.outcome == AIRY_APPROVAL_DENIED);

@@ -337,7 +337,7 @@ static void test_pool_destroy_drain(void)
 
     /* job 已 detach 且仍在跑（sleep 2）：shutdown 停接新并等在途落定 */
     t0 = now_ms();
-    assert(executor_pool_shutdown(pool, 3000) == AIRY_OK);
+    assert(exec_pool_stop(pool, 3000) == AIRY_OK);
     tool_metadata_t fast_meta;
     meta_fill(&fast_meta, "pool_after_stop", "pool_stop", "/bin/echo", 30);
     tool_result_t *rejected = NULL;

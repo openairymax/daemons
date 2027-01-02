@@ -82,14 +82,14 @@ static uint32_t acl_actions_mask(const char *spec)
 }
 
 #if defined(__GNUC__)
-extern void gateway_dispatch_pep_invalidate(void) __attribute__((weak));
+extern void pep_cache_purge(void) __attribute__((weak));
 #endif
 
 static void acl_notify_pep_changed(void)
 {
 #if defined(__GNUC__)
-    if (gateway_dispatch_pep_invalidate)
-        gateway_dispatch_pep_invalidate();
+    if (pep_cache_purge)
+        pep_cache_purge();
 #endif
 }
 

@@ -21,7 +21,7 @@ extern "C" {
 
 tool_service_t *tool_service_create(const char *config_path);
 void tool_service_destroy(tool_service_t *svc);
-int tool_service_shutdown(tool_service_t *svc, int grace_ms);
+int tool_svc_stop(tool_service_t *svc, int grace_ms);
 
 
 int tool_service_register(tool_service_t *svc, const tool_metadata_t *meta);
