@@ -123,7 +123,7 @@ int fail_retryable(int rc, int fail_code, int fail_transport)
 const char *run_state_name(int rc, int cancelled, int fail_code, int fail_transport)
 {
     if (cancelled)
-        return "failed";
+        return AGENT_TASK_STATE_CANCELLED;
     if (rc == AGENT_RUN_RC_UNMET || rc == AGENT_RUN_RC_EMPTY ||
         rc == AGENT_RUN_RC_TOOL_FUSE)
         return "failed";

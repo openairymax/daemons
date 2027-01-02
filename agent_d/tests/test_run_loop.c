@@ -368,7 +368,8 @@ static void test_orch_contract(void)
 static void test_run_state(void)
 {
     CHECK(strcmp(run_state_name(0, 0, 0, 0), "completed") == 0, "state: rc=0 completed");
-    CHECK(strcmp(run_state_name(0, 1, 0, 0), "failed") == 0, "state: cancel is failed");
+    CHECK(strcmp(run_state_name(0, 1, 0, 0), "cancelled") == 0,
+          "state: cancel is cancelled");
     CHECK(strcmp(run_state_name(AGENT_RUN_RC_EMPTY, 0, 0, 0), "failed") == 0,
           "state: empty terminal failed");
     CHECK(strcmp(run_state_name(AGENT_RUN_RC_TOOL_FUSE, 0, 0, 0), "failed") == 0,
