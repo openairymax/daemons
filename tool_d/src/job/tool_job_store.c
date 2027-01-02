@@ -48,7 +48,7 @@ struct job_entry *job_slot(tooljob_t *j)
                 AIRY_FREE(e);
                 return NULL;
             }
-            e->refs = 1;
+            atomic_init(&e->refs, 1);
             return j->slots[i] = e;
         }
     }
@@ -155,7 +155,7 @@ int job_evict(tooljob_t *j)
     for (int i = 0; i < TOOL_JOB_SLOTS; i++) {
         struct job_entry *e = j->slots[i];
         if (!e || e->info.state == TOOL_JOB_RUNNING ||
-            e->info.state == TOOL_JOB_CANCELLING || e->refs > 1)
+            e->info.state == TOOL_JOB_CANCELLING || atomic_load(&e->refs) > 1)
             continue;
         if (!old || e->info.finished_ms < old->info.finished_ms)
             old = e;

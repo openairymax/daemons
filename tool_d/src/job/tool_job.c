@@ -203,7 +203,7 @@ int tooljob_submit(tooljob_t *jobs, const tool_execute_request_t *req, int timeo
     snprintf(e->info.sandbox, sizeof(e->info.sandbox), "%s", tool_audit_sbox());
     jobs->count++;
     jobs->refs++;
-    e->refs++;
+    atomic_fetch_add(&e->refs, 1);
     snprintf(job_id_out, cap, "%s", e->info.id);
     job_save(jobs, &e->info);
     airy_mtx_unlock(&jobs->lock);
@@ -221,7 +221,7 @@ int tooljob_submit(tooljob_t *jobs, const tool_execute_request_t *req, int timeo
         }
         jobs->count--;
         jobs->refs--;
-        e->refs--;
+        atomic_fetch_sub(&e->refs, 1);
         airy_mtx_unlock(&jobs->lock);
         job_release(e);
         airy_io_remove_file(path);
