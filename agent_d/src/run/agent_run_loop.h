@@ -75,6 +75,8 @@ typedef struct {
     const char *ckpt_key;
     /* monit 轨迹句柄（可 NULL）：工具调用时上报 EXECUTING_TOOL 采样点。 */
     const char *trace_id;
+    const char *criteria;
+    const char *plan;
 } agent_run_loop_args_t;
 
 /** 工具循环产物（成功/熔断/预算耗尽时所有权移交调用方）。 */

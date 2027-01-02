@@ -85,6 +85,7 @@ typedef struct {
     char agent_id[64];
     cJSON *verify;        /* C-17：tool_d verifier 逐项证据（可 NULL） */
     char *criteria;       /* C-17：生效判据串（任务自带或计划派生，自持有） */
+    char *plan;           /* B3-11：计划快照（随检查点续跑，自持有） */
 } run_ctx_t;
 
 /* 会话开启与任务状态域（agent_run_exec.c）。 */

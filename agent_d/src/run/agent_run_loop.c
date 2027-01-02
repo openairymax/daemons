@@ -395,7 +395,8 @@ static void run_loop_ckpt(loop_ctx_t *r, agent_run_loop_result_t *out, int cance
     }
     if (paused && out->resume_token) {
         agent_ckpt_save(key, r->sess, out->rounds_used, out->rounds_limit,
-                        cJSON_GetArraySize(r->trace), "", out->resume_token);
+                        cJSON_GetArraySize(r->trace), "", out->resume_token,
+                        r->args->criteria, r->args->plan);
         agent_ckpt_pend(key);
     } else {
         agent_ckpt_done(key);

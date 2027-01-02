@@ -180,7 +180,8 @@ static int ck_mark(const char *turn, const char *state)
 }
 
 int agent_ckpt_save(const char *turn, const char *sess, int used, int limit, int tools_done,
-                    const char *last_tool, const char *token)
+                    const char *last_tool, const char *token, const char *criteria,
+                    const char *plan)
 {
     cJSON *root;
     cJSON *turns;
@@ -220,6 +221,8 @@ int agent_ckpt_save(const char *turn, const char *sess, int used, int limit, int
     ck_put_n(it, "tools_done", tools_done);
     ck_put_s(it, "last_tool", last_tool);
     ck_put_s(it, "resume_token", token);
+    ck_put_s(it, "criteria", criteria);
+    ck_put_s(it, "plan", plan);
     ck_put_n(it, "updated_at", (double)time(NULL));
     if (fresh)
         cJSON_InsertItemInArray(turns, 0, it);
@@ -272,6 +275,36 @@ int agent_ckpt_pend(const char *turn)
     n = ck_mark(turn, "paused");
     ck_unlock();
     return n < 0 ? -1 : 0;
+}
+
+int agent_ckpt_meta(const char *token, const char *sess, char **criteria, char **plan)
+{
+    cJSON *root;
+    int found = 0;
+
+    if (criteria)
+        *criteria = NULL;
+    if (plan)
+        *plan = NULL;
+    if (!token || !token[0] || strlen(token) > AGENT_CKPT_TOKEN_MAX)
+        return 0;
+    ck_lock();
+    root = ck_load();
+    if (root) {
+        cJSON *it = ck_find_tok(root, token, sess, 1);
+        if (it) {
+            const char *cr = ck_str(it, "criteria");
+            const char *pl = ck_str(it, "plan");
+            if (criteria && cr[0])
+                *criteria = AIRY_STRDUP(cr);
+            if (plan && pl[0])
+                *plan = AIRY_STRDUP(pl);
+            found = 1;
+        }
+        cJSON_Delete(root);
+    }
+    ck_unlock();
+    return found;
 }
 
 int agent_ckpt_boot(void)

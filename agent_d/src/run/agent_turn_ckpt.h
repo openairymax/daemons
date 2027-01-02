@@ -45,7 +45,9 @@ extern "C" {
  * @return 0 成功；负值路径/序列化失败
  */
 int agent_ckpt_save(const char *turn, const char *sess, int used, int limit, int tools_done,
-                    const char *last_tool, const char *token);
+                    const char *last_tool, const char *token, const char *criteria,
+                    const char *plan);
+int agent_ckpt_meta(const char *token, const char *sess, char **criteria, char **plan);
 
 /** @brief 回合终态清理；排水期内保留为 paused（重启后可续）。 */
 int agent_ckpt_done(const char *turn);

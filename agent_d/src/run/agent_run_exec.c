@@ -49,6 +49,7 @@ void run_free(run_ctx_t *c)
     if (c->spec_owned)
         cJSON_Delete(c->spec_owned);
     AIRY_FREE(c->criteria);
+    AIRY_FREE(c->plan);
     AIRY_FREE(c->text);
     AIRY_FREE(c->reason);
     AIRY_FREE(c->resume_out);
@@ -135,6 +136,19 @@ static int run_open(run_ctx_t *c)
     } else if (!(c->resume_token && c->resume_token[0] &&
                ckpt_sess(c->resume_token, c->sess, sizeof(c->sess))))
         agent_run_gen_session_id(c->sess, sizeof(c->sess));
+    if (c->resume_token && c->resume_token[0]) {
+        char *cr = NULL, *pl = NULL;
+        if (agent_ckpt_meta(c->resume_token, c->sess, &cr, &pl)) {
+            if (cr && !c->criteria)
+                c->criteria = cr;
+            else
+                AIRY_FREE(cr);
+            if (pl && !c->plan)
+                c->plan = pl;
+            else
+                AIRY_FREE(pl);
+        }
+    }
     c->active = agent_run_register(c->sess);
     if (!c->active)
         return -1;

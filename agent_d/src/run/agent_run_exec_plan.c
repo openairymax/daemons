@@ -73,7 +73,9 @@ static void run_loop(run_ctx_t *c, const cJSON *history)
                                   .allow_dangerous = c->task && c->task->allow_dangerous,
                                   .agent_id = subject,
                                   .audit_id = audit_id,
-                                  .trace_id = c->trace_id};
+                                  .trace_id = c->trace_id,
+                                  .criteria = c->criteria,
+                                  .plan = c->plan};
     agent_run_loop_result_t lr = {0};
 
     c->rc = agent_run_tool_loop(&args, &lr);
@@ -223,6 +225,8 @@ static void run_plan(run_ctx_t *c, const cJSON *plan)
 
     /* C-17：计划到手即固定生效判据（请求自带或节点 postcondition 派生）。 */
     run_crit_prep(c, plan);
+    AIRY_FREE(c->plan);
+    c->plan = AIRY_STRDUP(plan_str);
     run_plan_out(c, plan, plan_str);
     run_plan_steps(c, plan);
     run_task_state(c, AGENT_TASK_STATE_PLANNED, NULL);
@@ -254,6 +258,16 @@ void run_think(run_ctx_t *c)
     /* C-14：续跑令牌已带步骤摘要与待续目标，直接进入工具循环避免重放覆盖。 */
     if (c->resume_token && c->resume_token[0] &&
         ckpt_tok_active(c->resume_token, c->sess) == 1) {
+        if (c->plan && c->plan[0]) {
+            cJSON *plan = cJSON_Parse(c->plan);
+            if (plan) {
+                run_plan_out(c, plan, c->plan);
+                run_plan_steps(c, plan);
+                cJSON_Delete(plan);
+                run_plan_msgs(c, c->plan);
+                return;
+            }
+        }
         run_plan_none(c, "resume_token");
         run_loop(c, c->history);
         return;

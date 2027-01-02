@@ -83,7 +83,7 @@ static void test_lifecycle(void)
 {
     CHECK(agent_ckpt_boot() == 0 && agent_ckpt_count() == 0, "boot: empty store");
 
-    CHECK(agent_ckpt_save("t1", "s1", 2, 8, 2, "fs_read", "tok-1") == 0, "save: ok");
+    CHECK(agent_ckpt_save("t1", "s1", 2, 8, 2, "fs_read", "tok-1", NULL, NULL) == 0, "save: ok");
     CHECK(agent_ckpt_count() == 0, "save: running is not resumable");
     CHECK(turn_state("t1", "running"), "save: entry is running");
     CHECK(ckpt_tok_paused("tok-1") == 0, "token: running token rejected");
@@ -102,20 +102,20 @@ static void test_lifecycle(void)
     CHECK(agent_ckpt_count() == 0 && turns_len() == 0, "done: store empty");
     CHECK(ckpt_tok_paused("tok-1") == 0, "token: finished token rejected");
 
-    CHECK(agent_ckpt_save("t2", "s2", 1, 4, 1, "shell_run", "") < 0,
+    CHECK(agent_ckpt_save("t2", "s2", 1, 4, 1, "shell_run", "", NULL, NULL) < 0,
           "save: empty token rejected");
-    CHECK(agent_ckpt_save("t2", "s2", 1, 4, 1, "shell_run", "tok-2") == 0, "save: t2");
+    CHECK(agent_ckpt_save("t2", "s2", 1, 4, 1, "shell_run", "tok-2", NULL, NULL) == 0, "save: t2");
     agent_ckpt_done("t2");
 }
 
 static void test_drain(void)
 {
-    CHECK(agent_ckpt_save("d1", "s", 1, 8, 1, "fs_read", "tok-d1") == 0, "drain: seed");
+    CHECK(agent_ckpt_save("d1", "s", 1, 8, 1, "fs_read", "tok-d1", NULL, NULL) == 0, "drain: seed");
     CHECK(agent_ckpt_drain() == 1, "drain: running -> paused");
     CHECK(turn_state("d1", "paused"), "drain: entry paused");
 
     /* 排水期不覆盖最后令牌、不删除条目。 */
-    CHECK(agent_ckpt_save("d1", "s", 2, 8, 2, "fs_write", "tok-late") == 0,
+    CHECK(agent_ckpt_save("d1", "s", 2, 8, 2, "fs_write", "tok-late", NULL, NULL) == 0,
           "drain: save suppressed");
     CHECK(turn_token("d1", "tok-d1"), "drain: last token preserved");
     agent_ckpt_done("d1");
@@ -123,7 +123,7 @@ static void test_drain(void)
 
     /* 重启后排水标记解除，新回合可正常落盘。 */
     agent_ckpt_boot();
-    CHECK(agent_ckpt_save("d2", "s", 1, 8, 1, "fs_read", "tok-d2") == 0,
+    CHECK(agent_ckpt_save("d2", "s", 1, 8, 1, "fs_read", "tok-d2", NULL, NULL) == 0,
           "boot: drain flag cleared");
     CHECK(turn_state("d2", "running"), "boot: write resumed");
     agent_ckpt_done("d1");
@@ -136,7 +136,7 @@ static void test_cap(void)
         char turn[16], tok[16];
         snprintf(turn, sizeof(turn), "c%d", i);
         snprintf(tok, sizeof(tok), "tok-%d", i);
-        agent_ckpt_save(turn, "s", i, 8, i, "fs_read", tok);
+        agent_ckpt_save(turn, "s", i, 8, i, "fs_read", tok, NULL, NULL);
     }
     CHECK(turns_len() == AGENT_CKPT_MAX, "cap: oldest entries trimmed");
     CHECK(turn_state("c10", "running") && !turn_state("c0", "running"),
@@ -162,14 +162,30 @@ static void test_corrupt(const char *root)
     fclose(f);
 
     CHECK(agent_ckpt_boot() == 0, "corrupt: boot tolerates damage");
-    CHECK(agent_ckpt_save("x1", "s", 1, 8, 1, "fs_read", "tok-x") == 0,
+    CHECK(agent_ckpt_save("x1", "s", 1, 8, 1, "fs_read", "tok-x", NULL, NULL) == 0,
           "corrupt: rebuilt on next save");
     CHECK(turns_len() == 1, "corrupt: store rebuilt");
     agent_ckpt_done("x1");
 }
 
+static void t_meta(void)
+{
+    char *cr = NULL, *pl = NULL;
+    CHECK(agent_ckpt_save("tm", "sm", 1, 4, 1, "fs_read", "tok-meta",
+                          "[{\"type\":\"text\"}]", "{\"steps\":[1]}") == 0,
+          "meta: save ok");
+    CHECK(agent_ckpt_meta("tok-meta", "sm", &cr, &pl) == 1, "meta: found");
+    CHECK(cr && strcmp(cr, "[{\"type\":\"text\"}]") == 0, "meta: criteria restored");
+    CHECK(pl && strcmp(pl, "{\"steps\":[1]}") == 0, "meta: plan restored");
+    AIRY_FREE(cr);
+    AIRY_FREE(pl);
+    CHECK(agent_ckpt_meta("no-such", "sm", &cr, &pl) == 0 && !cr && !pl,
+          "meta: missing token yields null");
+}
+
 int main(void)
 {
+    t_meta();
     char home[128];
     snprintf(home, sizeof(home), "/tmp/agent_d_turn_ckpt_%ld", (long)getpid());
     char cmd[192];

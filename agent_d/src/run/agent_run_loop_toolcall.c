@@ -309,7 +309,8 @@ static void tc_rec_cp(loop_ctx_t *r, const char *tname)
             const char *key = run_ckpt_key(r);
             if (key && key[0])
                 agent_ckpt_save(key, r->sess, r->out->rounds_used, r->out->rounds_limit,
-                                cJSON_GetArraySize(r->trace), tname, tok);
+                                cJSON_GetArraySize(r->trace), tname, tok,
+                                r->args->criteria, r->args->plan);
             AIRY_FREE(tok);
         }
     }
