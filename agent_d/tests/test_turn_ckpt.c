@@ -181,11 +181,11 @@ static void t_meta(void)
     AIRY_FREE(pl);
     CHECK(agent_ckpt_meta("no-such", "sm", &cr, &pl) == 0 && !cr && !pl,
           "meta: missing token yields null");
+    agent_ckpt_done("tm");
 }
 
 int main(void)
 {
-    t_meta();
     char home[128];
     snprintf(home, sizeof(home), "/tmp/agent_d_turn_ckpt_%ld", (long)getpid());
     char cmd[192];
@@ -194,6 +194,7 @@ int main(void)
         return 1;
     setenv("AIRY_HOME", home, 1);
 
+    t_meta();
     test_lifecycle();
     test_drain();
     test_cap();

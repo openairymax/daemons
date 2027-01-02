@@ -360,7 +360,8 @@ static int ck_tok_match(const cJSON *it, const char *token, const char *sess, in
     if (!cJSON_IsString(tok) || strcmp(tok->valuestring, token) != 0)
         return 0;
     if (active) {
-        if (strcmp(state, "paused") != 0 && strcmp(state, "resumed") != 0)
+        if (strcmp(state, "paused") != 0 && strcmp(state, "resumed") != 0 &&
+            strcmp(state, "running") != 0)
             return 0;
     } else if (strcmp(state, "paused") != 0) {
         return 0;
