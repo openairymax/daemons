@@ -18,6 +18,8 @@
 #ifndef AIRY_RT_DAEMON_AGENT_SUB_POLICY_H
 #define AIRY_RT_DAEMON_AGENT_SUB_POLICY_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
