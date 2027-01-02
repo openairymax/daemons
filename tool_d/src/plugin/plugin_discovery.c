@@ -325,14 +325,6 @@ static int manifest_load(const char *yaml_path, const char *plugin_dir,
     return rc;
 }
 
-static int parse_manifest(const char *yaml_path, const char *plugin_dir,
-                                           plugin_discovery_result_t *out_result)
-{
-    if (!yaml_path || !out_result)
-        return AIRY_ERR_INVALID_PARAM;
-    return manifest_load(yaml_path, plugin_dir, out_result);
-}
-
 /* 检查单个子目录并解析 manifest；有效插件返回 1。 */
 static int scan_entry(const char *plugins_dir, const char *d_name,
                       plugin_discovery_result_t *result)
@@ -351,7 +343,7 @@ static int scan_entry(const char *plugins_dir, const char *d_name,
         return 0;
     }
 
-    int ret = parse_manifest(manifest_path, plugin_dir_path, result);
+    int ret = manifest_load(manifest_path, plugin_dir_path, result);
     if (ret == 0 && result->valid) {
         AIRY_LOG_INFO("PluginDiscovery: found plugin '%s' v%s (type=%d)", result->name,
                       result->version, result->type);
