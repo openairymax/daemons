@@ -151,9 +151,41 @@ static void test_agent_file_root(void)
     rmdir(root);
 }
 
+static void test_session_id(void)
+{
+    char tmpl[] = "/tmp/airy-sess-XXXXXX";
+    char *home = mkdtemp(tmpl);
+    CHECK(home != NULL, "sess: temp home created");
+    if (!home)
+        return;
+    setenv("AIRY_HOME", home, 1);
+    unsetenv("AIRY_AGENT_MODEL");
+    agent_run_event_sink_t sink = {cap_emit, NULL};
+    run_ctx_t c;
+    AIRY_MEMSET(&c, 0, sizeof(c));
+    c.prompt = "hi";
+    c.sink = &sink;
+    c.session_id = "agent-abc_1:x.y";
+    CHECK(run_open(&c) == -1, "sess: fails without model");
+    CHECK(strcmp(c.sess, "agent-abc_1:x.y") == 0, "sess: client id reused without prefix");
+    AIRY_MEMSET(&c, 0, sizeof(c));
+    c.prompt = "hi";
+    c.sink = &sink;
+    c.session_id = "../bad";
+    CHECK(run_open(&c) == -1, "sess: illegal id rejected");
+    CHECK(c.sess[0] == '\0', "sess: illegal id not copied");
+    CHECK(strcmp(g_type, AIRY_RS_TYPE_ERROR) == 0, "sess: illegal id emits error");
+    if (g_evt) {
+        cJSON_Delete(g_evt);
+        g_evt = NULL;
+    }
+    (void)rmdir(home);
+}
+
 int main(void)
 {
     test_config_missing_payload();
+    test_session_id();
     test_agent_file_root();
     if (g_fail) {
         printf("%d check(s) failed\n", g_fail);

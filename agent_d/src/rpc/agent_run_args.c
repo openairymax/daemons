@@ -15,6 +15,7 @@
 #include "airy_memory.h"
 #include "jsonrpc_helpers.h"
 #include "run/agent_task_contract.h"
+#include "run/agent_run_engine.h"
 
 #include <string.h>
 
@@ -160,6 +161,14 @@ int parse_task_args(cJSON *params, int id, airy_sock_t fd, task_args_t *out)
     out->agent_spec = cJSON_GetObjectItem(params, "agent");
     out->agent_file = json_str(params, "agent_file");
     out->session_id = json_str(params, "session_id");
+    if (out->session_id && !agent_sess_ok(out->session_id)) {
+        AIRY_FREE(out->gccp_owned);
+        AIRY_FREE(out->criteria_owned);
+        AIRY_FREE(out->goal_owned);
+        JSONRPC_SEND_ERROR(fd, JSONRPC_INVALID_PARAMS,
+                           "Invalid params: illegal session_id", id);
+        return -1;
+    }
     out->declared_mode = parse_mode(params, &out->mode_declared);
     parse_criteria(params, out);
     out->client = json_str(params, "client");

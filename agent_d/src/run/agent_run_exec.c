@@ -121,10 +121,18 @@ void run_task_state(run_ctx_t *c, const char *state, const char *reason)
  * 模型名属部署策略，机制核不注入厂商默认值——无来源即 fail-closed。 */
 static int run_open(run_ctx_t *c)
 {
-    if (c->session_id && c->session_id[0] && strlen(c->session_id) < sizeof(c->sess) &&
-        strncmp(c->session_id, "sess_", 5) == 0)
+    if (c->session_id && c->session_id[0]) {
+        if (!agent_sess_ok(c->session_id)) {
+            cJSON *err = cJSON_CreateObject();
+            if (err) {
+                cJSON_AddNumberToObject(err, AIRY_RS_K_CODE, -32602);
+                cJSON_AddStringToObject(err, AIRY_RS_K_MSG, "invalid session_id");
+                agent_run_emit_event(c->sink, &c->seq, "", "", AIRY_RS_TYPE_ERROR, err);
+            }
+            return -1;
+        }
         AIRY_STRNCPY_TERM(c->sess, c->session_id, sizeof(c->sess));
-    else if (!(c->resume_token && c->resume_token[0] &&
+    } else if (!(c->resume_token && c->resume_token[0] &&
                ckpt_sess(c->resume_token, c->sess, sizeof(c->sess))))
         agent_run_gen_session_id(c->sess, sizeof(c->sess));
     c->active = agent_run_register(c->sess);

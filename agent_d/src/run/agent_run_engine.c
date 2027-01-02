@@ -31,6 +31,7 @@
 
 #include <cjson/cJSON.h>
 
+#include <ctype.h>
 #include <string.h>
 
 /* ---- run_stream 事件信封推送（M1-1d 协议先行） ---- */
@@ -239,6 +240,17 @@ static void run_gen_id(char *out, size_t out_size, const char *pfx)
     uint64_t mix = (now ^ ((uint64_t)s << 17)) * 6364136223846793005ULL;
     snprintf(out, out_size, "%s_%016llx_%04x", pfx, (unsigned long long)(now ^ mix),
              s & 0xFFFFu);
+}
+
+bool agent_sess_ok(const char *id)
+{
+    if (!id || !id[0] || strlen(id) >= AGENT_RUN_SESSION_ID_LEN)
+        return false;
+    for (const unsigned char *p = (const unsigned char *)id; *p; ++p) {
+        if (!isalnum(*p) && *p != '_' && *p != '-' && *p != '.' && *p != ':')
+            return false;
+    }
+    return true;
 }
 
 void agent_run_gen_session_id(char *out, size_t out_size)

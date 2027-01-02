@@ -100,6 +100,7 @@ typedef struct agent_run_session_s {
 
 /** @brief 查询会话是否已被取消。 */
 bool agent_run_is_cancelled(const agent_run_session_t *s);
+bool agent_sess_ok(const char *id);
 
 /** @brief 读取取消追溯信息（未取消时 by 为空、ts 为 0）。 */
 void run_cancel_meta(const agent_run_session_t *s, const char **by, uint64_t *ts_ms);
