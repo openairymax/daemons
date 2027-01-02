@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "airy_memory.h"
+#include "atomic_compat.h"
 #include "error.h"
 #include "io.h"
 #include "platform_paths.h"
@@ -26,7 +27,7 @@ char *job_dup(const char *s)
 
 void job_release(struct job_entry *e)
 {
-    if (!e || __atomic_sub_fetch(&e->refs, 1, __ATOMIC_ACQ_REL) > 0)
+    if (!e || atomic_fetch_sub(&e->refs, 1) != 1)
         return;
     AIRY_FREE(e->info.output);
     AIRY_FREE(e->info.error);
