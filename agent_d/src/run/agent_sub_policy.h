@@ -85,6 +85,7 @@ const char *sub_schema(void);
 
 /** @brief 子任务提示词前缀（策略面文案，机制件只做拼接）。 */
 const char *sub_lead(void);
+uint64_t sub_budget_cap(uint64_t asked, uint64_t cap);
 
 #ifdef __cplusplus
 }

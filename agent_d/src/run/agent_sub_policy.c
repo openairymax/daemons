@@ -8,6 +8,7 @@
 
 #include "agent_sub_policy.h"
 
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -119,6 +120,25 @@ const char *sub_schema(void)
            "\"context\":{\"type\":\"string\",\"description\":\"子任务所需的全部背景；子代理看不到父会话历史\"},"
            "\"budget\":{\"type\":\"integer\",\"description\":\"子任务 token 上限，缺省取父预算的三分之一\"}},"
            "\"required\":[\"goal\"]}";
+}
+
+uint64_t sub_budget_cap(uint64_t asked, uint64_t cap)
+{
+    uint64_t share;
+
+    if (asked) {
+        if (cap && asked > cap)
+            return cap;
+        return asked;
+    }
+    if (!cap)
+        return AGENT_SUB_BUDGET_MIN;
+    share = cap / AGENT_SUB_BUDGET_DIV;
+    if (share < AGENT_SUB_BUDGET_MIN)
+        share = AGENT_SUB_BUDGET_MIN;
+    if (share > cap)
+        share = cap;
+    return share;
 }
 
 const char *sub_lead(void)

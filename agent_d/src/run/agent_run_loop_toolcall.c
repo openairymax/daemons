@@ -172,7 +172,7 @@ static int run_tc_sub(loop_ctx_t *r, run_tc_t *c)
     q.sess_id = r->sess;
     q.agent_id = r->args->agent_id;
     q.audit_id = r->args->audit_id;
-    q.token_cap = tokens_resolve(r->args->token_budget);
+    q.token_cap = run_sub_cap(r);
     q.allow_dangerous = r->args->allow_dangerous;
 
     rc = sub_task_run(&q, &o);

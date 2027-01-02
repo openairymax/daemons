@@ -129,13 +129,10 @@ static char *sub_prompt(const char *goal, const char *context)
 static uint64_t sub_budget(const cJSON *args, uint64_t cap)
 {
     const cJSON *b = cJSON_GetObjectItem(args, "budget");
-    uint64_t share;
+    uint64_t asked = 0;
     if (cJSON_IsNumber(b) && b->valuedouble > 0.0 && b->valuedouble < 1e18)
-        return (uint64_t)b->valuedouble;
-    if (cap == 0)
-        return AGENT_SUB_BUDGET_MIN;
-    share = cap / AGENT_SUB_BUDGET_DIV;
-    return share < AGENT_SUB_BUDGET_MIN ? AGENT_SUB_BUDGET_MIN : share;
+        asked = (uint64_t)b->valuedouble;
+    return sub_budget_cap(asked, cap);
 }
 
 static const char *sub_stop_of(int rc, const agent_run_loop_result_t *res)

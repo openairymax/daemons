@@ -95,6 +95,16 @@ typedef struct loop_ctx_s {
     uint64_t resume_tokens; /* 续跑令牌携带的已用 token */
 } loop_ctx_t;
 
+static inline uint64_t run_sub_cap(const loop_ctx_t *r)
+{
+    uint64_t cap = tokens_resolve(r->args->token_budget);
+    if (!cap)
+        return 0;
+    if (!r->out || r->out->tokens >= cap)
+        return 1;
+    return cap - r->out->tokens;
+}
+
 /* 单次工具调用的中间态：让「解析 / 拒绝 / 执行 / 记账 / 落盘」各自成函数，
  * 避免单函数承担全部分支（R18 复杂度压降）。 */
 typedef struct {

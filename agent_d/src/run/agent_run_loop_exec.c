@@ -241,7 +241,7 @@ static void run_par_fill(loop_ctx_t *r, run_par_job_t *j, const agent_run_event_
     j->q.sess_id = r->sess;
     j->q.agent_id = r->args->agent_id;
     j->q.audit_id = r->args->audit_id;
-    j->q.token_cap = tokens_resolve(r->args->token_budget);
+    j->q.token_cap = run_sub_cap(r);
     j->q.allow_dangerous = r->args->allow_dangerous;
     j->depth_base = sub_depth();
 }
