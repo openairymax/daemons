@@ -8,6 +8,7 @@
 
 #include "approval/tool_interactive_approval.h"
 #include "airy_memory.h"
+#include "platform_misc.h"
 #include "platform_time.h"
 
 #include <assert.h>
