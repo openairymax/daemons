@@ -22,7 +22,7 @@ int toolrpc_gw_ok(const cJSON *params)
     if (!cJSON_IsObject(params))
         return 0;
     it = cJSON_GetObjectItemCaseSensitive(params, GW_TOK_FIELD);
-    return (cJSON_IsString(it) && daemon_gw_tok_ok(it->valuestring)) ? 1 : 0;
+    return (cJSON_IsString(it) && rpc_gw_ok(it->valuestring)) ? 1 : 0;
 }
 
 const char *toolrpc_subject(const cJSON *params, const char *agent_id)
