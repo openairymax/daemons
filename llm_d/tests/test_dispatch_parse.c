@@ -369,6 +369,37 @@ static void test_tool_content_null(void)
     env_stable_reset();
 }
 
+static void test_over_cap_trimmed(void)
+{
+    llm_request_config_t cfg;
+    int rc;
+
+    env_stable_reset();
+    cJSON *params = cJSON_CreateObject();
+    (void)cJSON_AddStringToObject(params, "model", "m1");
+    cJSON *msgs = cJSON_AddArrayToObject(params, "messages");
+    for (int i = 0; i < MAX_MESSAGES_PER_REQUEST + 2; ++i) {
+        cJSON *m = cJSON_CreateObject();
+        cJSON_AddStringToObject(m, "role", "user");
+        char txt[16];
+        snprintf(txt, sizeof(txt), "msg-%d", i);
+        cJSON_AddStringToObject(m, "content", txt);
+        cJSON_AddItemToArray(msgs, m);
+    }
+    request_context_t *ctx = request_context_create();
+    memset(&cfg, 0, sizeof(cfg));
+    rc = (ctx && params && msgs) ? parse_params(params, ctx, &cfg, 0) : -1;
+    check_int("trim.pre_rc", rc, 0);
+    if (ctx) {
+        check_true("trim.pre_fits", ctx->message_count <= MAX_MESSAGES_PER_REQUEST);
+        const char *first = ctx->message_count > 1 ? ctx->messages[1].content : NULL;
+        check_true("trim.pre_oldest_dropped", first && strcmp(first, "msg-0") != 0);
+        ctx_done(ctx, &cfg);
+    }
+    cJSON_Delete(params);
+    env_stable_reset();
+}
+
 /* 满载守恒：上限条原始消息在任一注入模式下都无处安放时间上下文，
  * 必须整请求拒绝并给出具体原因，不得静默丢弃时间感知。 */
 static void test_overflow_rejected(void)
@@ -385,7 +416,7 @@ static void test_overflow_rejected(void)
         cJSON *msgs = cJSON_AddArrayToObject(params, "messages");
         for (int i = 0; i < MAX_MESSAGES_PER_REQUEST; ++i) {
             cJSON *m = cJSON_CreateObject();
-            cJSON_AddStringToObject(m, "role", "user");
+            cJSON_AddStringToObject(m, "role", "system");
             cJSON_AddStringToObject(m, "content", "x");
             cJSON_AddItemToArray(msgs, m);
         }
@@ -473,6 +504,7 @@ int main(void)
     test_thinking_roundtrip();
     test_tool_content_null();
     test_overflow_rejected();
+    test_over_cap_trimmed();
     test_stream_flag_scope();
     test_cacheable_flag();
 

@@ -305,15 +305,42 @@ static int fill_msgs(req_env_t *r, cJSON *messages, size_t count)
     return 0;
 }
 
-/* messages 参数：必须是非空数组且不超过每请求上限。 */
+/* 先按槽位预算裁掉最旧的非 system 历史，再装入定长数组；时间上下文仍须
+ * 保留一个槽位，全部为 system 且超限时返回带当前条数与需裁剪量的诊断。 */
+static int trim_pre(cJSON *messages, size_t max)
+{
+    size_t count = (size_t)cJSON_GetArraySize(messages);
+    while (count > max) {
+        size_t i = 0;
+        for (; i < count; ++i) {
+            cJSON *m = cJSON_GetArrayItem(messages, (int)i);
+            const char *role = cJSON_GetStringValue(cJSON_GetObjectItem(m, "role"));
+            if (!role || strcmp(role, "system") != 0)
+                break;
+        }
+        if (i >= count)
+            return -1;
+        cJSON_DeleteItemFromArray(messages, (int)i);
+        --count;
+    }
+    return 0;
+}
+
+/* messages 参数：裁剪后非空且不超过每请求上限（含时间上下文槽位）。 */
 static int parse_messages(req_env_t *r, cJSON *params)
 {
     cJSON *messages = cJSON_GetObjectItem(params, "messages");
     size_t count = cJSON_IsArray(messages) ? (size_t)cJSON_GetArraySize(messages) : 0;
+    size_t max = MAX_MESSAGES_PER_REQUEST - (msg_has_time(messages) ? 0 : 1);
     if (count == 0)
         return msg_fail(r, 0, AIRY_ERR_INVALID_PARAM, "messages must be a non-empty array");
-    if (count > MAX_MESSAGES_PER_REQUEST)
-        return msg_fail(r, 0, AIRY_ERR_OVERFLOW, "too many messages");
+    if (count > max && trim_pre(messages, max) != 0) {
+        char why[128];
+        snprintf(why, sizeof(why), "too many messages: have %zu, need trim %zu",
+                 count, count - max);
+        return msg_fail(r, 0, AIRY_ERR_OVERFLOW, why);
+    }
+    count = (size_t)cJSON_GetArraySize(messages);
     return fill_msgs(r, messages, count);
 }
 
