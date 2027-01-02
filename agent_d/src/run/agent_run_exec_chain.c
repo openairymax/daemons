@@ -149,7 +149,9 @@ static void run_review(run_ctx_t *c, bool advisory)
         return;
     AIRY_FREE(c->reason);
     c->reason = rv.reason[0] ? AIRY_STRDUP(rv.reason) : NULL;
-    c->rc = AGENT_RUN_RC_UNMET;
+    /* chat 轮复核仅作质量提示：正文已交付，不把 REJECT 降为 UNMET 失败。 */
+    if (!advisory)
+        c->rc = AGENT_RUN_RC_UNMET;
 }
 
 /* 判据来源二选一：请求自带优先；task 模式缺失时由计划节点 postcondition
