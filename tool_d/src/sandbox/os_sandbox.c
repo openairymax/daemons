@@ -126,7 +126,7 @@ static const char *const k_strict_ro_paths[] = {
     "/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32", "/libx32", "/etc", "/opt", "/dev", NULL,
 };
 
-static int osb_workspace_ok(const char *path)
+static int osb_ws_ok(const char *path)
 {
 #if defined(_WIN32)
     DWORD attr = GetFileAttributesA(path);
@@ -153,7 +153,7 @@ int os_sandbox_plan(const os_sandbox_cfg_t *cfg, os_sandbox_plan_t *plan)
     }
     if (cfg->workspace[0] == '\0' ||
         os_fs_realpath(cfg->workspace, plan->workspace, sizeof(plan->workspace)) != 0 ||
-        osb_workspace_ok(plan->workspace) != 0) {
+        osb_ws_ok(plan->workspace) != 0) {
         SVC_LOG_ERROR("os_sandbox: workspace unavailable — refusing unsandboxed run");
         return AIRY_ERR_SANDBOX_UNAVAILABLE;
     }
