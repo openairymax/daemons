@@ -339,16 +339,26 @@ static void capture_drain(int rfd, char **buf, size_t *cap, size_t *len, int *tr
 
 /* Resolve the exit code and append the timeout/truncation notices. */
 static void capture_finish(int timed_out, int canceled, int exited, int wstatus, int truncated,
-                           char *buf, size_t cap, size_t *len, int *exit_code)
+                           uint32_t timeout_ms, char *buf, size_t cap, size_t *len,
+                           int *exit_code)
 {
     if (canceled) {
         builtin_buf_mark(buf, cap, len, "\n[command cancelled]");
         *exit_code = BUILTIN_RC_CANCELED;
     } else if (timed_out) {
-        builtin_buf_mark(buf, cap, len, "\n[command timed out after 60s]");
+        char mark[64];
+        snprintf(mark, sizeof(mark), "\n[command timed out after %ums]", (unsigned)timeout_ms);
+        builtin_buf_mark(buf, cap, len, mark);
         *exit_code = -1;
     } else if (exited) {
-#ifdef WIFEXITED
+#ifdef WIFSIGNALED
+        if (WIFSIGNALED(wstatus))
+            *exit_code = 128 + WTERMSIG(wstatus);
+        else if (WIFEXITED(wstatus))
+            *exit_code = WEXITSTATUS(wstatus);
+        else
+            *exit_code = -1;
+#elif defined(WIFEXITED)
         *exit_code = WIFEXITED(wstatus) ? WEXITSTATUS(wstatus) : -1;
 #else
         *exit_code = wstatus;
@@ -405,7 +415,8 @@ int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char 
     capture_drain(outfd[0], &buf, &cap, &len, &truncated);
     close(outfd[0]);
 
-    capture_finish(timed_out, canceled, exited, wstatus, truncated, buf, cap, &len, exit_code);
+    capture_finish(timed_out, canceled, exited, wstatus, truncated, timeout_ms, buf, cap, &len,
+                   exit_code);
     if (out_truncated)
         *out_truncated = truncated;
     if (out_timed_out)

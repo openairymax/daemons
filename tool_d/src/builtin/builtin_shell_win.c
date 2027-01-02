@@ -115,11 +115,13 @@ static int sh_pump(sh_win_t *w)
 }
 
 /* 交回捕获输出并标注超时/截断。 */
-static void sh_out(sh_win_t *w, int timed_out, int proc_exit, char **out, int *exit_code,
-                   int *out_truncated)
+static void sh_out(sh_win_t *w, int timed_out, int proc_exit, uint32_t timeout_ms, char **out,
+                   int *exit_code, int *out_truncated)
 {
     if (timed_out) {
-        builtin_buf_mark(w->buf, w->cap, &w->len, "\n[command timed out after 60s]");
+        char mark[64];
+        snprintf(mark, sizeof(mark), "\n[command timed out after %ums]", (unsigned)timeout_ms);
+        builtin_buf_mark(w->buf, w->cap, &w->len, mark);
         *exit_code = -1;
     } else {
         *exit_code = proc_exit;
@@ -202,7 +204,7 @@ int builtin_shell_run(const char *cmd, const char *cwd, char **out, int *exit_co
     /* 作业关闭即回收仍存活的后代（KILL_ON_JOB_CLOSE）。 */
     osb_job_close(job);
 
-    sh_out(&w, timed_out, proc_exit, out, exit_code, out_truncated);
+    sh_out(&w, timed_out, proc_exit, timeout_ms, out, exit_code, out_truncated);
     if (out_timed_out)
         *out_timed_out = timed_out;
     return 0;

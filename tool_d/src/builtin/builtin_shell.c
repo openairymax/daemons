@@ -66,10 +66,21 @@ int builtin_buf_push(char **buf, size_t *cap, size_t *len, const char *chunk, si
 
 void builtin_buf_mark(char *buf, size_t cap, size_t *len, const char *mark)
 {
-    builtin_append_trunc_mark(buf, cap, *len, mark);
-    *len += strlen(mark);
-    if (*len >= cap)
+    if (!buf || !len || !mark || cap == 0)
+        return;
+    if (*len >= cap) {
         *len = cap - 1;
+        buf[*len] = '\0';
+        return;
+    }
+    size_t room = cap - 1 - *len;
+    if (room == 0)
+        return;
+    size_t mlen = strlen(mark);
+    size_t n = mlen < room ? mlen : room;
+    if (n > 0)
+        AIRY_MEMCPY(buf + *len, mark, n);
+    *len += n;
     buf[*len] = '\0';
 }
 

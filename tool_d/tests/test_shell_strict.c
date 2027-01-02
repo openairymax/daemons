@@ -17,6 +17,7 @@
 #include "error_codes.h"
 
 #include <assert.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -210,6 +211,38 @@ static int busy_child(void *ctx)
     return 0;
 }
 
+static int sig_child(void *ctx)
+{
+    (void)ctx;
+    raise(SIGTERM);
+    return 0;
+}
+
+static int slow_child(void *ctx)
+{
+    (void)ctx;
+    airy_sleep_ms(1000);
+    return 0;
+}
+
+static void test_capture_finish_codes(void)
+{
+#ifndef _WIN32
+    char *out = NULL;
+    int rc = 0, trunc = 0, timed = 0;
+    assert(builtin_proc_capture(sig_child, NULL, NULL, 0, 1000, &out, &rc, &trunc, &timed) == 0);
+    assert(rc == 128 + SIGTERM);
+    assert(timed == 0);
+    AIRY_FREE(out);
+
+    out = NULL;
+    assert(builtin_proc_capture(slow_child, NULL, NULL, 0, 120, &out, &rc, &trunc, &timed) == 0);
+    assert(timed == 1);
+    assert(out && strstr(out, "after 120ms"));
+    AIRY_FREE(out);
+#endif
+}
+
 static void test_git_args_blocked(void)
 {
 #ifndef _WIN32
@@ -255,6 +288,7 @@ int main(void)
     test_strict_on();
     test_cwd_validation();
 #ifndef _WIN32
+    test_capture_finish_codes();
     test_git_args_blocked();
     test_stdin_pipe_multiplex();
 #endif
