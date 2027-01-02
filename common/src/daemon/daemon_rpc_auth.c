@@ -121,6 +121,8 @@ int rpc_gw_cap_ok(const char *tok, const char *cap)
     size_t n;
     size_t payload_len;
     const char *sep;
+    const char *end;
+    size_t cap_len;
     uint64_t ts = 0;
 
     if (!gw_cap_valid(cap) || !tok || strncmp(tok, GW_TOK_PREFIX, GW_TOK_PREFIX_LEN) != 0)
@@ -140,6 +142,83 @@ int rpc_gw_cap_ok(const char *tok, const char *cap)
         return 0;
     if (!gw_tok_fresh(ts))
         return 0;
-    return (size_t)(payload_len - (size_t)(sep - tok) - 1) == strlen(cap) &&
-           memcmp(sep + 1, cap, strlen(cap)) == 0;
+    end = memchr(sep + 1, GW_CAP_SEP, payload_len - (size_t)(sep - tok) - 1);
+    cap_len = (size_t)((end ? end : tok + payload_len) - (sep + 1));
+    return cap_len == strlen(cap) && memcmp(sep + 1, cap, cap_len) == 0;
+}
+
+int rpc_gw_tok_ok(const char *tok)
+{
+    size_t n;
+    size_t payload_len;
+    const char *sep;
+    uint64_t ts = 0;
+
+    if (!tok || strncmp(tok, GW_TOK_PREFIX, GW_TOK_PREFIX_LEN) != 0)
+        return 0;
+    n = strlen(tok);
+    if (n <= GW_TOK_PREFIX_LEN + AIRY_TOK_MAC_B64)
+        return 0;
+    payload_len = n - AIRY_TOK_MAC_B64;
+    sep = memchr(tok + GW_TOK_PREFIX_LEN, GW_CAP_SEP, payload_len - GW_TOK_PREFIX_LEN);
+    if (!sep || sep == tok + GW_TOK_PREFIX_LEN)
+        return 0;
+    if (!gw_tok_ts(tok + GW_TOK_PREFIX_LEN,
+                   (size_t)(sep - (tok + GW_TOK_PREFIX_LEN)), &ts))
+        return 0;
+    airy_call_once(&g_key_once, rpc_auth_init);
+    if (airy_tok_verify(g_key, tok) != 0)
+        return 0;
+    return gw_tok_fresh(ts);
+}
+
+#define GW_WHO_MAX 48
+
+static int gw_who_valid(const char *who, size_t n)
+{
+    if (n == 0 || n > GW_WHO_MAX)
+        return 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)who[i];
+        if (c <= 0x20 || c > 0x7e || c == GW_CAP_SEP)
+            return 0;
+    }
+    return 1;
+}
+
+char *rpc_gw_make_who(const char *who, const char *cap)
+{
+    char payload[160];
+
+    if (!gw_cap_valid(cap) || !gw_who_valid(who, who ? strlen(who) : 0))
+        return NULL;
+    airy_call_once(&g_key_once, rpc_auth_init);
+    snprintf(payload, sizeof(payload), GW_TOK_PREFIX "%llx" "%c" "%s" "%c" "%s",
+             (unsigned long long)airy_time_wall_ms(), GW_CAP_SEP, cap, GW_CAP_SEP, who);
+    return airy_tok_sign(g_key, payload);
+}
+
+const char *rpc_gw_who(const char *tok)
+{
+    size_t n;
+    size_t payload_len;
+    const char *sep;
+    const char *who;
+    size_t who_len;
+
+    if (!rpc_gw_tok_ok(tok))
+        return NULL;
+    n = strlen(tok);
+    payload_len = n - AIRY_TOK_MAC_B64;
+    sep = memchr(tok + GW_TOK_PREFIX_LEN, GW_CAP_SEP, payload_len - GW_TOK_PREFIX_LEN);
+    if (!sep)
+        return NULL;
+    who = memchr(sep + 1, GW_CAP_SEP, payload_len - (size_t)(sep - tok) - 1);
+    if (!who)
+        return NULL;
+    who++;
+    who_len = payload_len - (size_t)(who - tok);
+    if (!gw_who_valid(who, who_len))
+        return NULL;
+    return who;
 }

@@ -30,6 +30,15 @@ char *rpc_gw_make_cap(const char *cap);
 /* 校验能力凭据：签名有效、时间戳未超窗且能力位与 cap 完全一致返回 1。 */
 int rpc_gw_cap_ok(const char *tok, const char *cap);
 
+/* 校验凭据的签发与时效（不限定能力位）：合法且未超窗返回 1，否则 0。 */
+int rpc_gw_tok_ok(const char *tok);
+
+/* 签发携带调用主体与能力位的凭据：who 不可为空且不含分隔/空白，cap 同能力位约束。 */
+char *rpc_gw_make_who(const char *who, const char *cap);
+
+/* 从有效凭据提取签发主体（指向 tok 内部，无主体或凭据非法返回 NULL）。 */
+const char *rpc_gw_who(const char *tok);
+
 #ifdef __cplusplus
 }
 #endif
