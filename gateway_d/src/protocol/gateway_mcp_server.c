@@ -136,7 +136,7 @@ int gw_mcp_server_register_tool(gw_mcp_server_t *server, const char *name, const
     return 0;
 }
 
-int gw_mcp_server_register_prompt(gw_mcp_server_t *server, const char *name,
+int gw_prompt_add(gw_mcp_server_t *server, const char *name,
                                   const char *description)
 {
     if (!server || !name || !name[0])

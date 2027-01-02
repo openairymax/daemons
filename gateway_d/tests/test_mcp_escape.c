@@ -94,8 +94,8 @@ int main(void)
     AIRY_FREE(resp);
 
     /* 3. prompts/list 必须按注册表返回模板，且空描述不产生非法 JSON。 */
-    assert(gw_mcp_server_register_prompt(server, "review", "code review prompt") == 0);
-    assert(gw_mcp_server_register_prompt(server, "empty", NULL) == 0);
+    assert(gw_prompt_add(server, "review", "code review prompt") == 0);
+    assert(gw_prompt_add(server, "empty", NULL) == 0);
     int rc3 = -1;
     resp = call(handler, data, "prompts/list",
                 "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"prompts/list\",\"params\":{}}", &rc3);

@@ -50,7 +50,7 @@ int gw_mcp_server_shutdown(gw_mcp_server_t *server);
 int gw_mcp_server_register_tool(gw_mcp_server_t *server, const char *name, const char *description,
                                 const char *input_schema_json, gw_mcp_tool_exec_fn exec_fn,
                                 void *user_data);
-int gw_mcp_server_register_prompt(gw_mcp_server_t *server, const char *name,
+int gw_prompt_add(gw_mcp_server_t *server, const char *name,
                                   const char *description);
 
 gw_proto_request_handler_t gw_mcp_server_get_handler(gw_mcp_server_t *server);
