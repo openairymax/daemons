@@ -41,7 +41,7 @@ static int str_is(const cJSON *node, const char *want)
 
 static void t_full_turn(void)
 {
-    cJSON *turn = agent_turn_rec("sess_ab12", "你好", "在的");
+    cJSON *turn = agent_turn_rec("sess_ab12", "你好", "在的", false);
     const cJSON *user, *reply;
 
     CHECK(turn && cJSON_GetArraySize(turn) == 2, "two records");
@@ -59,26 +59,38 @@ static void t_full_turn(void)
 
 static void t_edges(void)
 {
-    cJSON *turn = agent_turn_rec("sess_1", "only", "");
+    cJSON *turn = agent_turn_rec("sess_1", "only", "", false);
     CHECK(turn && cJSON_GetArraySize(turn) == 1, "empty reply drops record");
     cJSON_Delete(turn);
 
-    turn = agent_turn_rec("sess_1", "only", NULL);
+    turn = agent_turn_rec("sess_1", "only", NULL, false);
     CHECK(turn && cJSON_GetArraySize(turn) == 1, "null reply drops record");
     cJSON_Delete(turn);
 
-    CHECK(agent_turn_rec("sess_1", "", "x") == NULL, "empty user rejected");
-    CHECK(agent_turn_rec("sess_1", NULL, "x") == NULL, "null user rejected");
+    CHECK(agent_turn_rec("sess_1", "", "x", false) == NULL, "empty user rejected");
+    CHECK(agent_turn_rec("sess_1", NULL, "x", false) == NULL, "null user rejected");
 
-    turn = agent_turn_rec(NULL, "hi", "yo");
+    turn = agent_turn_rec(NULL, "hi", "yo", false);
     CHECK(turn && str_is(meta_of(cJSON_GetArrayItem(turn, 0), "conv"), ""),
           "null conv degrades to empty");
+    cJSON_Delete(turn);
+}
+
+static void t_incomplete(void)
+{
+    cJSON *turn = agent_turn_rec("sess_1", "goal", "partial", true);
+    const cJSON *u = turn ? cJSON_GetArrayItem(turn, 0) : NULL;
+    const cJSON *a = turn ? cJSON_GetArrayItem(turn, 1) : NULL;
+    CHECK(cJSON_IsTrue(meta_of(u, "incomplete")) == 1, "incomplete marked on user");
+    CHECK(cJSON_IsTrue(meta_of(a, "incomplete")) == 1, "incomplete marked on assistant");
+    CHECK(str_is(meta_of(u, "weight"), "low"), "incomplete low weight");
     cJSON_Delete(turn);
 }
 
 int main(void)
 {
     t_full_turn();
+    t_incomplete();
     t_edges();
     if (g_fail) {
         printf("FAILED %d\n", g_fail);

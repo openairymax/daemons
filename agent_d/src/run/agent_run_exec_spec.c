@@ -154,9 +154,9 @@ bool slots_degraded(void)
 /* 会话持久化：成功后把本轮问答写入 mem_d（best effort），记录树由本函数释放；
  * 写失败只降级为日志，不回滚已完成的一轮。 */
 void agent_persist(const char *session_id, const char *source, const char *user_prompt,
-                   const char *assistant_text)
+                   const char *assistant_text, bool incomplete)
 {
-    cJSON *turn = agent_turn_rec(session_id, user_prompt, assistant_text);
+    cJSON *turn = agent_turn_rec(session_id, user_prompt, assistant_text, incomplete);
     int n = turn ? cJSON_GetArraySize(turn) : 0;
 
     /* 客户端来源（cli/tui）写入 metadata.source：CLI 恢复会话按 source

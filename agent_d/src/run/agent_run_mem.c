@@ -100,11 +100,21 @@ static void mem_take(mem_ctx_t *m, const cJSON *item)
 {
     const char *id = cJSON_GetStringValue(cJSON_GetObjectItem((cJSON *)item, "record_id"));
     const char *text = cJSON_GetStringValue(cJSON_GetObjectItem((cJSON *)item, "data"));
+    bool incomplete = false;
+    const char *metas = cJSON_GetStringValue(cJSON_GetObjectItem((cJSON *)item, "metadata"));
 
     if (!text || !text[0] || mem_seen(m, id))
         return;
+    if (metas && strstr(metas, "\"incomplete\":true"))
+        incomplete = true;
     mem_remember(m, id);
-    mem_add(m, text);
+    if (incomplete) {
+        char marked[RUN_MEM_ITEM + 32];
+        snprintf(marked, sizeof(marked), "[未完成] %s", text);
+        mem_add(m, marked);
+    } else {
+        mem_add(m, text);
+    }
 }
 
 static void mem_take_recent(mem_ctx_t *m, const char *sess)

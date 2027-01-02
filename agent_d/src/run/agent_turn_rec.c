@@ -8,7 +8,8 @@
 
 #include "agent_turn_rec.h"
 
-static void rec_add(cJSON *arr, const char *conv, const char *role, const char *text)
+static void rec_add(cJSON *arr, const char *conv, const char *role, const char *text,
+                    bool incomplete)
 {
     cJSON *params = cJSON_CreateObject();
     cJSON *meta = cJSON_CreateObject();
@@ -22,11 +23,16 @@ static void rec_add(cJSON *arr, const char *conv, const char *role, const char *
     cJSON_AddStringToObject(meta, "conv", conv ? conv : "");
     cJSON_AddStringToObject(meta, "session_id", conv ? conv : "");
     cJSON_AddStringToObject(meta, "role", role);
+    if (incomplete) {
+        cJSON_AddBoolToObject(meta, "incomplete", 1);
+        cJSON_AddStringToObject(meta, "weight", "low");
+    }
     cJSON_AddItemToObject(params, "metadata", meta);
     cJSON_AddItemToArray(arr, params);
 }
 
-cJSON *agent_turn_rec(const char *conv, const char *user, const char *reply)
+cJSON *agent_turn_rec(const char *conv, const char *user, const char *reply,
+                      bool incomplete)
 {
     if (!user || !*user)
         return NULL;
@@ -35,8 +41,8 @@ cJSON *agent_turn_rec(const char *conv, const char *user, const char *reply)
 
     if (!arr)
         return NULL;
-    rec_add(arr, conv, "user", user);
+    rec_add(arr, conv, "user", user, incomplete);
     if (reply && *reply)
-        rec_add(arr, conv, "assistant", reply);
+        rec_add(arr, conv, "assistant", reply, incomplete);
     return arr;
 }

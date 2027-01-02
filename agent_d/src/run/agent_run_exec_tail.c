@@ -119,9 +119,10 @@ static cJSON *run_fill(run_ctx_t *c)
     }
     run_fill_meta(c, result);
     run_fill_trace(c, result);
-    if (c->rc == 0 && !c->gccp_round) {
+    if (!c->gccp_round && c->prompt && c->prompt[0]) {
         const char *src = (c->task && c->task->client) ? c->task->client : "";
-        agent_persist(c->sess, src, c->prompt, c->text ? c->text : "");
+        bool ok = c->rc == 0 && !c->cancelled;
+        agent_persist(c->sess, src, c->prompt, c->text ? c->text : "", !ok);
     }
     return result;
 }

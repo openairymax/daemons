@@ -33,7 +33,8 @@ extern "C" {
  * @return cJSON 数组（1~2 个对象，调用方 cJSON_Delete 整树）；失败或
  *         无用户输入时返回 NULL。
  */
-cJSON *agent_turn_rec(const char *conv, const char *user, const char *reply);
+cJSON *agent_turn_rec(const char *conv, const char *user, const char *reply,
+                      bool incomplete);
 
 #ifdef __cplusplus
 }

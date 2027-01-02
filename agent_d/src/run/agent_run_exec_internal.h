@@ -97,7 +97,7 @@ int agent_think(const char *session_id, const char *prompt, const char *gccp_ans
                 int gccp_confirmed, cJSON **out_think);
 bool slots_degraded(void);
 void agent_persist(const char *session_id, const char *source, const char *user_prompt,
-                   const char *assistant_text);
+                   const char *assistant_text, bool incomplete);
 cJSON *agent_spec_from_file(const char *path);
 int agent_path_res(const char *in, char *out, size_t cap);
 
