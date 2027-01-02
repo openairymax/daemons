@@ -23,6 +23,13 @@ char *rpc_gw_make(void);
 /* 校验凭据：签名有效、时间戳未超窗返回 1，否则 0。 */
 int rpc_gw_ok(const char *tok);
 
+/* 生成带能力位的 gateway 凭据（B5-06）：payload 为 `gw<hex_wall_ms>|<cap>`，
+ * cap 只允许可打印非空白字符且不含分隔符 '|'，最长 48 字节。 */
+char *rpc_gw_make_cap(const char *cap);
+
+/* 校验能力凭据：签名有效、时间戳未超窗且能力位与 cap 完全一致返回 1。 */
+int rpc_gw_cap_ok(const char *tok, const char *cap);
+
 #ifdef __cplusplus
 }
 #endif

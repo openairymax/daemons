@@ -60,11 +60,19 @@ static int gw_tok_ts(const char *digits, size_t n, uint64_t *out)
     return 1;
 }
 
+static int gw_tok_fresh(uint64_t ts)
+{
+    uint64_t now = airy_time_wall_ms();
+
+    if (ts > now + GW_TOK_SKEW_MS)
+        return 0;
+    return now - ts <= GW_TOK_TTL_MS;
+}
+
 int rpc_gw_ok(const char *tok)
 {
     size_t n;
     uint64_t ts = 0;
-    uint64_t now;
 
     if (!tok || strncmp(tok, GW_TOK_PREFIX, GW_TOK_PREFIX_LEN) != 0)
         return 0;
@@ -76,8 +84,62 @@ int rpc_gw_ok(const char *tok)
         return 0;
     if (!gw_tok_ts(tok + GW_TOK_PREFIX_LEN, n - GW_TOK_PREFIX_LEN - AIRY_TOK_MAC_B64, &ts))
         return 0;
-    now = airy_time_wall_ms();
-    if (ts > now + GW_TOK_SKEW_MS)
+    return gw_tok_fresh(ts);
+}
+
+#define GW_CAP_SEP '|'
+#define GW_CAP_MAX 48
+
+static int gw_cap_valid(const char *cap)
+{
+    size_t n = cap ? strlen(cap) : 0;
+
+    if (n == 0 || n > GW_CAP_MAX)
         return 0;
-    return now - ts <= GW_TOK_TTL_MS;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)cap[i];
+        if (c <= 0x20 || c > 0x7e || c == GW_CAP_SEP)
+            return 0;
+    }
+    return 1;
+}
+
+char *rpc_gw_make_cap(const char *cap)
+{
+    char payload[96];
+
+    if (!gw_cap_valid(cap))
+        return NULL;
+    airy_call_once(&g_key_once, rpc_auth_init);
+    snprintf(payload, sizeof(payload), GW_TOK_PREFIX "%llx" "%c" "%s",
+             (unsigned long long)airy_time_wall_ms(), GW_CAP_SEP, cap);
+    return airy_tok_sign(g_key, payload);
+}
+
+int rpc_gw_cap_ok(const char *tok, const char *cap)
+{
+    size_t n;
+    size_t payload_len;
+    const char *sep;
+    uint64_t ts = 0;
+
+    if (!gw_cap_valid(cap) || !tok || strncmp(tok, GW_TOK_PREFIX, GW_TOK_PREFIX_LEN) != 0)
+        return 0;
+    n = strlen(tok);
+    if (n <= GW_TOK_PREFIX_LEN + AIRY_TOK_MAC_B64)
+        return 0;
+    payload_len = n - AIRY_TOK_MAC_B64;
+    sep = memchr(tok + GW_TOK_PREFIX_LEN, GW_CAP_SEP, payload_len - GW_TOK_PREFIX_LEN);
+    if (!sep || sep == tok + GW_TOK_PREFIX_LEN)
+        return 0;
+    airy_call_once(&g_key_once, rpc_auth_init);
+    if (airy_tok_verify(g_key, tok) != 0)
+        return 0;
+    if (!gw_tok_ts(tok + GW_TOK_PREFIX_LEN,
+                   (size_t)(sep - (tok + GW_TOK_PREFIX_LEN)), &ts))
+        return 0;
+    if (!gw_tok_fresh(ts))
+        return 0;
+    return (size_t)(payload_len - (size_t)(sep - tok) - 1) == strlen(cap) &&
+           memcmp(sep + 1, cap, strlen(cap)) == 0;
 }
