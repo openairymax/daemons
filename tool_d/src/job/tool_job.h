@@ -37,6 +37,7 @@ typedef enum {
     TOOL_JOB_FAILED,
     TOOL_JOB_CANCELLED,
     TOOL_JOB_TIMED_OUT,
+    TOOL_JOB_CANCELLING,
 } tool_job_state_t;
 
 /** @brief 作业快照（poll 返回；output/error 由调用方 tooljob_rel 释放）。 */

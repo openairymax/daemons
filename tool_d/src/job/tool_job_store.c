@@ -26,7 +26,7 @@ char *job_dup(const char *s)
 
 void job_release(struct job_entry *e)
 {
-    if (!e)
+    if (!e || __atomic_sub_fetch(&e->refs, 1, __ATOMIC_ACQ_REL) > 0)
         return;
     AIRY_FREE(e->info.output);
     AIRY_FREE(e->info.error);
@@ -47,6 +47,7 @@ struct job_entry *job_slot(tooljob_t *j)
                 AIRY_FREE(e);
                 return NULL;
             }
+            e->refs = 1;
             return j->slots[i] = e;
         }
     }
@@ -89,7 +90,7 @@ static int job_state_parse(const char *name, tool_job_state_t *out)
 {
     if (!name)
         return AIRY_ERR_INVALID_PARAM;
-    for (int s = TOOL_JOB_RUNNING; s <= TOOL_JOB_TIMED_OUT; s++) {
+    for (int s = TOOL_JOB_RUNNING; s <= TOOL_JOB_CANCELLING; s++) {
         if (strcmp(tooljob_state((tool_job_state_t)s), name) == 0) {
             *out = (tool_job_state_t)s;
             return 0;
@@ -152,7 +153,8 @@ int job_evict(tooljob_t *j)
 
     for (int i = 0; i < TOOL_JOB_SLOTS; i++) {
         struct job_entry *e = j->slots[i];
-        if (!e || e->info.state == TOOL_JOB_RUNNING)
+        if (!e || e->info.state == TOOL_JOB_RUNNING ||
+            e->info.state == TOOL_JOB_CANCELLING || e->refs > 1)
             continue;
         if (!old || e->info.finished_ms < old->info.finished_ms)
             old = e;
@@ -200,7 +202,7 @@ void job_load(tooljob_t *j)
             continue;
         }
         AIRY_FREE(text);
-        if (info.state == TOOL_JOB_RUNNING) {
+        if (info.state == TOOL_JOB_RUNNING || info.state == TOOL_JOB_CANCELLING) {
             info.state = TOOL_JOB_FAILED;
             info.err_code = AIRY_ERR_STATE_ERROR;
             info.finished_ms = airy_time_wall_ms();
@@ -244,6 +246,8 @@ const char *tooljob_state(tool_job_state_t state)
         return "cancelled";
     case TOOL_JOB_TIMED_OUT:
         return "timed_out";
+    case TOOL_JOB_CANCELLING:
+        return "cancelling";
     default:
         return "unknown";
     }

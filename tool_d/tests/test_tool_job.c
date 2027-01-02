@@ -111,17 +111,45 @@ static void test_cancel(void)
 
     tool_job_info_t info;
     assert(tooljob_poll(jobs, id, &info) == 0);
-    assert(info.state == TOOL_JOB_CANCELLED);
+    assert(info.state == TOOL_JOB_CANCELLING);
     assert(info.output == NULL);
     tooljob_rel(&info);
 
-    /* 协作取消：执行线程收尾后不得把结果写回终态。 */
-    usleep(400 * 1000);
+    /* 协作取消：执行线程收尾后由 job_fill 落终态，不把结果写回。 */
+    wait_state(jobs, id, TOOL_JOB_CANCELLED);
     assert(tooljob_poll(jobs, id, &info) == 0);
     assert(info.state == TOOL_JOB_CANCELLED);
     assert(info.output == NULL);
     tooljob_rel(&info);
     assert(tooljob_cancel(jobs, id) == AIRY_ERR_STATE_ERROR);
+    tooljob_free(jobs);
+    airy_io_remove_dir_recursive(dir);
+}
+
+static void test_cancel_eviction(void)
+{
+    char dir[128];
+    char id[TOOL_JOB_ID_MAX];
+    tool_job_info_t info;
+
+    job_dir(dir, sizeof(dir), "cancel-evict");
+    tooljob_t *jobs = tooljob_new(dir, fake_run, NULL);
+    tool_execute_request_t req = {0};
+    req.tool_id = "fake";
+    req.params_json = "{}";
+    g_delay_ms = 150;
+    assert(tooljob_submit(jobs, &req, 60, id, sizeof(id)) == 0);
+    assert(tooljob_cancel(jobs, id) == 0);
+    g_delay_ms = 0;
+    for (int i = 0; i < 200; ++i) {
+        char other[TOOL_JOB_ID_MAX];
+        assert(tooljob_submit(jobs, &req, 60, other, sizeof(other)) == 0);
+        wait_state(jobs, other, TOOL_JOB_DONE);
+    }
+    /* 淘汰绝不能释放仍被 worker 持有的取消中条目；后续查询不存在亦可。 */
+    if (tooljob_poll(jobs, id, &info) == 0)
+        tooljob_rel(&info);
+    usleep(200 * 1000);
     tooljob_free(jobs);
     airy_io_remove_dir_recursive(dir);
 }
@@ -358,6 +386,7 @@ int main(void)
 {
     test_submit_poll();
     test_cancel();
+    test_cancel_eviction();
     test_persist();
     test_errors();
     test_audit_record();

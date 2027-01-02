@@ -62,7 +62,12 @@ static tool_job_state_t job_state_for(const tool_result_t *res)
 static void job_fill(tooljob_t *j, struct job_entry *e, int rc, tool_result_t *res)
 {
     if (e->cancel) {
+        e->info.finished_ms = airy_time_wall_ms();
+        e->info.state = TOOL_JOB_CANCELLED;
+        e->info.err_code = AIRY_ERR_CANCELED;
+        e->info.error = job_dup("job cancelled by client");
         e->thread_done = 1;
+        job_save(j, &e->info);
         return;
     }
     e->info.finished_ms = airy_time_wall_ms();
@@ -109,6 +114,7 @@ static void *job_worker(void *arg)
     job_fill(j, e, rc, res);
     airy_mtx_unlock(&j->lock);
     tool_result_free(res);
+    job_release(e);
     job_put(j);
     return NULL;
 }
@@ -192,6 +198,7 @@ int tooljob_submit(tooljob_t *jobs, const tool_execute_request_t *req, int timeo
     snprintf(e->info.sandbox, sizeof(e->info.sandbox), "%s", tool_audit_sbox());
     jobs->count++;
     jobs->refs++;
+    e->refs++;
     snprintf(job_id_out, cap, "%s", e->info.id);
     job_save(jobs, &e->info);
     airy_mtx_unlock(&jobs->lock);
@@ -209,6 +216,7 @@ int tooljob_submit(tooljob_t *jobs, const tool_execute_request_t *req, int timeo
         }
         jobs->count--;
         jobs->refs--;
+        e->refs--;
         airy_mtx_unlock(&jobs->lock);
         job_release(e);
         airy_io_remove_file(path);
@@ -300,13 +308,11 @@ int tooljob_cancel(tooljob_t *jobs, const char *job_id)
         airy_mtx_unlock(&jobs->lock);
         return AIRY_ERR_STATE_ERROR;
     }
-    /* O-1 真取消：令牌置位后执行面在下一个轮询点终止子进程（外置 execvp
-     * 与内置 shell/git/priv 都走同一捕获链路），结果以 cancelled 落账。 */
+    /* 先进入终结中态，等执行线程停止后再由 job_fill 落终态，避免槽位
+     * 在 worker 仍持 entry/cancel_token 时被淘汰释放。 */
     e->cancel = 1;
-    e->info.state = TOOL_JOB_CANCELLED;
-    e->info.finished_ms = airy_time_wall_ms();
+    e->info.state = TOOL_JOB_CANCELLING;
     airy_cancel_token_cancel(&e->cancel_token);
-    job_save(jobs, &e->info);
     airy_mtx_unlock(&jobs->lock);
     SVC_LOG_INFO("tool job %s cancelled by client (execution terminated)", job_id);
     return 0;

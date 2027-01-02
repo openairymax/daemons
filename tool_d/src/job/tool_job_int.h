@@ -34,6 +34,7 @@ struct job_entry {
     char *params;
     char *principal; /* 授权主体：仅本次执行（ACL/审批）使用，不落盘 */
     int cancel;      /* 协作取消：结果作废 */
+    int refs;        /* 槽表 + worker 各持一份；淘汰只减槽表引用 */
     int thread_done;
     int allow_dangerous; /* D-9：提交时声明的高危放行，透传给执行层 */
     airy_cancel_token_t cancel_token; /* O-1：取消即终止子进程 */
