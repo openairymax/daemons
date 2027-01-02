@@ -15,6 +15,7 @@
 
 #include "logging.h"
 
+#define GW_ERR_PARAM AIRY_ERR_INVALID_PARAM
 #define GW_MCP_MAX_TOOLS 256
 #define GW_MCP_MAX_RESOURCES 128
 #define GW_MCP_MAX_PROMPTS 64
@@ -87,7 +88,7 @@ void gw_mcp_server_destroy(gw_mcp_server_t *server)
 int gw_mcp_server_init(gw_mcp_server_t *server)
 {
     if (!server)
-        return AIRY_ERR_INVALID_PARAM;
+        return GW_ERR_PARAM;
     if (server->initialized)
         return 0;
     server->initialized = true;
@@ -100,7 +101,7 @@ int gw_mcp_server_init(gw_mcp_server_t *server)
 int gw_mcp_server_shutdown(gw_mcp_server_t *server)
 {
     if (!server || !server->initialized)
-        return AIRY_ERR_INVALID_PARAM;
+        return GW_ERR_PARAM;
     server->tool_count = 0;
     server->resource_count = 0;
     server->prompt_count = 0;
@@ -114,7 +115,7 @@ int gw_mcp_server_register_tool(gw_mcp_server_t *server, const char *name, const
                                 void *user_data)
 {
     if (!server || !name || !exec_fn)
-        return AIRY_ERR_INVALID_PARAM;
+        return GW_ERR_PARAM;
     if (server->tool_count >= GW_MCP_MAX_TOOLS)
         return AIRY_ERR_OVERFLOW;
 
@@ -139,7 +140,7 @@ int gw_mcp_server_register_prompt(gw_mcp_server_t *server, const char *name,
                                   const char *description)
 {
     if (!server || !name || !name[0])
-        return AIRY_ERR_INVALID_PARAM;
+        return GW_ERR_PARAM;
     if (server->prompt_count >= GW_MCP_MAX_PROMPTS)
         return AIRY_ERR_OVERFLOW;
     gw_mcp_prompt_entry_t *p = &server->prompts[server->prompt_count++];
@@ -177,7 +178,7 @@ static char *tools_list(gw_mcp_server_t *server)
     size_t buf_size = 4096 + server->tool_count * 4096;
     char *buf = (char *)AIRY_MALLOC(buf_size);
     if (!buf) {
-        AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "null buffer");
+        AIRY_ERROR_NULL(GW_ERR_PARAM, "null buffer");
     }
 
     size_t pos = 0;
@@ -205,7 +206,7 @@ static char *build_res_list(gw_mcp_server_t *server)
     size_t buf_size = 4096 + server->resource_count * 1024;
     char *buf = (char *)AIRY_MALLOC(buf_size);
     if (!buf) {
-        AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "null buffer");
+        AIRY_ERROR_NULL(GW_ERR_PARAM, "null buffer");
     }
 
     size_t pos = 0;
@@ -228,7 +229,7 @@ static char *build_prompt_list(gw_mcp_server_t *server)
     size_t buf_size = 512 + server->prompt_count * 1024;
     char *buf = (char *)AIRY_MALLOC(buf_size);
     if (!buf)
-        AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "null buffer");
+        AIRY_ERROR_NULL(GW_ERR_PARAM, "null buffer");
     size_t pos = 0;
     pos = safe_fmt_append(buf, buf_size, pos, "{\"prompts\":[");
     for (size_t i = 0; i < server->prompt_count; i++) {
@@ -378,7 +379,7 @@ static int rpc_resources_read(gw_mcp_server_t *server, const char *rid, const ch
     return *response_json ? 0 : AIRY_ERR_OUT_OF_MEMORY;
 }
 
-static int rpc_prompts_list(gw_mcp_server_t *server, const char *rid, const char *params_json,
+static int rpc_prompt_list(gw_mcp_server_t *server, const char *rid, const char *params_json,
                             char **response_json)
 {
     (void)params_json;
@@ -405,7 +406,7 @@ static const struct gw_rpc_route {
     {"tools/call", rpc_tools_call},
     {"resources/list", rpc_resources_list},
     {"resources/read", rpc_resources_read},
-    {"prompts/list", rpc_prompts_list},
+    {"prompts/list", rpc_prompt_list},
     {"ping", rpc_ping},
 };
 
@@ -423,7 +424,7 @@ static int jrpc_dispatch(gw_mcp_server_t *server, const char *method,
                          char **response_json)
 {
     if (!server || !method || !response_json)
-        return AIRY_ERR_INVALID_PARAM;
+        return GW_ERR_PARAM;
     server->request_count++;
     const char *rid = id_json ? id_json : "null";
     for (size_t i = 0; i < sizeof(rpc_routes) / sizeof(rpc_routes[0]); i++) {
@@ -443,7 +444,7 @@ static int jrpc_handle(gw_mcp_server_t *server, const char *method,
                        char **response_json)
 {
     if (!server || !body_json || !response_json)
-        return AIRY_ERR_INVALID_PARAM;
+        return GW_ERR_PARAM;
 
     cJSON *root = gw_json_load(body_json);
     if (!root) {
