@@ -70,26 +70,6 @@ const char *llm_fail_msg(int ret, char *buf, size_t buf_len)
     return buf;
 }
 
-/* R-4：只有瞬态错误才值得外层重试。确定性失败（鉴权/模型/参数）重试只会
- * 把一次请求放大成 4 × 5 次打点风暴，拖慢报错并可能触发 provider 风控。 */
-int llm_retryable(int ret)
-{
-    switch (ret) {
-    case AIRY_ERR_LLM_AUTH_FAIL:
-    case AIRY_ERR_LLM_INVALID_MODEL:
-    case AIRY_ERR_LLM_NO_PROVIDER:
-    case AIRY_ERR_LLM_CONTEXT_LEN:
-    case AIRY_ERR_LLM_TOKEN_LIMIT:
-    case AIRY_ERR_LLM_BAD_REQUEST:
-    case AIRY_ERR_INVALID_PARAM:
-    case AIRY_ERR_NOT_SUPPORTED:
-    case AIRY_ERR_CANCELED:
-        return 0;
-    default:
-        return 1;
-    }
-}
-
 /* 服务层 JSON 文本直发：root 所有权移交 jsonrpc_build_success，此处不得
  * 再 delete。 */
 void send_svc_json(char *json, int id, airy_sock_t fd, const char *err, const char *bad)
