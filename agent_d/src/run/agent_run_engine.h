@@ -100,7 +100,20 @@ typedef struct agent_run_session_s {
 
 /** @brief 查询会话是否已被取消。 */
 bool agent_run_is_cancelled(const agent_run_session_t *s);
-bool agent_sess_ok(const char *id);
+static inline bool agent_sess_ok(const char *id)
+{
+    size_t n = 0;
+    if (!id || !id[0])
+        return false;
+    for (const unsigned char *p = (const unsigned char *)id; *p; ++p, ++n) {
+        if (n + 1 >= AGENT_RUN_SESSION_ID_LEN)
+            return false;
+        if (!((*p >= '0' && *p <= '9') || (*p >= 'A' && *p <= 'Z') ||
+              (*p >= 'a' && *p <= 'z') || *p == '_' || *p == '-' || *p == '.' || *p == ':'))
+            return false;
+    }
+    return true;
+}
 
 /** @brief 读取取消追溯信息（未取消时 by 为空、ts 为 0）。 */
 void run_cancel_meta(const agent_run_session_t *s, const char **by, uint64_t *ts_ms);

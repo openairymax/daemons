@@ -242,17 +242,6 @@ static void run_gen_id(char *out, size_t out_size, const char *pfx)
              s & 0xFFFFu);
 }
 
-bool agent_sess_ok(const char *id)
-{
-    if (!id || !id[0] || strlen(id) >= AGENT_RUN_SESSION_ID_LEN)
-        return false;
-    for (const unsigned char *p = (const unsigned char *)id; *p; ++p) {
-        if (!isalnum(*p) && *p != '_' && *p != '-' && *p != '.' && *p != ':')
-            return false;
-    }
-    return true;
-}
-
 void agent_run_gen_session_id(char *out, size_t out_size)
 {
     run_gen_id(out, out_size, "sess");

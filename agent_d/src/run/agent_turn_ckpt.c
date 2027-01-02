@@ -277,6 +277,8 @@ int agent_ckpt_pend(const char *turn)
     return n < 0 ? -1 : 0;
 }
 
+static cJSON *ck_find_tok(cJSON *root, const char *token, const char *sess, int active);
+
 int agent_ckpt_meta(const char *token, const char *sess, char **criteria, char **plan)
 {
     cJSON *root;
