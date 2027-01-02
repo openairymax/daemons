@@ -60,7 +60,7 @@ static int wait_final(tooljob_t *jobs, const char *id, tool_job_info_t *out, int
     for (;;) {
         if (tooljob_poll(jobs, id, out) != 0)
             return -1;
-        if (out->state != TOOL_JOB_RUNNING)
+        if (out->state != TOOL_JOB_RUNNING && out->state != TOOL_JOB_CANCELLING)
             return 0;
         if (waited >= budget_ms)
             return 0;
