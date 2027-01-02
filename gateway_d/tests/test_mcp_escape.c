@@ -33,11 +33,11 @@ static int echo_plain(const char *tool_name, const char *arguments_json, char **
     return *result_json ? AIRY_SUCCESS : AIRY_ERR_OUT_OF_MEMORY;
 }
 
-static char *call(const gw_proto_request_handler_t handler, void *data, const char *body,
-                  int *out_rc)
+static char *call(const gw_proto_request_handler_t handler, void *data, const char *method,
+                  const char *body, int *out_rc)
 {
     char *resp = NULL;
-    int rc = handler("tools/call", "/mcp", body, &resp, data);
+    int rc = handler(method, "/mcp", body, &resp, data);
     if (out_rc)
         *out_rc = rc;
     /* 错误路径（工具未找到）同样必须产出可解析信封，rc 非零但 resp 非空。 */
@@ -61,7 +61,7 @@ int main(void)
 
     /* 1. 纯文本结果必须被转义成合法 JSON 字符串。 */
     int rc1 = -1;
-    char *resp = call(handler, data,
+    char *resp = call(handler, data, "tools/call",
                       "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\","
                       "\"params\":{\"name\":\"echo\",\"arguments\":{}}}",
                       &rc1);
@@ -79,7 +79,7 @@ int main(void)
 
     /* 2. 未注册工具名的错误信封同样不得被引号撕裂。 */
     int rc2 = 0;
-    resp = call(handler, data,
+    resp = call(handler, data, "tools/call",
                 "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\","
                 "\"params\":{\"name\":\"a\\\"b\",\"arguments\":{}}}",
                 &rc2);
@@ -90,6 +90,24 @@ int main(void)
     cJSON *msg = cJSON_GetObjectItem(err, "message");
     assert(cJSON_IsString(msg));
     assert(strstr(msg->valuestring, "Tool not found") != NULL);
+    cJSON_Delete(root);
+    AIRY_FREE(resp);
+
+    /* 3. prompts/list 必须按注册表返回模板，且空描述不产生非法 JSON。 */
+    assert(gw_mcp_server_register_prompt(server, "review", "code review prompt") == 0);
+    assert(gw_mcp_server_register_prompt(server, "empty", NULL) == 0);
+    int rc3 = -1;
+    resp = call(handler, data, "prompts/list",
+                "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"prompts/list\",\"params\":{}}", &rc3);
+    assert(rc3 == AIRY_SUCCESS);
+    root = cJSON_Parse(resp);
+    assert(root != NULL);
+    cJSON *prompts = cJSON_GetObjectItem(cJSON_GetObjectItem(root, "result"), "prompts");
+    assert(cJSON_IsArray(prompts) && cJSON_GetArraySize(prompts) == 2);
+    cJSON *first = cJSON_GetArrayItem(prompts, 0);
+    assert(strcmp(cJSON_GetObjectItem(first, "name")->valuestring, "review") == 0);
+    assert(strcmp(cJSON_GetObjectItem(first, "description")->valuestring,
+                  "code review prompt") == 0);
     cJSON_Delete(root);
     AIRY_FREE(resp);
 

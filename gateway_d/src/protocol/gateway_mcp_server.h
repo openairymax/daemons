@@ -23,13 +23,13 @@ typedef struct {
     bool enable_sampling;
 } gw_mcp_server_config_t;
 
-/* 能力位按实际方法表如实声明：tools（list/call）与 resources
- * （list/read）两族有路由，prompts/logging/sampling/experimental 均无，
- * 故置 0x03 而非 0x3F。 */
+/* 能力位按实际方法表如实声明：tools（list/call）、resources（list/read）
+ * 与 prompts（list）三族有路由，logging/sampling/experimental 均无，
+ * 故置 0x07 而非 0x3F。 */
 #define GW_MCP_SERVER_CONFIG_DEFAULTS  \
     {.server_name = "agentrt-gateway", \
      .server_version = AIRYRT_VERSION,  \
-     .capabilities = 0x03,             \
+     .capabilities = 0x07,             \
      .default_timeout_ms = 30000,      \
      .enable_progress = true,          \
      .enable_cancellation = true,      \
@@ -50,6 +50,8 @@ int gw_mcp_server_shutdown(gw_mcp_server_t *server);
 int gw_mcp_server_register_tool(gw_mcp_server_t *server, const char *name, const char *description,
                                 const char *input_schema_json, gw_mcp_tool_exec_fn exec_fn,
                                 void *user_data);
+int gw_mcp_server_register_prompt(gw_mcp_server_t *server, const char *name,
+                                  const char *description);
 
 gw_proto_request_handler_t gw_mcp_server_get_handler(gw_mcp_server_t *server);
 void *gw_mcp_server_get_handler_data(gw_mcp_server_t *server);

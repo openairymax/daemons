@@ -36,12 +36,19 @@ typedef struct {
     void *user_data;
 } gw_mcp_resource_entry_t;
 
+typedef struct {
+    char name[128];
+    char description[512];
+} gw_mcp_prompt_entry_t;
+
 struct gw_mcp_server {
     gw_mcp_server_config_t config;
     gw_mcp_tool_entry_t tools[GW_MCP_MAX_TOOLS];
     size_t tool_count;
     gw_mcp_resource_entry_t resources[GW_MCP_MAX_RESOURCES];
     size_t resource_count;
+    gw_mcp_prompt_entry_t prompts[GW_MCP_MAX_PROMPTS];
+    size_t prompt_count;
     bool initialized;
     bool healthy;
     uint64_t request_count;
@@ -96,6 +103,7 @@ int gw_mcp_server_shutdown(gw_mcp_server_t *server)
         return AIRY_ERR_INVALID_PARAM;
     server->tool_count = 0;
     server->resource_count = 0;
+    server->prompt_count = 0;
     server->initialized = false;
     server->healthy = false;
     return 0;
@@ -124,6 +132,19 @@ int gw_mcp_server_register_tool(gw_mcp_server_t *server, const char *name, const
     entry->exec_fn = exec_fn;
     entry->user_data = user_data;
     server->tool_count++;
+    return 0;
+}
+
+int gw_mcp_server_register_prompt(gw_mcp_server_t *server, const char *name,
+                                  const char *description)
+{
+    if (!server || !name || !name[0])
+        return AIRY_ERR_INVALID_PARAM;
+    if (server->prompt_count >= GW_MCP_MAX_PROMPTS)
+        return AIRY_ERR_OVERFLOW;
+    gw_mcp_prompt_entry_t *p = &server->prompts[server->prompt_count++];
+    AIRY_STRNCPY_TERM(p->name, name, sizeof(p->name));
+    AIRY_STRNCPY_TERM(p->description, description ? description : "", sizeof(p->description));
     return 0;
 }
 
@@ -202,6 +223,23 @@ static char *build_res_list(gw_mcp_server_t *server)
     return buf;
 }
 
+static char *build_prompt_list(gw_mcp_server_t *server)
+{
+    size_t buf_size = 512 + server->prompt_count * 1024;
+    char *buf = (char *)AIRY_MALLOC(buf_size);
+    if (!buf)
+        AIRY_ERROR_NULL(AIRY_ERR_INVALID_PARAM, "null buffer");
+    size_t pos = 0;
+    pos = safe_fmt_append(buf, buf_size, pos, "{\"prompts\":[");
+    for (size_t i = 0; i < server->prompt_count; i++) {
+        gw_mcp_prompt_entry_t *p = &server->prompts[i];
+        pos = safe_fmt_append(buf, buf_size, pos, "%s{\"name\":\"%s\",\"description\":\"%s\"}",
+                              i ? "," : "", p->name, p->description);
+    }
+    pos = safe_fmt_append(buf, buf_size, pos, "]}");
+    return buf;
+}
+
 static int rpc_initialize(gw_mcp_server_t *server, const char *rid, const char *params_json,
                           char **response_json)
 {
@@ -209,7 +247,8 @@ static int rpc_initialize(gw_mcp_server_t *server, const char *rid, const char *
     *response_json = gw_fmt_alloc("{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{"
                                   "\"protocolVersion\":\"2024-11-05\","
                                   "\"capabilities\":{\"tools\":{\"listChanged\":true},"
-                                  "\"resources\":{\"subscribe\":true,\"listChanged\":true}},"
+                                  "\"resources\":{\"subscribe\":true,\"listChanged\":true},"
+                                  "\"prompts\":{\"listChanged\":false}},"
                                   "\"serverInfo\":{\"name\":\"%s\",\"version\":\"%s\"}}}",
                                   rid, server->config.server_name,
                                   server->config.server_version);
@@ -339,6 +378,13 @@ static int rpc_resources_read(gw_mcp_server_t *server, const char *rid, const ch
     return *response_json ? 0 : AIRY_ERR_OUT_OF_MEMORY;
 }
 
+static int rpc_prompts_list(gw_mcp_server_t *server, const char *rid, const char *params_json,
+                            char **response_json)
+{
+    (void)params_json;
+    return rpc_list_response(server, rid, build_prompt_list, response_json);
+}
+
 static int rpc_ping(gw_mcp_server_t *server, const char *rid, const char *params_json,
                     char **response_json)
 {
@@ -359,6 +405,7 @@ static const struct gw_rpc_route {
     {"tools/call", rpc_tools_call},
     {"resources/list", rpc_resources_list},
     {"resources/read", rpc_resources_read},
+    {"prompts/list", rpc_prompts_list},
     {"ping", rpc_ping},
 };
 
