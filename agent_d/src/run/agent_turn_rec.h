@@ -18,6 +18,8 @@
 #ifndef AIRY_RT_DAEMON_AGENT_TURN_REC_H
 #define AIRY_RT_DAEMON_AGENT_TURN_REC_H
 
+#include <stdbool.h>
+
 #include <cjson/cJSON.h>
 
 #ifdef __cplusplus
