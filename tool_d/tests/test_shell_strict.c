@@ -204,30 +204,29 @@ static void test_cwd_validation(void)
 }
 
 #ifndef _WIN32
-static int busy_child(void *ctx)
+static void busy_child(void *ctx)
 {
     (void)ctx;
     airy_sleep_ms(2000);
-    return 0;
 }
 
-static int sig_child(void *ctx)
+static void sig_child(void *ctx)
 {
     (void)ctx;
     raise(SIGTERM);
-    return 0;
 }
 
-static int slow_child(void *ctx)
+static void slow_child(void *ctx)
 {
     (void)ctx;
     airy_sleep_ms(1000);
-    return 0;
 }
 
 static void test_capture_finish_codes(void)
 {
-#ifndef _WIN32
+    printf("BEGIN capture_codes\n");
+    fflush(stdout);
+    {
     char *out = NULL;
     int rc = 0, trunc = 0, timed = 0;
     assert(builtin_proc_capture(sig_child, NULL, NULL, 0, 1000, &out, &rc, &trunc, &timed) == 0);
@@ -240,7 +239,9 @@ static void test_capture_finish_codes(void)
     assert(timed == 1);
     assert(out && strstr(out, "after 120ms"));
     AIRY_FREE(out);
-#endif
+    }
+    printf("END capture_codes\n");
+    fflush(stdout);
 }
 
 static void test_git_args_blocked(void)
