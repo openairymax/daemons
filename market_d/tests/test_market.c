@@ -226,6 +226,15 @@ static int test_search_limit(void)
     CHECK(has_agent_id(found, count, "agent-202"));
     free(found);
 
+    sp.limit = 1;
+    sp.offset = 1;
+    found = NULL;
+    count = 0;
+    CHECK(market_service_search_agents(svc, &sp, &found, &count) == 0);
+    CHECK(count == 1);
+    CHECK(found && found[0] && strcmp(found[0]->agent_id, "agent-201") == 0);
+    free(found);
+
     CHECK(market_service_destroy(svc) == 0);
     return 0;
 }

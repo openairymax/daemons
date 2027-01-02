@@ -77,7 +77,7 @@ static int scan(market_service_t *svc, bool skills, mk_pick_t pick,
                 const char *resize_msg, void ***out, size_t *n)
 {
     const void *const *items;
-    size_t total, cap = MK_INIT_CAP, found = 0;
+    size_t total, cap = MK_INIT_CAP, found = 0, skipped = 0;
     void **res = (void **)AIRY_MALLOC(sizeof(*res) * cap);
 
     if (!res) {
@@ -94,6 +94,10 @@ static int scan(market_service_t *svc, bool skills, mk_pick_t pick,
 
         if (!pick(items[i], params ? params->query : NULL))
             continue;
+        if (params && skipped < params->offset) {
+            skipped++;
+            continue;
+        }
         if (found >= cap) {
             if (cap > SIZE_MAX / (2 * sizeof(*res)))
                 break;

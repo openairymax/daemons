@@ -235,6 +235,8 @@ static void mkt_reg_skill(cJSON *params, int id, airy_sock_t client_fd)
 static void mkt_find_skills(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *keyword = get_string_field(params, "keyword", "");
+    size_t offset = (size_t)get_double_field(params, "offset", 0.0);
+    size_t limit = (size_t)get_double_field(params, "limit", 20.0);
 
     skill_info_t **skills = NULL;
     size_t count = 0;
@@ -242,8 +244,8 @@ static void mkt_find_skills(cJSON *params, int id, airy_sock_t client_fd)
     search_params_t sp;
     AIRY_MEMSET(&sp, 0, sizeof(sp));
     sp.query = (char *)keyword;
-    sp.limit = 20;
-    sp.offset = 0;
+    sp.limit = limit;
+    sp.offset = offset;
 
     int ret = market_service_search_skills(g_service, &sp, &skills, &count);
 
