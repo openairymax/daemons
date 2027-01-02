@@ -15,6 +15,7 @@
 
 #include "airy_memory.h"
 #include "error_codes.h"
+#include "tool_service.h"
 
 #include <assert.h>
 #include <signal.h>
