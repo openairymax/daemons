@@ -21,6 +21,7 @@
 #include "agent_run_exec_internal.h"
 
 #include "agent_task_ledger.h"
+#include "agent_turn_ckpt.h"
 #include "monitor/agent_trace.h"
 
 #include "airy_memory.h"
