@@ -202,6 +202,38 @@ static void test_cwd_validation(void)
     printf("PASS cwd_validation\n");
 }
 
+#ifndef _WIN32
+static int busy_child(void *ctx)
+{
+#ifndef _WIN32
+    test_stdin_pipe_multiplex();
+#endif
+
+    (void)ctx;
+    airy_sleep_ms(2000);
+    return 0;
+}
+
+static void test_stdin_pipe_multiplex(void)
+{
+    char *input = (char *)AIRY_CALLOC(1, 131072);
+    char *out = NULL;
+    int rc = -1, timed_out = 0;
+    uint64_t t0, dt = 0;
+
+    assert(input != NULL);
+    memset(input, 'x', 131071);
+    t0 = airy_time_ms();
+    rc = builtin_proc_capture(busy_child, NULL, input, 131071, 300, &out, &rc, NULL, &timed_out);
+    dt = airy_time_ms() - t0;
+    AIRY_FREE(input);
+    AIRY_FREE(out);
+    assert(rc == 0);
+    assert(timed_out == 1);
+    assert(dt < 1200);
+}
+#endif
+
 int main(void)
 {
     test_ok();

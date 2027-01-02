@@ -29,6 +29,7 @@
 #ifndef _WIN32
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <regex.h>
 #include <signal.h>
@@ -241,32 +242,22 @@ static void capture_kill_group(pid_t pid)
         (void)kill(pid, SIGKILL);
 }
 
-/* Feed the child's stdin to completion (git_apply's patch), retrying EINTR so
- * a slow consumer cannot lose a partial write. */
-static void capture_feed(int wfd, const char *data, size_t len)
-{
-    if (!data || len == 0) return;
-    size_t off = 0;
-    while (off < len) {
-        ssize_t n = write(wfd, data + off, len - off);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            break;
-        }
-        off += (size_t)n;
-    }
-}
-
 /* Pump the child's merged output until it is reaped or the deadline passes.
  * Returns 1 once reaped (wstatus valid), 0 on timeout or when the output cap
  * stops further reads; *timed_out distinguishes the deadline case,
  * *canceled the O-1 cancel-token case (child killed by the caller). */
-static int capture_loop(pid_t pid, int rfd, uint32_t timeout_ms, int *wstatus, int *timed_out,
-                        int *canceled, char **buf, size_t *cap, size_t *len, int *truncated)
+static int capture_loop(pid_t pid, int rfd, int wfd, const char *stdin_data, size_t stdin_len,
+                        uint32_t timeout_ms, int *wstatus, int *timed_out, int *canceled,
+                        char **buf, size_t *cap, size_t *len, int *truncated)
 {
     *timed_out = 0;
     *canceled = 0;
     uint64_t deadline_ms = airy_time_ms() + timeout_ms;
+    size_t woff = 0;
+    int wopen = wfd >= 0 && stdin_data && stdin_len > 0;
+
+    if (wopen)
+        (void)fcntl(wfd, F_SETFL, fcntl(wfd, F_GETFL, 0) | O_NONBLOCK);
 
     for (;;) {
         struct airy_cancel_token *tok = tool_bt_cancel_get();
@@ -282,17 +273,40 @@ static int capture_loop(pid_t pid, int rfd, uint32_t timeout_ms, int *wstatus, i
             return 0;
         }
 
-        struct pollfd pfd = {.fd = rfd, .events = POLLIN | POLLHUP};
-        int pr = poll(&pfd, 1, 100);
-        if (pr <= 0 || !(pfd.revents & (POLLIN | POLLHUP))) continue;
+        struct pollfd pfds[2];
+        nfds_t nfds = 0;
+        int ri = -1, wi = -1;
+        pfds[nfds].fd = rfd;
+        pfds[nfds].events = POLLIN | POLLHUP;
+        ri = (int)nfds++;
+        if (wopen) {
+            pfds[nfds].fd = wfd;
+            pfds[nfds].events = POLLOUT;
+            wi = (int)nfds++;
+        }
+        int pr = poll(pfds, nfds, 100);
+        if (pr <= 0) continue;
+        if (wi >= 0 && (pfds[wi].revents & (POLLOUT | POLLERR | POLLHUP))) {
+            size_t chunk_len = stdin_len - woff;
+            if (chunk_len > 4096)
+                chunk_len = 4096;
+            ssize_t n = write(wfd, stdin_data + woff, chunk_len);
+            if (n > 0) {
+                woff += (size_t)n;
+                if (woff >= stdin_len)
+                    wopen = 0;
+            } else if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                wopen = 0;
+            }
+        }
+        if (!(pfds[ri].revents & (POLLIN | POLLHUP)))
+            continue;
         char chunk[4096];
         ssize_t n = read(rfd, chunk, sizeof(chunk));
         if (n > 0) {
             if (!builtin_buf_push(buf, cap, len, chunk, (size_t)n, truncated))
                 return 0;
         } else if (n == 0) {
-            /* Child closed its output but is still alive; poll would otherwise
-             * return POLLHUP immediately and busy-spin until the deadline. */
             airy_sleep_ms(10);
         }
     }
@@ -363,9 +377,6 @@ int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char 
     if (capture_spawn(child_fn, child_ctx, outfd, infd, &pid) != 0)
         return -1;
 
-    capture_feed(infd[1], stdin_data, stdin_len);
-    close(infd[1]);
-
     size_t cap = 4096;
     size_t len = 0;
     char *buf = (char *)AIRY_MALLOC(cap);
@@ -381,8 +392,9 @@ int builtin_proc_capture(builtin_child_fn child_fn, void *child_ctx, const char 
     int timed_out = 0;
     int canceled = 0;
     int truncated = 0;
-    int exited = capture_loop(pid, outfd[0], timeout_ms, &wstatus, &timed_out, &canceled, &buf,
-                              &cap, &len, &truncated);
+    int exited = capture_loop(pid, outfd[0], infd[1], stdin_data, stdin_len, timeout_ms, &wstatus,
+                              &timed_out, &canceled, &buf, &cap, &len, &truncated);
+    close(infd[1]);
     if (timed_out || canceled || truncated) {
         /* 输出触顶同样必须终结进程组：否则子进程继续运行并阻塞在
          * 无人读取的管道上，成为失控的孤儿。 */
