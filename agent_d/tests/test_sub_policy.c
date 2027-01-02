@@ -170,7 +170,7 @@ static void test_budget_cap(void)
 {
     CHECK(sub_budget_cap(9999, 1000) == 1000, "budget: explicit clamped to parent cap");
     CHECK(sub_budget_cap(100, 1000) == 100, "budget: explicit below cap kept");
-    CHECK(sub_budget_cap(0, 900) == 300, "budget: default one third");
+    CHECK(sub_budget_cap(0, 900) == 900, "budget: default clamped to small cap");
     CHECK(sub_budget_cap(0, 3) == 3, "budget: floor never exceeds cap");
     CHECK(sub_budget_cap(0, 0) == AGENT_SUB_BUDGET_MIN, "budget: unknown parent uses floor");
 }
