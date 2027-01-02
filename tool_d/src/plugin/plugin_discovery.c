@@ -137,6 +137,41 @@ static bool file_exists(const char *path)
     return stat(path, &st) == 0 && S_ISREG(st.st_mode);
 }
 
+/* 清单的 library 字段按平台后缀书写（历史均为 lib*.so）；跨平台产物在
+ * macOS/Windows 分别为 .dylib/.dll 且 MSVC 无 lib 前缀。清单精确文件缺席
+ * 时按当前平台候选名回落到同目录真实产物，不要求每种平台改清单。 */
+static void plugin_library_resolve(plugin_discovery_result_t *out,
+                                   const char *plugin_dir)
+{
+    if (!out || !plugin_dir || file_exists(out->library_path))
+        return;
+    const char *slash = strrchr(out->library_path, '/');
+    const char *fname = slash ? slash + 1 : out->library_path;
+    if (strchr(fname, '/') || strchr(fname, '\\'))
+        return;
+    const char *stem = fname;
+    if (strncmp(stem, "lib", 3) == 0)
+        stem += 3;
+    char base[PLUGIN_DISCOVERY_MAX_PATH];
+    snprintf(base, sizeof(base), "%s", stem);
+    char *dot = strrchr(base, '.');
+    if (dot)
+        *dot = '\0';
+#ifdef _WIN32
+    const char *ext = ".dll";
+#elif defined(__APPLE__)
+    const char *ext = ".dylib";
+#else
+    const char *ext = ".so";
+#endif
+    char cand[PLUGIN_DISCOVERY_MAX_PATH];
+    snprintf(cand, sizeof(cand), "%s/lib%s%s", plugin_dir, base, ext);
+    if (!file_exists(cand))
+        snprintf(cand, sizeof(cand), "%s/%s%s", plugin_dir, base, ext);
+    if (file_exists(cand))
+        safe_strcpy(out->library_path, cand, sizeof(out->library_path));
+}
+
 int plugin_discovery_init(const plugin_discovery_config_t *config)
 {
     if (g_discovery.initialized)
@@ -284,7 +319,10 @@ static int manifest_load(const char *yaml_path, const char *plugin_dir,
         manifest_parse_line(out_result, line, plugin_dir, raw_type, sizeof(raw_type));
 
     fclose(fp);
-    return manifest_validate(out_result, yaml_path, raw_type);
+    int rc = manifest_validate(out_result, yaml_path, raw_type);
+    if (rc == 0)
+        plugin_library_resolve(out_result, plugin_dir);
+    return rc;
 }
 
 static int parse_manifest(const char *yaml_path, const char *plugin_dir,
