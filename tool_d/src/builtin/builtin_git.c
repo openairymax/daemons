@@ -101,11 +101,23 @@ static int git_cmd_allowed(const char *sub)
     return 0;
 }
 
+static int git_arg_blocked(const char *arg)
+{
+    if (!arg)
+        return 1;
+    if (strcmp(arg, "-c") == 0 || strcmp(arg, "--exec-path") == 0 ||
+        strcmp(arg, "--config-env") == 0)
+        return 1;
+    if (strncmp(arg, "--exec-path=", 12) == 0 || strncmp(arg, "--config-env=", 13) == 0)
+        return 1;
+    return 0;
+}
+
 static int git_args_valid(const cJSON *args, int n)
 {
     for (int i = 0; i < n; i++) {
         const cJSON *it = cJSON_GetArrayItem(args, i);
-        if (!cJSON_IsString(it) || !it->valuestring)
+        if (!cJSON_IsString(it) || !it->valuestring || git_arg_blocked(it->valuestring))
             return 0;
     }
     return 1;

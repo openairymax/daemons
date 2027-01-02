@@ -206,12 +206,26 @@ static void test_cwd_validation(void)
 static int busy_child(void *ctx)
 {
 #ifndef _WIN32
+    test_git_args_blocked();
     test_stdin_pipe_multiplex();
 #endif
 
     (void)ctx;
     airy_sleep_ms(2000);
     return 0;
+}
+
+static void test_git_args_blocked(void)
+{
+#ifndef _WIN32
+    tool_result_t res;
+    AIRY_MEMSET(&res, 0, sizeof(res));
+    assert(git_exec_tool("{\"command_args\":[\"status\",\"-c\",\"x\"]}", 1000, &res) != 0);
+    tool_result_free(&res);
+    AIRY_MEMSET(&res, 0, sizeof(res));
+    assert(git_exec_tool("{\"command_args\":[\"log\",\"--exec-path\"]}", 1000, &res) != 0);
+    tool_result_free(&res);
+#endif
 }
 
 static void test_stdin_pipe_multiplex(void)
