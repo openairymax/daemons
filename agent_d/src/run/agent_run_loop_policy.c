@@ -124,7 +124,8 @@ const char *run_state_name(int rc, int cancelled, int fail_code, int fail_transp
 {
     if (cancelled)
         return "failed";
-    if (rc == AGENT_RUN_RC_UNMET || rc == AGENT_RUN_RC_TOOL_FUSE)
+    if (rc == AGENT_RUN_RC_UNMET || rc == AGENT_RUN_RC_EMPTY ||
+        rc == AGENT_RUN_RC_TOOL_FUSE)
         return "failed";
     if (rc == AGENT_RUN_RC_LLM_FAIL && !fail_retryable(rc, fail_code, fail_transport))
         return "failed";
