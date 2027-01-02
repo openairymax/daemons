@@ -224,7 +224,7 @@ static char *build_res_list(gw_mcp_server_t *server)
     return buf;
 }
 
-static char *build_prompt_list(gw_mcp_server_t *server)
+static char *prompt_json(gw_mcp_server_t *server)
 {
     size_t buf_size = 512 + server->prompt_count * 1024;
     char *buf = (char *)AIRY_MALLOC(buf_size);
@@ -383,7 +383,7 @@ static int rpc_prompt_list(gw_mcp_server_t *server, const char *rid, const char 
                             char **response_json)
 {
     (void)params_json;
-    return rpc_list_response(server, rid, build_prompt_list, response_json);
+    return rpc_list_response(server, rid, prompt_json, response_json);
 }
 
 static int rpc_ping(gw_mcp_server_t *server, const char *rid, const char *params_json,
