@@ -218,12 +218,16 @@ static void e2e_cancel(tooljob_t *jobs, const char *ws, char *id, size_t cap,
     TEST(submit(jobs, cmd, 60, id, cap) == 0, "取消用例 submit 成功");
     TEST(wait_pid_state(pidfile, 1, 5000), "取消前子进程已在运行");
     TEST(tooljob_cancel(jobs, id) == 0, "运行中 cancel 成功");
-    TEST(tooljob_poll(jobs, id, info) == 0 && info->state == TOOL_JOB_CANCELLED,
-         "取消后状态为 cancelled");
+    TEST(tooljob_poll(jobs, id, info) == 0 &&
+             (info->state == TOOL_JOB_CANCELLING || info->state == TOOL_JOB_CANCELLED),
+         "取消后立即进入终结中或已取消");
     tooljob_rel(info);
-    airy_sleep_ms(300);
+    TEST(wait_final(jobs, id, info, 5000) == 0 && info->state == TOOL_JOB_CANCELLED,
+         "执行线程收尾后落为 cancelled");
+    tooljob_rel(info);
+    airy_sleep_ms(100);
     TEST(tooljob_poll(jobs, id, info) == 0 && info->state == TOOL_JOB_CANCELLED,
-         "执行线程收尾后仍为 cancelled");
+         "终态不被后续覆盖");
     tooljob_rel(info);
     TEST(wait_pid_state(pidfile, 0, 5000), "取消后子进程已被终止（O-1：执行可中断）");
     unlink(pidfile);
