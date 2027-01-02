@@ -205,11 +205,6 @@ static void test_cwd_validation(void)
 #ifndef _WIN32
 static int busy_child(void *ctx)
 {
-#ifndef _WIN32
-    test_git_args_blocked();
-    test_stdin_pipe_multiplex();
-#endif
-
     (void)ctx;
     airy_sleep_ms(2000);
     return 0;
@@ -259,6 +254,10 @@ int main(void)
     test_strict_off();
     test_strict_on();
     test_cwd_validation();
+#ifndef _WIN32
+    test_git_args_blocked();
+    test_stdin_pipe_multiplex();
+#endif
     printf("ALL PASS test_shell_strict\n");
     return 0;
 }
