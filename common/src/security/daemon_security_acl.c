@@ -81,6 +81,18 @@ static uint32_t acl_actions_mask(const char *spec)
     return mask;
 }
 
+#if defined(__GNUC__)
+extern void gateway_dispatch_pep_invalidate(void) __attribute__((weak));
+#endif
+
+static void acl_notify_pep_changed(void)
+{
+#if defined(__GNUC__)
+    if (gateway_dispatch_pep_invalidate)
+        gateway_dispatch_pep_invalidate();
+#endif
+}
+
 int daemon_check_tool_permission(const char *agent_id, const char *tool_name, const char *action)
 {
     if (!agent_id || !tool_name || !action) {
@@ -154,6 +166,7 @@ static int acl_add_rule_ops(const char *agent_id, const char *resource, bool all
             g_security_ctx.acl_table[i].allowed = allowed;
             g_security_ctx.acl_table[i].operations = operations;
             airy_mtx_unlock(&g_security_mutex);
+            acl_notify_pep_changed();
             SVC_LOG_DEBUG("ACL rule updated: agent=%s resource=%s allowed=%d ops=0x%x", agent_id,
                           resource, allowed ? 1 : 0, operations);
             return AIRY_OK;
@@ -174,6 +187,7 @@ static int acl_add_rule_ops(const char *agent_id, const char *resource, bool all
     entry->allowed = allowed;
     g_security_ctx.acl_count++;
     airy_mtx_unlock(&g_security_mutex);
+    acl_notify_pep_changed();
 
     SVC_LOG_INFO("ACL rule added: agent=%s resource=%s allowed=%d ops=0x%x (count=%zu/%d)", agent_id,
                  resource, allowed ? 1 : 0, operations, g_security_ctx.acl_count, MAX_ACL_ENTRIES);

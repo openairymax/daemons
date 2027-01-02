@@ -176,6 +176,9 @@ static void t_fallback_acl(void)
     CHECK(gateway_dispatch_pep_check(&ctx, GATEWAY_DISPATCH_EXTERNAL_AGENT_ID, "fs_read", "execute") == 0);
     CHECK(gateway_dispatch_pep_check(&ctx, GATEWAY_DISPATCH_EXTERNAL_AGENT_ID, "fs_write", "execute") != 0);
     CHECK(gateway_dispatch_pep_check(&ctx, GATEWAY_DISPATCH_EXTERNAL_AGENT_ID, "shell_run", "execute") != 0);
+    /* ACL 变更立即推进 epoch：已缓存 allow 在下一次调用即被拒，不等 TTL。 */
+    daemon_security_add_acl_rule(GATEWAY_DISPATCH_EXTERNAL_AGENT_ID, "fs_read", false);
+    CHECK(gateway_dispatch_pep_check(&ctx, GATEWAY_DISPATCH_EXTERNAL_AGENT_ID, "fs_read", "execute") != 0);
     TEST_PASS("fallback_acl");
 }
 
