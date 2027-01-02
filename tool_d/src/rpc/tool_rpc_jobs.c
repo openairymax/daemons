@@ -29,7 +29,7 @@
 
 static void handle_health_check(int id, airy_sock_t fd);
 static void handle_stats(int id, airy_sock_t fd);
-static void handle_pending(int id, airy_sock_t fd);
+static void handle_pending(cJSON *params, int id, airy_sock_t fd);
 static void handle_approve(cJSON *params, int id, airy_sock_t fd);
 static void rpc_appr_probe(cJSON *params, int id, airy_sock_t fd);
 static void handle_submit(cJSON *params, int id, airy_sock_t fd);
@@ -40,7 +40,7 @@ static void handle_verify(cJSON *params, int id, airy_sock_t fd);
 
 DAEMON_RPC_SHELL0(health_check, handle_health_check)
 DAEMON_RPC_SHELL0(get_stats, handle_stats)
-DAEMON_RPC_SHELL0(pending, handle_pending)
+DAEMON_RPC_SHELL(pending, handle_pending)
 DAEMON_RPC_SHELL(approve, handle_approve)
 /* N-9：审批干跑——只判会不会走到交互等待，agent 循环据此先亮凭据。 */
 DAEMON_RPC_SHELL(approval_probe, rpc_appr_probe)
@@ -67,8 +67,9 @@ static void handle_stats(int id, airy_sock_t client_fd)
     reply_stats(client_fd, tool_service_get_stats(g_service), id);
 }
 
-static void handle_pending(int id, airy_sock_t client_fd)
+static void handle_pending(cJSON *params, int id, airy_sock_t client_fd)
 {
+    TOOLRPC_REQUIRE_GW(params, client_fd, id);
     TOOLRPC_REQUIRE_SERVICE(client_fd, id);
     char *pending_json = svc_int_pending(g_service);
     cJSON *arr = pending_json ? cJSON_Parse(pending_json) : NULL;
@@ -87,7 +88,7 @@ static void handle_submit(cJSON *params, int id, airy_sock_t client_fd)
 {
     const char *tid = get_string_field(params, "tool_id", NULL);
     cJSON *jparams = jsonrpc_get_object_param(params, "params");
-    const char *agent_id = toolrpc_subject(get_string_field(params, "agent_id", NULL));
+    const char *agent_id = toolrpc_subject(params, get_string_field(params, "agent_id", NULL));
     const char *audit_id = get_string_field(params, "audit_id", NULL);
     int timeout = get_int_field(params, "timeout_sec", 0);
     int allow_dangerous = get_bool_field(params, "allow_dangerous", false);
@@ -165,6 +166,7 @@ static void handle_cancel(cJSON *params, int id, airy_sock_t client_fd)
     int ret;
 
     JSONRPC_REQUIRE(job_id, client_fd, "Missing job_id", id);
+    TOOLRPC_REQUIRE_GW(params, client_fd, id);
     TOOLRPC_REQUIRE_JOBS(client_fd, id);
 
     ret = tooljob_cancel(g_jobs, job_id);
@@ -224,6 +226,7 @@ static void handle_jobs(cJSON *params, int id, airy_sock_t client_fd)
 
 static void handle_approve(cJSON *params, int id, airy_sock_t client_fd)
 {
+    TOOLRPC_REQUIRE_GW(params, client_fd, id);
     TOOLRPC_REQUIRE_SERVICE(client_fd, id);
     const char *request_id = get_string_field(params, "request_id", NULL);
     const char *decision = get_string_field(params, "decision", NULL);
@@ -256,7 +259,7 @@ static void rpc_appr_probe(cJSON *params, int id, airy_sock_t client_fd)
     TOOLRPC_REQUIRE_SERVICE(client_fd, id);
     const char *tid = get_string_field(params, "tool_id", NULL);
     cJSON *jparams = params ? cJSON_GetObjectItemCaseSensitive(params, "params") : NULL;
-    const char *agent_id = toolrpc_subject(get_string_field(params, "agent_id", NULL));
+    const char *agent_id = toolrpc_subject(params, get_string_field(params, "agent_id", NULL));
     int allow_dangerous = get_bool_field(params, "allow_dangerous", false);
     JSONRPC_REQUIRE(tid && jparams && cJSON_IsObject(jparams), client_fd,
                     "Invalid probe params: tool_id and params required", id);

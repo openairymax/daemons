@@ -76,6 +76,8 @@ set(TOOL_IMPL_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/job/tool_audit.c
     # C-17 完成判据复核器：只读取证（cmd/file/service/rpc）
     ${CMAKE_CURRENT_SOURCE_DIR}/../src/verify/tool_verify.c
+    # B4-12: RPC 调用端点身份判定
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/rpc/tool_rpc_auth.c
 )
 
 set(TOOL_TEST_SOURCES
@@ -126,6 +128,8 @@ set(TOOL_TEST_SOURCES
     test_plugin_ref.c
     # B5-04: 审批等待取消与析构安全
     test_approval.c
+    # B4-12: RPC 调用端点身份（external 仅认可 gateway 签名凭据）
+    test_rpc_auth.c
 )
 # os_sandbox 的 Linux 用例依赖 Landlock/seccomp/unshare/mount 等内核接口；
 # macOS 与 Windows 各有独立的机制验收用例（seatbelt / job object）。

@@ -10,5 +10,6 @@ set(TOOL_D_SOURCES
     src/svc.c
     src/rpc/tool_rpc.c
     src/rpc/tool_rpc_jobs.c
+    src/rpc/tool_rpc_auth.c
     src/plugin/plugin_rpc.c
 )

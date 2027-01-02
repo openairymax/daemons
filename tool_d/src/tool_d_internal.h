@@ -15,6 +15,7 @@
 
 #include "job/tool_job.h"
 #include "tool_service.h"
+#include <cjson/cJSON.h>
 #include <string.h>
 
 #ifdef __cplusplus
@@ -53,12 +54,22 @@ extern int g_tool_max_workers;
         }                                                                      \
     } while (0)
 
-/* 线上主体不得冒用守护进程保留主体 tool_d；缺省或冒用一律视作匿名，
- * 交静态 ACL fail-closed 拒绝。进程内 API 调用方不受此映射限制。 */
-static inline const char *toolrpc_subject(const char *agent_id)
-{
-    return (agent_id && agent_id[0] && strcmp(agent_id, "tool_d") != 0) ? agent_id : "anonymous";
-}
+/* 线上主体不得冒用保留主体：tool_d 一律视作匿名；external 仅在 gateway
+ * 转发凭据有效时认可，否则回落匿名，交静态 ACL fail-closed 拒绝。 */
+const char *toolrpc_subject(const cJSON *params, const char *agent_id);
+
+/* gateway 转发凭据有效（管理面方法据此拒绝本机其它进程直连）。 */
+int toolrpc_gw_ok(const cJSON *params);
+
+#define TOOLRPC_REQUIRE_GW(params, fd, id)                                     \
+    do {                                                                       \
+        if (!toolrpc_gw_ok(params)) {                                    \
+            SVC_LOG_WARN("tool rpc: untrusted caller rejected");               \
+            JSONRPC_SEND_ERROR(fd, JSONRPC_AUTH_FAILED,                        \
+                               "Permission denied: untrusted caller", id);     \
+            return;                                                            \
+        }                                                                      \
+    } while (0)
 
 #ifdef __cplusplus
 }

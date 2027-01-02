@@ -43,6 +43,7 @@ DAEMON_RPC_SHELL(list, handle_list)
 
 static void handle_register(cJSON *params, int id, airy_sock_t client_fd)
 {
+    TOOLRPC_REQUIRE_GW(params, client_fd, id);
     cJSON *tool = jsonrpc_get_object_param(params, "tool");
     JSONRPC_REQUIRE(tool, client_fd, "Missing tool object", id);
 
@@ -230,7 +231,7 @@ static void handle_execute(cJSON *params, int id, airy_sock_t client_fd)
     /* P0 interactive approval: pass through the caller's agent_id (e.g. an
      * agent child process's coding_v1) so the ACL judges by the real subject;
      * absent or reserved daemon subjects map to anonymous. */
-    const char *agent_id = toolrpc_subject(get_string_field(params, "agent_id", NULL));
+    const char *agent_id = toolrpc_subject(params, get_string_field(params, "agent_id", NULL));
     /* V-05 两分账：audit_id 是留痕主体（会话/运行实例），只进作业台账；
      * ACL 与审批仍按 agent_id（命名代理）判定。缺位时审计回落授权主体。 */
     const char *audit_id = get_string_field(params, "audit_id", NULL);
