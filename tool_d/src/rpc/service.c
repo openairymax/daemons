@@ -190,6 +190,13 @@ tool_service_t *tool_service_create(const char *config_path)
     return svc;
 }
 
+int tool_service_shutdown(tool_service_t *svc, int grace_ms)
+{
+    if (!svc || !svc->exec_pool)
+        return AIRY_OK;
+    return executor_pool_shutdown(svc->exec_pool, grace_ms);
+}
+
 void tool_service_destroy(tool_service_t *svc)
 {
     if (!svc)

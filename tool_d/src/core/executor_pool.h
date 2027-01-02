@@ -53,6 +53,12 @@ executor_pool_t *executor_pool_new(tool_executor_t *exec);
 void executor_pool_free(executor_pool_t *pool);
 
 /**
+ * @brief Stop accepting new jobs and wait up to grace_ms for in-flight jobs.
+ * @return AIRY_OK when drained, AIRY_ERR_SVC_STOPPED on grace timeout
+ */
+int executor_pool_shutdown(executor_pool_t *pool, int grace_ms);
+
+/**
  * @brief Submit a tool execution and block for the result within a budget.
  * @param pool Pool
  * @param meta Tool metadata (BORROW; deep-copied into the job)

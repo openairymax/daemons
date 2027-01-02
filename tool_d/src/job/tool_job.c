@@ -174,6 +174,11 @@ int tooljob_submit(tooljob_t *jobs, const tool_execute_request_t *req, int timeo
 
     if (!jobs || !req || !req->tool_id || !job_id_out || cap < 8)
         return AIRY_ERR_INVALID_PARAM;
+    airy_mtx_lock(&jobs->lock);
+    int stopping = jobs->stopping;
+    airy_mtx_unlock(&jobs->lock);
+    if (stopping)
+        return AIRY_ERR_SVC_STOPPED;
     e = job_alloc(jobs);
     if (!e)
         return AIRY_ERR_BUSY;
@@ -375,7 +380,9 @@ int tooljob_drain(tooljob_t *jobs, int timeout_ms)
 
         airy_mtx_lock(&jobs->lock);
         for (int i = 0; i < TOOL_JOB_SLOTS; i++) {
-            if (jobs->slots[i] && jobs->slots[i]->info.state == TOOL_JOB_RUNNING)
+            if (jobs->slots[i] &&
+                (jobs->slots[i]->info.state == TOOL_JOB_RUNNING ||
+                 jobs->slots[i]->info.state == TOOL_JOB_CANCELLING))
                 busy++;
         }
         airy_mtx_unlock(&jobs->lock);

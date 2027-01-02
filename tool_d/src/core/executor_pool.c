@@ -267,11 +267,10 @@ executor_pool_t *executor_pool_new(tool_executor_t *exec)
     return p;
 }
 
-void executor_pool_free(executor_pool_t *p)
+int executor_pool_shutdown(executor_pool_t *p, int grace_ms)
 {
     if (!p)
-        return;
-
+        return AIRY_ERR_INVALID_PARAM;
     airy_mtx_lock(&p->lock);
     p->shutdown = 1;
     /* 残留队列 job：置 done + 合成取消结果，唤醒等待方按正常完成路径取走 */
@@ -284,11 +283,31 @@ void executor_pool_free(executor_pool_t *p)
         }
     }
     p->head = p->tail = p->count = 0;
-    /* 等待在途 job 全部落定（worker 完成时会 broadcast），避免 UAF/悬挂 */
-    while (p->running > 0)
-        airy_cond_timedwait(&p->done_cond, &p->lock, WAIT_SLICE_MS);
     airy_cond_broadcast(&p->work_cond);
     airy_cond_broadcast(&p->done_cond);
+    int rc = AIRY_OK;
+    int waited = 0;
+    while (p->running > 0) {
+        if (grace_ms >= 0 && waited >= grace_ms) {
+            rc = AIRY_ERR_SVC_STOPPED;
+            break;
+        }
+        airy_cond_timedwait(&p->done_cond, &p->lock, WAIT_SLICE_MS);
+        waited += WAIT_SLICE_MS;
+    }
+    airy_mtx_unlock(&p->lock);
+    return rc;
+}
+
+void executor_pool_free(executor_pool_t *p)
+{
+    if (!p)
+        return;
+
+    executor_pool_shutdown(p, -1);
+    airy_mtx_lock(&p->lock);
+    while (p->running > 0)
+        airy_cond_timedwait(&p->done_cond, &p->lock, WAIT_SLICE_MS);
     airy_mtx_unlock(&p->lock);
 
     for (int i = 0; i < p->worker_count; ++i)
@@ -368,7 +387,7 @@ static int pool_run_impl(executor_pool_t *p, const tool_metadata_t *meta, const 
     if (p->shutdown) {
         airy_mtx_unlock(&p->lock);
         job_free(job);
-        return AIRY_ERR_CANCELED;
+        return AIRY_ERR_SVC_STOPPED;
     }
     if (p->count >= POOL_QUEUE_CAP) {
         airy_mtx_unlock(&p->lock);

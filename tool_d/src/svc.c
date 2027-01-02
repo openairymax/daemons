@@ -137,6 +137,8 @@ void svc_destroy(void)
 {
     /* 作业线程借用 g_service，必须先收尾再销毁服务（超时则放弃等待，
      * 随进程退出终止）。 */
+    if (g_service && tool_service_shutdown(g_service, 5000) != 0)
+        SVC_LOG_WARN("executor pool: in-flight jobs remain after grace");
     if (g_jobs) {
         if (tooljob_drain(g_jobs, 2000) != 0)
             SVC_LOG_WARN("tool job store: running jobs still active at shutdown");
