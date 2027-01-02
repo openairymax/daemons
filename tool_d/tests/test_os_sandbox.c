@@ -15,6 +15,7 @@
 
 #include "sandbox/os_sandbox.h"
 #include "platform_sandbox.h"
+#include "error.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -233,7 +234,7 @@ static int act_nofile(void)
     if (getrlimit(RLIMIT_NOFILE, &rl) != 0) {
         return 1;
     }
-    return rl.rlim_cur == 64 ? 0 : 1;
+    return (rl.rlim_cur == 64 && rl.rlim_max == 64) ? 0 : 1;
 }
 
 static int act_nofile_high(void)
@@ -447,6 +448,34 @@ static void test_landlock_gate(void)
     CHECK(osb_precheck(0, &cfg) == 0, "off mode never refuses");
 }
 
+static void test_plan_unified(void)
+{
+    printf("== test_plan_unified ==\n");
+    os_sandbox_cfg_t cfg;
+    os_sandbox_plan_t plan;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.mode = OS_SANDBOX_MODE_WORKSPACE;
+    CHECK(os_sandbox_plan(&cfg, &plan) == AIRY_ERR_SANDBOX_UNAVAILABLE,
+          "empty workspace fails assembly");
+    snprintf(cfg.workspace, sizeof(cfg.workspace), "/nonexistent/airy_ws_%d", (int)getpid());
+    CHECK(os_sandbox_plan(&cfg, &plan) == AIRY_ERR_SANDBOX_UNAVAILABLE,
+          "missing workspace fails assembly");
+    snprintf(cfg.workspace, sizeof(cfg.workspace), "%s", k_ws);
+    CHECK(os_sandbox_plan(&cfg, &plan) == 0 && plan.native.enabled &&
+              plan.native.allow_no_landlock == 1, "workspace allows fallback");
+    cfg.mode = OS_SANDBOX_MODE_STRICT;
+    CHECK(os_sandbox_plan(&cfg, &plan) == 0 && plan.native.allow_no_landlock == 0,
+          "strict forbids fallback");
+    cfg.mode = OS_SANDBOX_MODE_OFF;
+    CHECK(os_sandbox_plan(&cfg, &plan) == 0 && !plan.native.enabled, "off disables native");
+    setenv("AIRY_TOOL_SANDBOX_MODE", "strict", 1);
+    setenv("AIRY_TOOL_SANDBOX_NET", "1", 1);
+    os_sandbox_cfg_from_env(&cfg);
+    CHECK(cfg.net_access == 0, "strict ignores network override");
+    unsetenv("AIRY_TOOL_SANDBOX_MODE");
+    unsetenv("AIRY_TOOL_SANDBOX_NET");
+}
+
 int main(void)
 {
     /* CI-2：PID 隔离，避免 ctest -j 并行互踩 */
@@ -458,6 +487,7 @@ int main(void)
 
     test_landlock_probe();
     test_landlock_gate();
+    test_plan_unified();
     test_env_config();
     test_require_landlock_env();
     test_rlimit_env();

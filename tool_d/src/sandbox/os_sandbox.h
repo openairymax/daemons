@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #include "os_fs.h"
+#include "platform_sandbox.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -57,6 +58,19 @@ typedef struct os_sandbox_cfg {
  *   AIRY_TOOL_SANDBOX_CPU_SEC=<seconds>         (RLIMIT_CPU, 0 = unlimited)
  * Invalid or out-of-range values are logged and treated as 0 (unlimited). */
 void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg);
+
+/* Unified policy-to-mechanism plan shared by built-in shell/git and external
+ * executor paths. Validates the workspace (mode != OFF requires an existing
+ * canonicalizable workspace) and fills the native sandbox policy once, so the
+ * two execution paths cannot drift. Returns 0 on success, or
+ * AIRY_ERR_SANDBOX_UNAVAILABLE when assembly cannot be honoured. */
+typedef struct os_sandbox_plan {
+    airy_native_sandbox_t native;
+    char workspace[1024];
+    const char *rw_paths[4];
+} os_sandbox_plan_t;
+
+int os_sandbox_plan(const os_sandbox_cfg_t *cfg, os_sandbox_plan_t *plan);
 
 /* Call before executing the sandboxed command.
  * Linux: applied in the child after fork, before exec - rlimit + seccomp +

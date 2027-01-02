@@ -31,7 +31,10 @@ static int rl_set(int resource, rlim_t value)
     if (rl.rlim_max != RLIM_INFINITY && value > rl.rlim_max) {
         value = rl.rlim_max;
     }
+    /* soft/hard 同步下调：只降 soft 时进程可在 exec 前把 hard 当上限
+     * 重新抬高 soft，资源上限形同虚设。 */
     rl.rlim_cur = value;
+    rl.rlim_max = value;
     return setrlimit(resource, &rl) == 0 ? 0 : -1;
 }
 

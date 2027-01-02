@@ -205,6 +205,35 @@ static void test_cwd_validation(void)
 }
 
 #ifndef _WIN32
+static void test_sandbox_unavailable(void)
+{
+    char marker[256];
+    snprintf(marker, sizeof(marker), "/tmp/airy_b4_11_shell_%d", (int)getpid());
+    unlink(marker);
+    setenv("AIRY_TOOL_SANDBOX_MODE", "workspace", 1);
+    setenv("AIRY_TOOL_SANDBOX_WORKSPACE", "/nonexistent/airy_b4_11_ws", 1);
+    char json[512];
+    snprintf(json, sizeof(json), "{\"command\":\"touch %s\"}", marker);
+    tool_result_t res;
+    run_err(json, &res, AIRY_ERR_SANDBOX_UNAVAILABLE);
+    assert(res.err_code == AIRY_ERR_SANDBOX_UNAVAILABLE);
+    assert(res.error && strstr(res.error, "SANDBOX_UNAVAILABLE"));
+    assert(access(marker, F_OK) != 0);
+    drop(&res);
+
+    tool_result_t git_res;
+    AIRY_MEMSET(&git_res, 0, sizeof(git_res));
+    assert(git_exec_tool("{\"command_args\":[\"status\"]}", 1000, &git_res) ==
+           AIRY_ERR_SANDBOX_UNAVAILABLE);
+    assert(git_res.err_code == AIRY_ERR_SANDBOX_UNAVAILABLE);
+    drop(&git_res);
+    unsetenv("AIRY_TOOL_SANDBOX_MODE");
+    unsetenv("AIRY_TOOL_SANDBOX_WORKSPACE");
+    printf("PASS sandbox_unavailable\n");
+}
+#endif
+
+#ifndef _WIN32
 static void busy_child(void *ctx)
 {
     (void)ctx;
@@ -291,6 +320,7 @@ int main(void)
     test_strict_on();
     test_cwd_validation();
 #ifndef _WIN32
+    test_sandbox_unavailable();
     test_capture_finish_codes();
     test_git_args_blocked();
     test_stdin_pipe_multiplex();

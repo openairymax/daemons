@@ -16,6 +16,7 @@
 #include "airy_memory.h"
 #include "daemon_security.h"
 #include "platform.h"
+#include "error.h"
 
 #include <assert.h>
 #include <pthread.h>
@@ -396,6 +397,37 @@ static void test_gate_probe_and_hint_id(void)
     printf("    PASSED\n");
 }
 
+static void test_executor_sandbox_unavailable(void)
+{
+    printf("  test_executor_sandbox_unavailable...\n");
+    char marker[256];
+    snprintf(marker, sizeof(marker), "/tmp/airy_b4_11_exec_%d", (int)getpid());
+    unlink(marker);
+    setenv("AIRY_TOOL_SANDBOX_MODE", "workspace", 1);
+    setenv("AIRY_TOOL_SANDBOX_WORKSPACE", "/nonexistent/airy_b4_11_exec_ws", 1);
+
+    tool_executor_t *exec = tool_executor_create(NULL);
+    assert(exec != NULL);
+    setup_approval(exec, "sb_unavail");
+    tool_metadata_t meta;
+    AIRY_MEMSET(&meta, 0, sizeof(meta));
+    meta.id = "sb_unavail";
+    meta.name = "sb_unavail";
+    meta.executable = "/usr/bin/touch";
+    meta.timeout_sec = 5;
+    meta.access = TOOL_ACCESS_WRITE;
+    tool_result_t *result = NULL;
+    int ret = tool_executor_run_ex(exec, &meta, marker, "tool_d", 0, NULL, &result);
+    assert(ret == AIRY_ERR_SANDBOX_UNAVAILABLE);
+    assert(result != NULL && result->err_code == AIRY_ERR_SANDBOX_UNAVAILABLE);
+    assert(access(marker, F_OK) != 0);
+    tool_result_free(result);
+    tool_executor_destroy(exec);
+    unsetenv("AIRY_TOOL_SANDBOX_MODE");
+    unsetenv("AIRY_TOOL_SANDBOX_WORKSPACE");
+    printf("    PASSED\n");
+}
+
 int main(void)
 {
     printf("=========================================\n");
@@ -406,6 +438,7 @@ int main(void)
     test_executor_config();
     test_executor_run();
     test_executor_failure_class();
+    test_executor_sandbox_unavailable();
 
     test_executor_read_concurrent();
     test_executor_write_concurrent();

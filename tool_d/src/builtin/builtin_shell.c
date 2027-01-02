@@ -402,6 +402,10 @@ int shell_run_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *
     const char *cwd_use = (cwd && cwd[0]) ? cwd_buf : NULL;
     os_sandbox_cfg_t sandbox_cfg;
     os_sandbox_cfg_from_env(&sandbox_cfg);
+    os_sandbox_plan_t sandbox_plan;
+    int plan_rc = os_sandbox_plan(&sandbox_cfg, &sandbox_plan);
+    if (plan_rc != AIRY_SUCCESS)
+        return btool_fail(res, plan_rc, "SANDBOX_UNAVAILABLE: sandbox assembly failed");
     char *out = NULL;
     int exit_code = -1;
     int timed_out = 0;

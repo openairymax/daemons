@@ -19,18 +19,12 @@
 
 #if defined(__linux__)
 
-/* STRICT 模式只读白名单：系统可执行/库/配置目录 + /dev（设备节点；
- * /dev/null 的写在共用 rw 尾表中单独叠加）。 */
-static const char *const k_strict_ro_paths[] = {
-    "/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32", "/libx32", "/etc", "/opt", "/dev", NULL,
-};
-
-/* 两模式共用写路径尾表：/tmp（临时文件）+ /dev/null（shell 重定向
- * 常规目标）；workspace 头插在 apply 中，空 workspace 时仅尾表生效。 */
-static const char *const k_rw_tail[] = { "/tmp", "/dev/null", NULL };
-
 int osb_apply_linux(const os_sandbox_cfg_t *cfg)
 {
+    os_sandbox_plan_t plan;
+    if (os_sandbox_plan(cfg, &plan) != 0) {
+        return -1;
+    }
     int ll_ok = airy_native_sandbox_landlock_available();
     if (osb_precheck(ll_ok, cfg) != 0) {
         SVC_LOG_ERROR("os_sandbox: mode=%d requires Landlock, unavailable",
@@ -43,29 +37,7 @@ int osb_apply_linux(const os_sandbox_cfg_t *cfg)
         return -1;
     }
 
-    const char *rw[4];
-    size_t n = 0;
-    if (cfg->workspace[0]) {
-        rw[n++] = cfg->workspace;
-    }
-    for (size_t i = 0; k_rw_tail[i] != NULL; i++) {
-        rw[n++] = k_rw_tail[i];
-    }
-    rw[n] = NULL;
-
-    airy_native_sandbox_t sb;
-    airy_native_sandbox_init(&sb);
-    sb.enabled = 1;
-    sb.deny_network = !cfg->net_access;
-    sb.global_read = (cfg->mode == OS_SANDBOX_MODE_WORKSPACE) ? 1 : 0;
-    sb.ro_paths = (cfg->mode == OS_SANDBOX_MODE_STRICT) ? k_strict_ro_paths : NULL;
-    sb.rw_paths = rw;
-    /* precheck 已拒绝“STRICT/require_landlock 且无 Landlock”，能走到这里
-     * 说明策略允许降级：内核无 Landlock 时保留 seccomp+rlimit 而不是让
-     * 整次 shell 执行失败（Linux 6.6 厂商内核常未启用 Landlock）。 */
-    sb.allow_no_landlock = 1;
-
-    if (airy_native_sandbox_apply(&sb) != 0) {
+    if (airy_native_sandbox_apply(&plan.native) != 0) {
         SVC_LOG_ERROR("os_sandbox: native sandbox apply failed");
         return -1;
     }

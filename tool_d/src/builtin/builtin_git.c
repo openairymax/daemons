@@ -76,6 +76,17 @@ static void git_spawn(void *ctx)
  * @param out_truncated Whether the output was truncated
  * @return 0 on success, non-zero on failure (fork/pipe/OOM)
  */
+static int git_sb_ready(tool_result_t *res)
+{
+    os_sandbox_cfg_t cfg;
+    os_sandbox_plan_t plan;
+    os_sandbox_cfg_from_env(&cfg);
+    int rc = os_sandbox_plan(&cfg, &plan);
+    if (rc != AIRY_SUCCESS)
+        return btool_fail(res, rc, "SANDBOX_UNAVAILABLE: sandbox assembly failed");
+    return AIRY_SUCCESS;
+}
+
 static int builtin_git_run(char *const argv[], const char *stdin_data, size_t stdin_len, char **out,
                            int *exit_code, int *out_truncated, uint32_t timeout_ms)
 {
@@ -83,9 +94,10 @@ static int builtin_git_run(char *const argv[], const char *stdin_data, size_t st
     AIRY_MEMSET(&c, 0, sizeof(c));
     c.argv = argv;
     os_sandbox_cfg_from_env(&c.sb);
-    if (c.sb.mode != OS_SANDBOX_MODE_OFF && c.sb.workspace[0] != '\0') {
+    if (c.sb.mode != OS_SANDBOX_MODE_OFF) {
         c.use_sb = 1;
-        snprintf(c.workdir, sizeof(c.workdir), "%s", c.sb.workspace);
+        if (c.sb.workspace[0])
+            snprintf(c.workdir, sizeof(c.workdir), "%s", c.sb.workspace);
     }
     return builtin_proc_capture(git_spawn, &c, stdin_data, stdin_len,
                                 timeout_ms ? timeout_ms : BUILTIN_SHELL_TIMEOUT_MS, out, exit_code,
@@ -126,6 +138,9 @@ static int git_args_valid(const cJSON *args, int n)
 int git_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
+    int sb_rc = git_sb_ready(res);
+    if (sb_rc != AIRY_SUCCESS)
+        return sb_rc;
     cJSON *args = cJSON_GetObjectItem(root, "command_args");
     if (!cJSON_IsArray(args) || cJSON_GetArraySize(args) < 1)
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing array parameter: command_args");
@@ -176,6 +191,9 @@ int git_exec_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *r
 int git_diff_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
+    int sb_rc = git_sb_ready(res);
+    if (sb_rc != AIRY_SUCCESS)
+        return sb_rc;
     cJSON *staged = cJSON_GetObjectItem(root, "staged");
     const char *path_str = builtin_str_opt(root, "path", NULL);
     int use_staged = cJSON_IsTrue(staged) ? 1 : 0;
@@ -208,6 +226,9 @@ int git_diff_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *r
 int git_apply_tool(const char *params_json, uint32_t timeout_ms, tool_result_t *res)
 {
     BT_JSON_GUARD(root, params_json, res, AIRY_ERR_PARSE_ERROR);
+    int sb_rc = git_sb_ready(res);
+    if (sb_rc != AIRY_SUCCESS)
+        return sb_rc;
     cJSON *patch = cJSON_GetObjectItem(root, "patch");
     if (!cJSON_IsString(patch) || !patch->valuestring)
         return btool_fail(res, AIRY_ERR_INVALID_PARAM, "Missing string parameter: patch");

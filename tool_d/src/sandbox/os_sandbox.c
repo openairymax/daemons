@@ -24,6 +24,7 @@
 
 #include "os_sandbox_internal.h"
 #include "airy_memory.h"
+#include "error.h"
 #include "svc_logger.h"
 
 #include <errno.h>
@@ -32,8 +33,10 @@
 #include <string.h>
 #if defined(_WIN32)
 #include <direct.h>
+#include <windows.h>
 #define osb_getcwd _getcwd
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #define osb_getcwd getcwd
 #endif
@@ -97,7 +100,11 @@ void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg)
     }
 
     const char *net = getenv("AIRY_TOOL_SANDBOX_NET");
-    if (net) {
+    if (net && cfg->mode == OS_SANDBOX_MODE_STRICT) {
+        if (strcmp(net, "0") != 0 && strcmp(net, "false") != 0) {
+            SVC_LOG_WARN("os_sandbox: ignoring AIRY_TOOL_SANDBOX_NET=%s under STRICT", net);
+        }
+    } else if (net) {
         cfg->net_access = (strcmp(net, "0") != 0 && strcmp(net, "false") != 0) ? 1 : 0;
     }
 
@@ -113,10 +120,73 @@ void os_sandbox_cfg_from_env(os_sandbox_cfg_t *cfg)
     cfg->cpu_limit_sec = (uint32_t)env_pos("AIRY_TOOL_SANDBOX_CPU_SEC", UINT32_MAX);
 }
 
+/* STRICT 模式只读白名单：系统可执行/库/配置目录 + /dev（设备节点；
+ * /dev/null 的写在共用 rw 尾表中单独叠加）。 */
+static const char *const k_strict_ro_paths[] = {
+    "/bin", "/sbin", "/usr", "/lib", "/lib64", "/lib32", "/libx32", "/etc", "/opt", "/dev", NULL,
+};
+
+static int osb_workspace_ok(const char *path)
+{
+#if defined(_WIN32)
+    DWORD attr = GetFileAttributesA(path);
+    return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) ? 0 : -1;
+#else
+    struct stat st;
+    return (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) ? 0 : -1;
+#endif
+}
+
+int os_sandbox_plan(const os_sandbox_cfg_t *cfg, os_sandbox_plan_t *plan)
+{
+    if (!cfg || !plan) {
+        return AIRY_ERR_SANDBOX_UNAVAILABLE;
+    }
+    AIRY_MEMSET(plan, 0, sizeof(*plan));
+    airy_native_sandbox_init(&plan->native);
+    if (cfg->mode == OS_SANDBOX_MODE_OFF) {
+        return 0;
+    }
+    if (cfg->mode != OS_SANDBOX_MODE_WORKSPACE && cfg->mode != OS_SANDBOX_MODE_STRICT) {
+        SVC_LOG_ERROR("os_sandbox: invalid mode=%d — refusing to run", (int)cfg->mode);
+        return AIRY_ERR_SANDBOX_UNAVAILABLE;
+    }
+    if (cfg->workspace[0] == '\0' ||
+        os_fs_realpath(cfg->workspace, plan->workspace, sizeof(plan->workspace)) != 0 ||
+        osb_workspace_ok(plan->workspace) != 0) {
+        SVC_LOG_ERROR("os_sandbox: workspace unavailable — refusing unsandboxed run");
+        return AIRY_ERR_SANDBOX_UNAVAILABLE;
+    }
+
+    /* 平台无关装配：外部工具与内置 shell/git 共用同一份策略，避免
+     * allow_no_landlock/读写路径在不同入口漂移。 */
+    plan->native.enabled = 1;
+    plan->native.deny_network = cfg->net_access ? 0 : 1;
+    plan->native.global_read = (cfg->mode == OS_SANDBOX_MODE_WORKSPACE) ? 1 : 0;
+    plan->native.ro_paths = (cfg->mode == OS_SANDBOX_MODE_STRICT) ? k_strict_ro_paths : NULL;
+    /* WORKSPACE 允许无 Landlock 时降级 seccomp+rlimit；STRICT 或显式
+     * require_landlock 时由机制层失败关闭。 */
+    plan->native.allow_no_landlock =
+        (cfg->mode == OS_SANDBOX_MODE_WORKSPACE && !cfg->require_landlock) ? 1 : 0;
+    plan->rw_paths[0] = plan->workspace;
+#ifndef _WIN32
+    /* 外部工具与 shell 重定向普遍依赖临时目录与 /dev/null。 */
+    plan->rw_paths[1] = "/tmp";
+    plan->rw_paths[2] = "/dev/null";
+#endif
+    plan->native.rw_paths = plan->rw_paths;
+    return 0;
+}
+
 int os_sandbox_apply(const os_sandbox_cfg_t *cfg)
 {
     if (!cfg || cfg->mode == OS_SANDBOX_MODE_OFF) {
         return 0;
+    }
+    os_sandbox_plan_t plan;
+    int prc = os_sandbox_plan(cfg, &plan);
+    if (prc != 0) {
+        return prc;
     }
 #if defined(__linux__)
     return osb_apply_linux(cfg);
@@ -125,13 +195,9 @@ int os_sandbox_apply(const os_sandbox_cfg_t *cfg)
 #elif defined(_WIN32)
     return osb_apply_win(cfg);
 #else
-    if (osb_precheck(0, cfg) != 0) {
-        SVC_LOG_ERROR("os_sandbox: mode=%d has no mechanism on this platform, "
-                      "refusing to run",
-                      (int)cfg->mode);
-        return -1;
-    }
-    return 0;
+    SVC_LOG_ERROR("os_sandbox: mode=%d has no mechanism on this platform, refusing to run",
+                  (int)cfg->mode);
+    return AIRY_ERR_SANDBOX_UNAVAILABLE;
 #endif
 }
 
